@@ -1,0 +1,26 @@
+# Keil MDK build & user-local outputs
+MDK-ARM/gongxun_v4/
+MDK-ARM/DebugConfig/
+MDK-ARM/*.uvguix.*
+MDK-ARM/*.uvoptx
+MDK-ARM/*.lst
+MDK-ARM/*.dep
+MDK-ARM/*.log
+*.o
+*.d
+*.crf
+*.axf
+*.hex
+*.bin
+*.htm
+*.lnp
+*.map
+*.sct
+*.iex
+build.log
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.pyc
+__pycache__/
