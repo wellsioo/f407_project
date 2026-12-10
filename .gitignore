@@ -24,3 +24,7 @@ build.log
 Thumbs.db
 *.pyc
 __pycache__/
+
+# Local tools / installers (do not commit large binaries)
+tools/
+docs/manuals/*.pdf
