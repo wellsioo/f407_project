@@ -1,0 +1,69 @@
+<!doctype html><html lang=zh><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>工训物流 · 场地监控</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eff4f8;color:#193349;font:14px "Microsoft YaHei",sans-serif}header{background:#122b43;color:white;padding:16px 4%;display:flex;gap:14px;align-items:center}header strong{font-size:19px}header small{color:#9eb9cd;letter-spacing:2px}header b{margin-left:auto;color:#61decf}main{max-width:1300px;margin:22px auto;display:grid;grid-template-columns:1fr 360px;gap:18px;padding:0 2%}section{background:white;border:1px solid #d9e4ed;border-radius:15px;padding:18px;box-shadow:0 4px 18px #22364806;margin-bottom:14px}h3{margin:0 0 14px;font-size:16px}p,small{color:#61788b;line-height:1.65}canvas{width:100%;max-height:75vh;aspect-ratio:1;object-fit:contain;cursor:crosshair;display:block}button,select{padding:9px 11px;border:1px solid #d1dfeb;border-radius:8px;color:#284460;background:#fff;cursor:pointer;font:inherit}button:hover{background:#e1edff}.go{background:#1264dc;color:white;border:none}.go:hover{background:#104fb4}.stop{color:#c03d39}nav{display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin-bottom:9px}nav strong{margin-right:auto}label{color:#46627a;font-size:13px}i{font-style:normal;color:#087a76}.stat{display:flex;justify-content:space-between;margin:15px 0}.stat b{display:block;font:600 21px monospace;color:#16334e}table{border-collapse:collapse;width:100%;text-align:center;font-size:13px}td,th{padding:8px 3px;border-bottom:1px solid #e7eef4}th{color:#698093;background:#f6f9fc}#warn{padding:10px;color:#925515;background:#fff5df;border-radius:8px;font-size:13px}#legend{display:flex;justify-content:space-evenly;font-size:13px;flex-wrap:wrap}#msg{word-break:break-word}@media(max-width:930px){main{grid-template-columns:1fr}header small{display:none}canvas{max-height:none}}
+</style>
+<header><svg width="36" height="36" viewBox="0 0 36 36" stroke="#66decc" fill="none"><circle cx="18" cy="18" r="16"/><circle cx="18" cy="18" r="9"/><path d="M18 18L30 7M2 18h32M18 2v32"/><circle cx="24" cy="12" r="3" fill="#66decc"/></svg><strong>工训物流 · 场地监控</strong><small>PI 5　 /　 F407</small><b id="badge">连接中</b></header>
+<main><section><nav><strong>比赛场地　<small>2.4 × 2.4 m</small></strong><label><input id="cloud" type=checkbox checked>点云</label><label><input id="blocks" type=checkbox checked>工位</label><button id="demo">模拟试走</button></nav>
+<canvas id="map" width=1440 height=1440></canvas>
+<div id="legend"><span style="color:#008f97">● 点云</span><span style="color:#e46b25">● 障碍物</span><span style="color:#315fd5">▲ 车体</span><span style="color:#008964">━ 建议路径</span></div></section>
+<aside><section><h3>雷达控制</h3><nav><select id="port"></select><select id="zone"><option value="1">启停区 1</option><option value="2">启停区 2</option></select></nav>
+<nav><button class="go" onclick="run('live')">连续扫描</button><button onclick="run('once')">单次 14 圈</button><button class="stop" onclick="run('stop')">停止</button></nav>
+<div class="stat"><small>转速 Hz<b id="hz">—</b></small><small>累计圈数<b id="rounds">—</b></small><small>末圈点数<b id="count">—</b></small><small>异常帧<b id="bad">—</b></small></div><div id="warn"></div><small id="msg"></small></section>
+<section><h3>随车定位与避障</h3><p id="pose"></p><div id="why"></div><p>点击地图设置目标。黄色工位按参考图示意，未计入实车障碍。联调只输出路径建议。</p><nav><button onclick="clearGoal()">清除目标</button><button onclick="save()">导出快照</button></nav></section>
+<section><h3 id="title">障碍物</h3><table><thead><tr><th>编号</th><th>X / mm</th><th>Y / mm</th><th>格</th><th>置信度</th></tr></thead><tbody id="rows"></tbody></table></section></aside></main>
+<script>
+const $=id=>document.getElementById(id),c=$('map').getContext('2d'),txt=(id,v)=>$(id).textContent=v
+let a={},sim=false,at=[240,240,0],goal=[2160,2160],track=[],moving=false
+const s=1220/2400,X=y=>126+s*y,Y=x=>1290-s*x
+function box(x,y,w,h,color,border){c.fillStyle=color;c.fillRect(x,y,w,h);if(border){c.strokeStyle=border;c.lineWidth=2;c.strokeRect(x,y,w,h)}}
+function label(t,x,y,color='#354e69',size=24){c.font='500 '+size+'px "Microsoft YaHei",sans-serif';c.textAlign='center';c.textBaseline='middle';c.fillStyle=color;c.fillText(t,x,y)}
+function dot(x,y,r,color){c.beginPath();c.arc(x,y,r,0,7);c.fillStyle=color;c.fill()}
+const obstacles=[[8,6],[16,18]].flat().map(n=>cell(n))
+function cell(n){let i=Math.floor(n/5);return [240+i*480,240+(i%2?4-n%5:n%5)*480]}
+function nav(){
+ let q=[[at.slice(0,2)]],seen=new Set()
+ while(q.length){let p=q.shift(),u=p.at(-1);if(seen.has(String(u)))continue;seen.add(String(u))
+ if(String(u)==String(goal))return p
+ for(let [i,j] of [[480,0],[0,480],[-480,0],[0,-480]]){let v=[u[0]+i,u[1]+j];if(v.every(x=>x>0&&x<2400)&&!obstacles.some(o=>String(o)==String(v)))q.push([...p,v])}}
+ return []
+}
+function draw(){
+ let car=sim?at:a.car,g=sim?goal:a.goal,path=sim?nav():a.path||[],targets=sim?obstacles.map(v=>[...v,0,100,0,'—']):a.targets||[]
+ c.clearRect(0,0,1440,1440);box(126,70,1220,1220,'#f0f7fb')
+ for(let i=0;i<=120;i++){let w=i%24==0?2.6:i%6==0?1.5:1,col=i%24==0?'#9eb9cf':i%6==0?'#cfdee9':'#e1ebf2';box(X(i*20),70,w,1220,col);box(126,Y(i*20),1220,w,col)}
+ if($('blocks').checked){
+ for(let x of [770,1630])for(let y of [770,1630])box(X(y)-114,Y(x)-114,228,228,'#ffe693aa','#d9ab37')
+ for(let [x,y,w,h,t] of [[586,70,300,78,'暂存区'],[126,536,76,288,'粗加工区'],[1270,536,76,288,'原料区']]){box(x,y,w,h,'#cadae9cc','#8aa4bb');if(w<h)[...t].forEach((l,i)=>label(l,x+w/2,y+96+32*i));else label(t,x+w/2,y+39)}}
+ for(let i=0;i<25;i++){let [x,y]=cell(i);label(i,X(y),Y(x),'#536f85',29)}
+ for(let i=0;i<=5;i++){label((i*.48).toFixed(2),X(i*480),1326);label((i*.48).toFixed(2),75,Y(i*480))}
+ label('场地 Y  (m)',740,1387);label('X (m)',81,28)
+ for(let i of [0,1]){let u=i?1193:126;box(u,1137,153,153,'#245bdbdf');label('启停区 '+(2-i),u+76,1240,'white',25)}
+ box(126,70,1220,1220,'transparent','#009da7')
+ if(!sim&&$('cloud').checked)for(let [x,y] of a.points||[])dot(X(y),Y(x),5,a.fresh?'#009499':'#8099ac')
+ targets.forEach(([x,y],i)=>{dot(X(y),Y(x),21,'#ec692c');label(i+1,X(y),Y(x),'white',22)})
+ c.strokeStyle='#04966c';c.lineWidth=9;c.lineJoin='round';c.beginPath();for(let [x,y] of path)c.lineTo(X(y),Y(x));c.stroke()
+ if(g){dot(X(g[1]),Y(g[0]),17,'#00825c');dot(X(g[1]),Y(g[0]),8,'white')}
+ if(car){c.save();c.translate(X(car[1]),Y(car[0]));dot(0,0,s*(a.radius||220),'#1461f42a');c.rotate(car[2]*Math.PI/18000);c.fillStyle='#234bbc';c.beginPath();c.moveTo(0,-39);c.lineTo(29,30);c.lineTo(0,18);c.lineTo(-29,30);c.fill();c.restore()}
+ else if(a.pos)label('雷达参考位',X(a.pos[1]),Y(a.pos[0]),'white',21)
+ if(sim)label('离线试走 · 不改变后台任务',736,32,'#af5f14')
+ txt('pose',sim?'模拟车位 '+at.slice(0,2).join(' / '):'F407 · '+(a.link||'未连接')+(car?'　'+car.slice(0,2).join(' / ')+' mm　'+car[2]/100+'°':'　无有效车位'))
+ txt('why',sim?(path.length?'点击空白格选择目标，自动试走':'目标被占用'):(a.why||'等待数据')+(g?'　目标 '+g.join(', '):''))
+ txt('title',!sim&&a.mobile&&a.car?'随车避障使用末圈点云':sim?'模拟障碍物':'模块识别结果 · '+targets.length)
+ $('rows').innerHTML=targets.map(([x,y,_,v,k,n],i)=>'<tr>'+[i+1,x,y,n==255?'—':n,v+'%'].map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')
+}
+async function post(url,v){let r=await fetch(url,{method:'POST',headers:{'X-Pi':'scan'},body:JSON.stringify(v)});if(!r.ok)alert('请求未接受，请检查串口')}
+function run(m){if(!sim||m=='stop')post('/run',[$('port').value,+$('zone').value,m])}
+function clearGoal(){if(sim){moving=false;goal=null}else post('/goal',[])}
+function save(){let d=document.createElement('a');d.download='field.json';d.href=URL.createObjectURL(new Blob([JSON.stringify(a)]));d.click();setTimeout(()=>URL.revokeObjectURL(d.href),500)}
+$('demo').onclick=()=>{sim=!sim;moving=sim;at=[240,240,0];goal=[2160,2160];document.querySelectorAll('aside select,aside button:not(.stop)').forEach(b=>b.disabled=sim);txt('demo',sim?'返回实测':'模拟试走');draw()}
+setInterval(()=>{if(sim&&moving){let p=nav();if(p.length>1){let [x,y]=p[1];at=[x,y,(Math.atan2(y-at[1],x-at[0])*18000/Math.PI+36000)%36000]}draw()}},550)
+$('map').onclick=e=>{let r=e.target.getBoundingClientRect(),w=Math.min(r.width,r.height),x=Math.round((1290-(e.clientY-r.top-(r.height-w)/2)*1440/w)/s),y=Math.round(((e.clientX-r.left-(r.width-w)/2)*1440/w-126)/s);if(Math.min(x,y)<0||Math.max(x,y)>=2400)return
+if(sim){goal=[x,y].map(v=>Math.floor(v/480)*480+240);moving=true}else post('/goal',[x,y]);draw()}
+async function poll(){
+try{a=await(await fetch('/state',{signal:AbortSignal.timeout(1600)})).json();if(a.error)throw Error(a.error)
+let p=$('port');if(p.dataset.opts!=String(a.ports)){p.dataset.opts=String(a.ports);p.replaceChildren(...(a.ports.length?a.ports:['未检测到串口']).map(x=>new Option(x)))}
+for(let k of ['hz','rounds','bad'])txt(k,a[k]??'—');txt('count',a.points?.length||0)
+txt('badge',a.fresh?'● 数据更新中':'○ 无实时数据');txt('warn',a.fresh?'正在接收完整点云':'未扫描或数据过期，画面为末帧');txt('msg',(a.msg||'')+'　'+(a.port||'')+'　'+(a.fw||''))}
+catch(e){a={};txt('badge','连接中断');txt('warn','请检查 SSH 隧道');txt('msg',String(e))}
+draw();setTimeout(poll,220)}
+poll()</script></html>

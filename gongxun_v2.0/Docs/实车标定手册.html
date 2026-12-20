@@ -1,0 +1,1489 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>实车标定手册 · 工创搬运 v2.0</title>
+<style>
+:root{
+  --ink:#14252f;--muted:#526875;--line:#d5e0e5;--soft:#f3f7f8;--card:#ffffff;
+  --navy:#102937;--navy2:#1a3d50;--teal:#0c7266;--teal-bg:#e5f5f2;--teal-bd:#9ad0c8;
+  --amber:#8a4a00;--amber-bg:#fff5e3;--amber-bd:#eab975;
+  --blue:#1c568c;--blue-bg:#e8f2fc;--blue-bd:#9dc2e6;
+  --red:#a62f1a;--red-bg:#fdeee9;
+}
+*{box-sizing:border-box}
+html{scroll-padding-top:16px;scroll-behavior:smooth}
+body{margin:0;background:#edf2f4;color:var(--ink);font:14.5px/1.62 "Microsoft YaHei UI","PingFang SC","Noto Sans SC",sans-serif}
+a{color:var(--teal);text-underline-offset:3px}
+button,input,textarea,select{font:inherit;color:inherit}
+button{color:var(--teal);background:#fff;border:1px solid var(--teal-bd);border-radius:7px;font-weight:600;padding:7px 12px;cursor:pointer;line-height:1.35}
+button:hover{background:var(--teal-bg)}
+button.primary{background:var(--teal);color:#fff;border-color:var(--teal)}
+button.primary:hover{background:#095d53}
+input,textarea,select{max-width:100%;padding:6px 9px;background:#fff;border:1px solid #b8cbd2;border-radius:6px}
+textarea{resize:vertical;width:100%;display:block;min-height:68px}
+:focus-visible{outline:3px solid #169182;outline-offset:1px}
+code,kbd{font:13px/1.5 Consolas,"SFMono-Regular","Microsoft YaHei UI",monospace;overflow-wrap:anywhere}
+code{color:#124964;background:#edf4f7;padding:1px 5px;border-radius:4px}
+kbd{background:#e7f0f3;color:#1e4352;font-weight:700;border-bottom:2px solid #c2d6db;border-radius:4px;padding:1px 5px}
+
+/* Layout */
+.wrap{display:grid;grid-template-columns:228px minmax(0,1fr);gap:20px;max-width:1280px;margin:0 auto;padding:18px}
+aside{position:sticky;top:16px;max-height:calc(100vh - 32px);overflow:auto;align-self:start;background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px}
+.brand{font-weight:800;font-size:16px;letter-spacing:.04em;color:var(--navy)}
+.brand span{color:var(--teal)}
+small,.sub{font-size:12.5px;color:var(--muted)}
+aside progress{width:100%;height:8px;accent-color:var(--teal);margin:6px 0 8px}
+nav{margin:6px 0 12px;border-left:2px solid #d5e2e6}
+nav a{display:block;padding:4px 10px;color:#35515e;text-decoration:none;font-size:13px;border-left:3px solid transparent;margin-left:-2px;border-radius:0 5px 5px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+nav a:hover,nav a.selected{border-left-color:var(--teal);color:var(--teal);background:var(--teal-bg);font-weight:700}
+.sideTools{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+.sideTools button{font-size:12.5px;padding:5px 9px;flex:1}
+main{min-width:0}
+
+/* Hero */
+header{background:linear-gradient(135deg,var(--navy),var(--navy2));color:#fff;padding:24px 26px;border-radius:14px;margin-bottom:16px;border:1px solid #0e2531}
+.eyebrow{font:700 12px Consolas,monospace;letter-spacing:.12em;color:#82e6cf}
+h1{font-size:clamp(24px,2.8vw,34px);margin:4px 0 8px;letter-spacing:.02em}
+header p{color:#d9e8ef;margin:0 0 14px;max-width:74ch}
+.quick{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.quick a{color:#dffaf3;text-decoration:none;font-weight:600;font-size:13px;background:rgba(255,255,255,.11);border:1px solid rgba(153,233,214,.35);padding:4px 11px;border-radius:999px}
+.quick a:hover{background:rgba(130,230,207,.22)}
+.roadmap{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;background:rgba(7,21,29,.42);padding:10px;border-radius:10px;border:1px solid rgba(255,255,255,.1)}
+.roadmap a{display:block;text-decoration:none;color:#eaf6f4;background:rgba(255,255,255,.07);border-radius:7px;padding:7px 8px;font-size:12px;line-height:1.35;border:1px solid rgba(255,255,255,.1)}
+.roadmap a:hover{background:rgba(130,230,207,.22);border-color:#82e6cf}
+.roadmap b{display:block;color:#82e6cf;font:700 11px Consolas,monospace;margin-bottom:2px}
+
+/* Sections */
+section{padding:20px 24px;border-radius:13px;background:var(--card);margin-bottom:15px;border:1px solid var(--line)}
+.sec-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid #e7eff2}
+h2{font-size:20px;line-height:1.3;margin:0;display:flex;align-items:center;gap:10px;color:var(--navy)}
+h2::before{content:attr(data-n);font:700 13px Consolas,monospace;color:var(--teal);background:var(--teal-bg);border:1px solid var(--teal-bd);border-radius:6px;padding:4px 7px}
+.goal{font-size:13px;color:var(--muted);background:var(--soft);padding:4px 10px;border-radius:999px;border:1px solid var(--line)}
+h3{font-size:15px;margin:12px 0 6px;color:var(--navy)}
+p{margin:6px 0 10px}
+ul,ol{margin:6px 0 10px;padding-left:20px}
+li{margin-bottom:5px}
+li::marker{color:var(--teal);font-weight:700}
+
+/* Badges & Callouts */
+.tag{display:inline-block;font-size:11.5px;font-weight:700;padding:1px 7px;border-radius:999px;vertical-align:middle;white-space:nowrap}
+.tag.cad{background:var(--blue-bg);color:var(--blue);border:1px solid var(--blue-bd)}
+.tag.meas{background:var(--teal-bg);color:var(--teal);border:1px solid var(--teal-bd)}
+.tag.warn{background:var(--amber-bg);color:var(--amber);border:1px solid var(--amber-bd)}
+.info,.warn-box{padding:10px 13px;border-left:4px solid var(--teal);background:var(--teal-bg);border-radius:0 8px 8px 0;margin:10px 0;font-size:13.5px}
+.warn-box{border-color:#d9821f;background:var(--amber-bg);color:#6e3b00}
+.warn-box b{color:#6e3b00}
+
+/* Grids & Figures */
+.g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
+.g3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.g-fig{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:16px;align-items:center}
+.g-fig-r{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:16px;align-items:center}
+.card{background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.card h3{margin-top:0}
+.fig{background:#f8fbfc;border:1px solid var(--line);border-radius:10px;padding:10px;text-align:center}
+.fig svg{width:100%;height:auto;display:block;max-width:100%;margin:0 auto}
+.fig figcaption{font-size:12px;color:var(--muted);margin-top:6px;line-height:1.4}
+
+/* Steps chips */
+.steps{counter-reset:st;list-style:none;padding:0;margin:8px 0}
+.steps li{counter-increment:st;position:relative;padding-left:32px;margin-bottom:9px;font-size:14px;line-height:1.6}
+.steps li::before{content:counter(st);position:absolute;left:0;top:1px;width:22px;height:22px;border-radius:50%;background:var(--teal);color:#fff;font:700 12px/22px Consolas,monospace;text-align:center}
+
+/* KPI / Metric bar */
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin:10px 0}
+.kpi{background:#f7fafb;border:1px solid var(--line);border-radius:9px;padding:9px 11px}
+.kpi small{display:block;color:var(--muted);font-size:11.5px}
+.kpi b{font-size:17px;color:var(--navy);font-family:Consolas,"Microsoft YaHei UI",monospace}
+.kpi .bar{height:7px;background:#dce6ea;border-radius:99px;overflow:hidden;margin-top:5px}
+.kpi .bar i{display:block;height:100%;background:var(--teal);border-radius:99px}
+.kpi .bar.tight i{background:#d9821f}
+
+/* Mini calculators */
+.calc{background:#f2faf8;border:1px solid var(--teal-bd);border-radius:10px;padding:12px 14px;margin-top:10px}
+.calc h3{margin:0 0 8px;color:var(--teal);font-size:14.5px}
+.calc-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.calc label{display:block;font-size:12px;color:var(--muted)}
+.calc input{width:100%;margin-top:3px;font-family:Consolas,monospace;font-weight:700}
+.calc-out{margin-top:10px;padding:8px 11px;background:#fff;border-radius:7px;border:1px solid var(--teal-bd);font-size:13.5px;display:flex;flex-wrap:wrap;gap:14px;align-items:center}
+.calc-out b{color:var(--teal);font:700 16px Consolas,monospace}
+
+/* Servo PWM bars */
+.pwm-list{display:grid;gap:9px;margin:10px 0}
+.pwm-row{background:#f8fbfc;border:1px solid var(--line);border-radius:9px;padding:10px 12px}
+.pwm-top{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;font-size:13.5px}
+.pwm-track{position:relative;height:18px;background:#e3ecef;border-radius:99px;margin:4px 0 3px;overflow:hidden}
+.pwm-safe{position:absolute;top:0;bottom:0;background:rgba(12,114,102,.18);border-left:2px solid var(--teal);border-right:2px solid var(--teal)}
+.pwm-dot{position:absolute;top:2px;width:14px;height:14px;border-radius:50%;transform:translateX(-50%);border:2px solid #fff;box-shadow:0 1px 2px rgba(0,0,0,.3)}
+.pwm-scale{display:flex;justify-content:space-between;font:11px Consolas,monospace;color:var(--muted)}
+.pwm-legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:4px}
+.pwm-legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px;vertical-align:middle}
+
+/* Tables */
+.table{overflow:auto;margin:9px 0;border-radius:8px;border:1px solid var(--line)}
+table{width:100%;border-collapse:collapse;font-size:13.5px;text-align:left;line-height:1.5}
+th,td{padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
+th{background:#eaf0f3;color:#2b4b58;font-weight:700;font-size:12.5px}
+tr:last-child td{border-bottom:0}
+
+/* Mode cards */
+.mode-card{border:1px solid var(--line);border-top:4px solid #7f9aa6;border-radius:10px;padding:12px;background:#fafcfd}
+.mode-card.rec{border-top-color:var(--teal);background:#f3fbf9}
+.mode-card.mid{border-top-color:#2b75b8}
+.mode-card b.mtitle{display:block;font-size:14.5px;color:var(--navy);margin-bottom:4px}
+.mode-card .badge{font-size:11px;font-weight:700;color:var(--teal);background:var(--teal-bg);padding:1px 6px;border-radius:99px;margin-left:4px}
+
+/* Details & verify */
+details{margin:10px 0 4px;background:#f8fafb;border:1px solid var(--line);border-radius:8px;padding:6px 12px}
+summary{cursor:pointer;font-weight:700;color:var(--muted);font-size:13px;padding:3px 0;list-style-position:inside}
+details[open] summary{color:var(--teal);margin-bottom:4px}
+details ul,details p{font-size:13px}
+.verify{margin:12px 0 0;border-top:1px dashed #c4d5d9;padding-top:8px;display:flex;flex-wrap:wrap;gap:6px 18px}
+label.check{display:flex;align-items:center;gap:7px;padding:3px 0;cursor:pointer;font-size:13.5px}
+label.check input{margin:0;accent-color:var(--teal);width:16px;height:16px;flex:none}
+label.check:has(:checked){color:var(--teal);font-weight:600}
+
+/* Parameter browser */
+.tools{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:10px 0}
+.tools input[type=file]{max-width:265px}
+.tools input[type=search]{flex:1;min-width:150px}
+#params{max-height:500px;overflow:auto}
+#params th{position:sticky;top:0;z-index:1}
+#params table{min-width:690px}
+#params code{font-size:11.5px}
+#params tr.changed{background:#e7f9f5}
+#params td:nth-child(3){font-weight:700;color:var(--teal);font-family:Consolas,monospace}
+#paperNote{white-space:pre-wrap;overflow-wrap:anywhere}
+footer{padding:6px 0 26px;color:var(--muted);font-size:12.5px}
+
+/* SVG text polish */
+svg text{font-family:"Microsoft YaHei UI","PingFang SC","Noto Sans SC",sans-serif}
+svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
+
+/* Responsive */
+@media(max-width:1020px){
+  .wrap{display:block;padding:12px}
+  aside{position:relative;top:0;max-height:none;margin-bottom:12px;padding:12px}
+  nav{display:flex;overflow:auto;border:none;gap:4px;margin:8px 0}
+  nav a{flex:none;border-left:none;border-bottom:3px solid transparent;border-radius:6px;padding:5px 9px}
+  nav a.selected{border-bottom-color:var(--teal);border-left-color:transparent}
+  .roadmap{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media(max-width:720px){
+  .g2,.g3,.g-fig,.g-fig-r,.kpis,.calc-grid{grid-template-columns:1fr}
+  .roadmap{grid-template-columns:repeat(2,minmax(0,1fr))}
+  header,section{padding:16px}
+  h2{font-size:18px}
+  .sideTools button{flex:none}
+}
+@media(max-width:440px){
+  .calc-grid{grid-template-columns:1fr 1fr}
+  .kpis{grid-template-columns:1fr 1fr}
+  .roadmap{grid-template-columns:1fr 1fr}
+}
+
+/* Print */
+@page{size:A4;margin:11mm}
+@media print{
+  body{font-size:9.5pt;background:#fff;line-height:1.45}
+  .wrap{display:block;padding:0}
+  aside,.tools,.quick,.roadmap,.calc,textarea,button,#paramsSearch{display:none!important}
+  header,section{padding:0;margin:0 0 11pt;border:none;background:none;color:#000}
+  header .eyebrow,header p,h2,h3,a{color:#000}
+  h2::before{border-color:#555;color:#000;background:#fff}
+  .fig,.card,.mode-card,.info,.warn-box,details,.verify,tr{break-inside:avoid}
+  #params{max-height:none;overflow:visible}
+  #params th{position:static}
+  #params table{min-width:0}
+  .table{overflow:visible}
+  th,td{padding:3px 5px;font-size:8.5pt}
+  details{border:none;background:none;padding:0}
+  summary{color:#000}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+<aside>
+  <div class="brand">工创搬运 <span>v2.0</span></div>
+  <span id="count" class="sub" aria-live="polite">实车验收进度</span>
+  <progress id="progress" value="0" max="1"></progress>
+  <nav id="nav" aria-label="章节导航"></nav>
+  <div class="sideTools">
+    <button id="print">打印</button>
+    <button id="export">导出记录</button>
+  </div>
+  <small id="storeHint">勾选仅存本机浏览器，不写主控。</small>
+</aside>
+
+<main>
+<header id="top">
+  <div class="eyebrow">GONGXUN · STM32F407VET6 · V2.0 · 可视化标定速查</div>
+  <h1>实车标定手册</h1>
+  <p>只保留<b>决定小车能不能跑准、抓准、赛稳</b>的核心标定项。辅助检查和排障细节全部收进折叠区，平时顺着下面 6 步走一遍就能把整车调好。</p>
+  <div class="quick">
+    <a href="#first">接线图 ↓</a>
+    <a href="#drive">底盘计算器 ↓</a>
+    <a href="#arm">机械臂三轴 ↓</a>
+    <a href="#servo">舵机脉宽 ↓</a>
+    <a href="#field">场地与外廓 ↓</a>
+    <a href="#vision">视觉三点 ↓</a>
+    <a href="#table">查 129 项参数 ↓</a>
+  </div>
+  <div class="roadmap" aria-label="标定路线图">
+    <a href="#first"><b>01–02</b>接线 &amp; KEY 极性</a>
+    <a href="#drive"><b>03–04</b>轮向 · 轮径 · 横移</a>
+    <a href="#arm"><b>05</b>三轴标线 &amp; 软限位</a>
+    <a href="#servo"><b>06–07</b>舵机脉宽 &amp; 13 点</a>
+    <a href="#vision"><b>08–10</b>场地 · 视觉 · 屏</a>
+    <a href="#save"><b>11–13</b>保存 &amp; 比赛速查</a>
+  </div>
+</header>
+
+<!-- 01 -->
+<section id="first">
+  <div class="sec-head">
+    <h2 data-n="01">接线与上电</h2>
+    <span class="goal">产出：确认 5 条串口/总线 + 4 个舵机口接对，备份旧 <code>.gx2</code></span>
+  </div>
+  <figure class="fig">
+    <svg viewBox="0 0 820 260" role="img" aria-label="STM32F407 整车接口连接拓扑图">
+      <defs>
+        <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0,1 L10,5 L0,9 z" fill="#0c7266"/>
+        </marker>
+        <marker id="ar-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0,1 L10,5 L0,9 z" fill="#1c568c"/>
+        </marker>
+        <marker id="ar-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0,1 L10,5 L0,9 z" fill="#c06c12"/>
+        </marker>
+      </defs>
+      <!-- Left column: Peripherals -->
+      <rect x="14" y="16" width="210" height="58" rx="9" fill="#e8f2fc" stroke="#8ab8e0" stroke-width="1.5"/>
+      <text x="26" y="39" font-size="13" font-weight="700" fill="#164a78">无线 DAP / 上位机</text>
+      <text x="26" y="59" font-size="11.5" fill="#355e82" class="mono">SWD + USART1 · 115200 8N1</text>
+
+      <rect x="14" y="96" width="210" height="62" rx="9" fill="#e5f5f2" stroke="#8ec8bf" stroke-width="1.5"/>
+      <text x="26" y="119" font-size="13" font-weight="700" fill="#0b5f55">JY901S 姿态模块</text>
+      <text x="26" y="139" font-size="11.5" fill="#2c665f" class="mono">TX → PC7 · 仅读 · 9600 起</text>
+
+      <rect x="14" y="180" width="210" height="64" rx="9" fill="#fff5e3" stroke="#e4b572" stroke-width="1.5"/>
+      <text x="26" y="203" font-size="13" font-weight="700" fill="#7d4300">车载串口屏（选 U14）</text>
+      <text x="26" y="222" font-size="11.5" fill="#7d4300" class="mono">UART4 · PC10 TX / PC11 RX</text>
+      <text x="26" y="237" font-size="10.5" fill="#8f5d22">screen_port=4 · U15 留空</text>
+
+      <!-- Center: MCU -->
+      <rect x="305" y="42" width="210" height="176" rx="14" fill="#102937" stroke="#0c7266" stroke-width="2.5"/>
+      <text x="410" y="76" font-size="16" font-weight="800" fill="#ffffff" text-anchor="middle">STM32F407VET6</text>
+      <text x="410" y="97" font-size="11.5" fill="#82e6cf" text-anchor="middle" class="mono">gongxun_v2.0 · 168 MHz</text>
+      <rect x="325" y="116" width="170" height="28" rx="6" fill="#1c4154"/>
+      <text x="410" y="134" font-size="11.5" fill="#dcecf2" text-anchor="middle" class="mono">KEY: PC1 · LED: PC0</text>
+      <rect x="325" y="152" width="170" height="28" rx="6" fill="#1c4154"/>
+      <text x="410" y="170" font-size="11.5" fill="#dcecf2" text-anchor="middle" class="mono">PWM: PB4/PB5/PB6/(PB7)</text>
+      <text x="410" y="203" font-size="11" fill="#9bc2cc" text-anchor="middle">双扇区 Flash 存 129 项参数</text>
+
+      <!-- Right column: Motors, Pi, Servos -->
+      <rect x="596" y="16" width="210" height="72" rx="9" fill="#e5f5f2" stroke="#8ec8bf" stroke-width="1.5"/>
+      <text x="608" y="38" font-size="13" font-weight="700" fill="#0b5f55">张大头 1–7 号闭环电机</text>
+      <text x="608" y="56" font-size="11" fill="#2c665f" class="mono">USART3 · PD8/PD9 · 115200</text>
+      <text x="608" y="74" font-size="11" fill="#2c665f">1–4 轮 · 5 回转 · 6 升降 · 7 伸缩</text>
+
+      <rect x="596" y="102" width="210" height="68" rx="9" fill="#e8f2fc" stroke="#8ab8e0" stroke-width="1.5"/>
+      <text x="608" y="124" font-size="13" font-weight="700" fill="#164a78">树莓派 5（双摄 + 雷达）</text>
+      <text x="608" y="142" font-size="11" fill="#355e82" class="mono">U10 / UART5 · PC12 / PD2</text>
+      <text x="608" y="159" font-size="11" fill="#355e82">CY-Lidar01 + 扫码 + 夹爪摄</text>
+
+      <rect x="596" y="184" width="210" height="62" rx="9" fill="#fdeee9" stroke="#e0a290" stroke-width="1.5"/>
+      <text x="608" y="206" font-size="13" font-weight="700" fill="#8b2816">3 路舵机（50 Hz PWM）</text>
+      <text x="608" y="224" font-size="11" fill="#8b2816" class="mono">1 夹爪CN2 · 3 料盘CN3 · 2 雷达CN13</text>
+      <text x="608" y="239" font-size="10.5" fill="#9a3e2c">⚠ 4 号 U17 留空（线序反向）</text>
+
+      <!-- Connectors -->
+      <line x1="224" y1="45" x2="305" y2="80" stroke="#1c568c" stroke-width="2" marker-start="url(#ar-b)" marker-end="url(#ar-b)"/>
+      <text x="264" y="55" font-size="10.5" fill="#1c568c" text-anchor="middle" class="mono">H1</text>
+
+      <line x1="224" y1="127" x2="305" y2="127" stroke="#0c7266" stroke-width="2" marker-end="url(#ar)"/>
+      <text x="264" y="120" font-size="10.5" fill="#0c7266" text-anchor="middle" class="mono">USART6</text>
+
+      <line x1="224" y1="212" x2="305" y2="178" stroke="#c06c12" stroke-width="2" marker-start="url(#ar-a)" marker-end="url(#ar-a)"/>
+      <text x="264" y="209" font-size="10.5" fill="#8a4a00" text-anchor="middle" class="mono">U14</text>
+
+      <line x1="515" y1="84" x2="596" y2="52" stroke="#0c7266" stroke-width="2" marker-start="url(#ar)" marker-end="url(#ar)"/>
+      <text x="556" y="60" font-size="10.5" fill="#0c7266" text-anchor="middle" class="mono">Emm·6B</text>
+
+      <line x1="515" y1="136" x2="596" y2="136" stroke="#1c568c" stroke-width="2" marker-start="url(#ar-b)" marker-end="url(#ar-b)"/>
+      <text x="556" y="129" font-size="10.5" fill="#1c568c" text-anchor="middle" class="mono">UART5</text>
+
+      <line x1="515" y1="184" x2="596" y2="215" stroke="#a62f1a" stroke-width="2"/>
+      <text x="556" y="212" font-size="10.5" fill="#8b2816" text-anchor="middle" class="mono">50Hz</text>
+    </svg>
+    <figcaption>核心接线总览。所有驱动器参数（轮径、软限位、舵机脉宽、13 个点）都通过无线 DAP 下发并存进 F407 片内 Flash。</figcaption>
+  </figure>
+  <ol class="steps">
+    <li>打开 <code>gongxun_v2.uvprojx</code> 下载固件时选<b>扇区擦除</b>（整片擦除会清空已有标定）。</li>
+    <li>启动 <code>Gongxun.exe</code>，连无线 DAP（115200 8N1），点 <kbd>连通测试</kbd> 看到 <code>PONG</code>。</li>
+    <li>进 <kbd>参数与示教 → 查存档</kbd>；如果板上已有旧档，先 <kbd>读回主控 → 另存档案</kbd> 留一份 <code>.gx2</code>。</li>
+  </ol>
+  <div class="warn-box"><b>安全底线：</b>第一次调驱动留好独立断电开关；调 6 号升降时托住防坠；禁止用手顶通电车轮，禁止靠撞挡块找零。</div>
+  <details><summary>可选复核：接口针脚明细 &amp; 冷启动供电</summary>
+    <ul>
+      <li><b>H1 无线 DAP</b>：PA13 SWDIO、PA14 SWCLK、PA9 TX、PA10 RX；RST 只复位。</li>
+      <li><b>USART3 总线</b>：PD8/PD9，U3–U8、U18、U19 并联；Emm 闭环、115200、16 细分、<code>response=1</code>、帧尾 <code>6B</code>。</li>
+      <li><b>U14 改线提醒</b>：原 U15（与 DAP 共用 USART1）线束改接 U14 时需对调 2、3 脚并核实地线。</li>
+      <li>冷启动验收必须让 F407 真正掉电（防止 USB/DAP 反向供电）。</li>
+    </ul>
+  </details>
+  <div class="verify">
+    <label class="check"><input type="checkbox" id="c-power">供电、断电开关、升降防坠与接线核对无误</label>
+    <label class="check"><input type="checkbox" id="c-serial">收到 PONG、版本正常，已备份旧档</label>
+  </div>
+</section>
+
+<!-- 02 -->
+<section id="key">
+  <div class="sec-head">
+    <h2 data-n="02">启动键 KEY 极性</h2>
+    <span class="goal">产出：确认 <code>key_input</code>（0 PC1低 / 1 PC1高 / 2 PC13低）</span>
+  </div>
+  <div class="g-fig">
+    <figure class="fig">
+      <svg viewBox="0 0 500 132" role="img" aria-label="KEY 按键持续时间与动作对应时间轴">
+        <text x="12" y="20" font-size="12" font-weight="700" fill="#14252f">按住 KEY 时长 → 对应动作（去抖 35 ms）</text>
+        <!-- Bar track -->
+        <rect x="12" y="38" width="90" height="36" rx="6" fill="#0c7266"/>
+        <text x="57" y="54" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">短按发车</text>
+        <text x="57" y="68" font-size="10" fill="#d3f7ef" text-anchor="middle" class="mono">0.035–0.8s</text>
+
+        <rect x="108" y="38" width="84" height="36" rx="6" fill="#cfdbe0"/>
+        <text x="150" y="54" font-size="11.5" font-weight="700" fill="#415864" text-anchor="middle">忽略</text>
+        <text x="150" y="68" font-size="10" fill="#546b77" text-anchor="middle" class="mono">0.8–1.5s</text>
+
+        <rect x="198" y="38" width="150" height="36" rx="6" fill="#1c568c"/>
+        <text x="273" y="54" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">切换 1 / 2 区（不发车）</text>
+        <text x="273" y="68" font-size="10" fill="#dcecfb" text-anchor="middle" class="mono">1.5–4.0s</text>
+
+        <rect x="354" y="38" width="134" height="36" rx="6" fill="#a62f1a"/>
+        <text x="421" y="54" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">退出待赛 / 取消</text>
+        <text x="421" y="68" font-size="10" fill="#fbe2dc" text-anchor="middle" class="mono">≥ 4.0s</text>
+
+        <text x="12" y="100" font-size="11.5" fill="#526875">· 建议节奏：发车按 <b style="color:#0c7266">0.2s</b> · 切区按 <b style="color:#1c568c">2s</b> · 运行中再按一下立即请求停机</text>
+        <text x="12" y="119" font-size="11.5" fill="#8a4a00">⚠ 勿按住 KEY 上电/复位；RST 只是复位键，不能代替启动或急停</text>
+      </svg>
+    </figure>
+    <ol class="steps">
+      <li>松开两个键正常上电，在 <kbd>参数与示教 → 启动输入</kbd> 先选 <b>PC1 低有效</b>，点 <kbd>KEY 自检</kbd>。</li>
+      <li>按提示按下并松开；12 秒内通过即可。若提示未检测到按下或未松手，改试 <b>PC1 高有效</b>。</li>
+      <li>两种都失败再查原理图是否连到 BOOT0，或改接外接 <b>PC13 对 GND</b> 常开键。通过后在键旁贴“启动”标签。</li>
+    </ol>
+  </div>
+  <div class="verify">
+    <label class="check"><input type="checkbox" id="c-key">已测通 KEY 有效电平，按下/松开识别稳定</label>
+  </div>
+</section>
+
+<!-- 03 -->
+<section id="motors">
+  <div class="sec-head">
+    <h2 data-n="03">轮向与陀螺仪正负</h2>
+    <span class="goal">产出：确认 <code>motor_sign[0..3]</code> 与 JY901S 航向方向</span>
+  </div>
+  <div class="g-fig">
+    <figure class="fig">
+      <svg viewBox="0 0 540 245" role="img" aria-label="X型麦轮俯视轮位、箭头方向与四种运动组合">
+        <!-- Main Chassis -->
+        <rect x="34" y="42" width="166" height="172" rx="16" fill="#e5f5f2" stroke="#0c7266" stroke-width="2"/>
+        <text x="117" y="28" font-size="13" font-weight="800" fill="#0c7266" text-anchor="middle">↑ 车头 (+X)</text>
+        <text x="12" y="132" font-size="11" fill="#526875" text-anchor="middle" transform="rotate(-90 12 132)">+Y 左</text>
+        <!-- X rollers -->
+        <line x1="34" y1="74" x2="72" y2="54" stroke="#8abeb6" stroke-width="2" stroke-dasharray="4 3"/>
+        <!-- 4 wheels -->
+        <rect x="20" y="54" width="32" height="58" rx="6" fill="#102937"/>
+        <text x="36" y="80" font-size="12" font-weight="700" fill="#82e6cf" text-anchor="middle">1</text>
+        <text x="36" y="96" font-size="10" fill="#fff" text-anchor="middle">FL +</text>
+        <line x1="26" y1="62" x2="46" y2="104" stroke="#4cc2b2" stroke-width="2" opacity=".7"/>
+
+        <rect x="182" y="54" width="32" height="58" rx="6" fill="#102937"/>
+        <text x="198" y="80" font-size="12" font-weight="700" fill="#82e6cf" text-anchor="middle">2</text>
+        <text x="198" y="96" font-size="10" fill="#fff" text-anchor="middle">FR −</text>
+        <line x1="208" y1="62" x2="188" y2="104" stroke="#4cc2b2" stroke-width="2" opacity=".7"/>
+
+        <rect x="20" y="144" width="32" height="58" rx="6" fill="#102937"/>
+        <text x="36" y="170" font-size="12" font-weight="700" fill="#82e6cf" text-anchor="middle">3</text>
+        <text x="36" y="186" font-size="10" fill="#fff" text-anchor="middle">RL +</text>
+        <line x1="46" y1="152" x2="26" y2="194" stroke="#4cc2b2" stroke-width="2" opacity=".7"/>
+
+        <rect x="182" y="144" width="32" height="58" rx="6" fill="#102937"/>
+        <text x="198" y="170" font-size="12" font-weight="700" fill="#82e6cf" text-anchor="middle">4</text>
+        <text x="198" y="186" font-size="10" fill="#fff" text-anchor="middle">RR −</text>
+        <line x1="188" y1="152" x2="208" y2="194" stroke="#4cc2b2" stroke-width="2" opacity=".7"/>
+
+        <!-- Center IMU yaw hint -->
+        <circle cx="117" cy="128" r="30" fill="#fff" stroke="#1c568c" stroke-width="1.5"/>
+        <path d="M136 116 A22 22 0 1 0 138 138" fill="none" stroke="#1c568c" stroke-width="2.5" marker-end="url(#ar-b)"/>
+        <text x="117" y="126" font-size="10.5" font-weight="700" fill="#1c568c" text-anchor="middle">IMU</text>
+        <text x="117" y="140" font-size="10" fill="#1c568c" text-anchor="middle">左转 +</text>
+        <text x="117" y="232" font-size="11" fill="#526875" text-anchor="middle">俯视 · 默认轮向 <tspan class="mono" font-weight="700" fill="#0c7266">+-+-</tspan>（看轮毂顶部）</text>
+
+        <!-- 4 Mini motion cards on right -->
+        <!-- Forward -->
+        <rect x="252" y="34" width="130" height="86" rx="9" fill="#fff" stroke="#d5e0e5"/>
+        <text x="317" y="54" font-size="12.5" font-weight="700" fill="#102937" text-anchor="middle">前进</text>
+        <text x="285" y="79" font-size="16" font-weight="700" fill="#0c7266" text-anchor="middle">↑</text>
+        <text x="349" y="79" font-size="16" font-weight="700" fill="#0c7266" text-anchor="middle">↑</text>
+        <text x="285" y="106" font-size="16" font-weight="700" fill="#0c7266" text-anchor="middle">↑</text>
+        <text x="349" y="106" font-size="16" font-weight="700" fill="#0c7266" text-anchor="middle">↑</text>
+        <!-- Strafe Left -->
+        <rect x="396" y="34" width="130" height="86" rx="9" fill="#fff" stroke="#d5e0e5"/>
+        <text x="461" y="54" font-size="12.5" font-weight="700" fill="#102937" text-anchor="middle">左移（←）</text>
+        <text x="429" y="79" font-size="16" font-weight="700" fill="#c06c12" text-anchor="middle">↓</text>
+        <text x="493" y="79" font-size="16" font-weight="700" fill="#0c7266" text-anchor="middle">↑</text>
+        <text x="429" y="106" font-size="16" font-weight="700" fill="#0c7266" text-anchor="middle">↑</text>
+        <text x="493" y="106" font-size="16" font-weight="700" fill="#c06c12" text-anchor="middle">↓</text>
+        <!-- Strafe Right -->
+        <rect x="252" y="132" width="130" height="86" rx="9" fill="#fff" stroke="#d5e0e5"/>
+        <text x="317" y="152" font-size="12.5" font-weight="700" fill="#102937" text-anchor="middle">右移（→）</text>
+        <text x="285" y="177" font-size="16" font-weight="700" fill="#0c7266" text-anchor="middle">↑</text>
+        <text x="349" y="177" font-size="16" font-weight="700" fill="#c06c12" text-anchor="middle">↓</text>
+        <text x="285" y="204" font-size="16" font-weight="700" fill="#c06c12" text-anchor="middle">↓</text>
+        <text x="349" y="204" font-size="16" font-weight="700" fill="#0c7266" text-anchor="middle">↑</text>
+        <!-- Turn Left -->
+        <rect x="396" y="132" width="130" height="86" rx="9" fill="#fff" stroke="#d5e0e5"/>
+        <text x="461" y="152" font-size="12.5" font-weight="700" fill="#102937" text-anchor="middle">原地左转（↺）</text>
+        <text x="429" y="177" font-size="16" font-weight="700" fill="#c06c12" text-anchor="middle">↓</text>
+        <text x="493" y="177" font-size="16" font-weight="700" fill="#0c7266" text-anchor="middle">↑</text>
+        <text x="429" y="204" font-size="16" font-weight="700" fill="#c06c12" text-anchor="middle">↓</text>
+        <text x="493" y="204" font-size="16" font-weight="700" fill="#0c7266" text-anchor="middle">↑</text>
+      </svg>
+    </figure>
+    <ol class="steps">
+      <li><b>七轴巡检</b>：<kbd>步进电机 → 七轴只读巡检</kbd>，确认 1–7 号唯一、<code>fw=Emm closed=1 scale=0</code>、无报警。</li>
+      <li><b>架空点动轮向</b>：在轮毂贴纸，逐台点动 32 脉冲，看<b>轮毂顶部</b>朝前还是朝后（不看小滚子），填入 <code>+-+-</code> 并应用。换线/换轮后必重测。</li>
+      <li><b>IMU 极性</b>：车放平点 <kbd>姿态传感器 → 记为零点</kbd>，手转车身俯视逆时针（左转）90°，相对角应为<b>正</b>，右转为负。</li>
+    </ol>
+  </div>
+  <details><summary>可选复核：IMU 静置 5 秒 &amp; 心跳保护</summary>
+    <p>电机断电/上电静止各测一次 5 秒，确认无突跳和持续丢帧（原测 9600 波特率约 10 Hz）。斜放时俯仰读数不作水平基准。心跳为 0 时驱动器无断线自停，台架允许，赛前建议按实际需要配置。</p>
+  </details>
+  <div class="verify">
+    <label class="check"><input type="checkbox" id="c-seven">1–7 号地址唯一且无故障</label>
+    <label class="check"><input type="checkbox" id="c-wheels">四轮方向与上图一致（松手即停）</label>
+    <label class="check"><input type="checkbox" id="c-imu">IMU 左转增、右转减，数据连续无突跳</label>
+  </div>
+</section>
+
+<!-- 04 -->
+<section id="drive">
+  <div class="sec-head">
+    <h2 data-n="04">底盘几何与走距</h2>
+    <span class="goal">产出：有效轮径 <code>diameter_um</code>、轮距/轴距、横移倍率 <code>strafe_pct</code></span>
+  </div>
+  <div class="g-fig">
+    <figure class="fig">
+      <svg viewBox="0 0 460 220" role="img" aria-label="底盘几何尺寸示意图（轴距216、轮距217.4 CAD参考）">
+        <rect x="112" y="42" width="236" height="136" rx="14" fill="#f3f8fb" stroke="#9db9c7" stroke-width="1.5" stroke-dasharray="5 3"/>
+        <!-- 4 wheels -->
+        <rect x="102" y="28" width="60" height="24" rx="5" fill="#102937"/>
+        <rect x="102" y="168" width="60" height="24" rx="5" fill="#102937"/>
+        <rect x="298" y="28" width="60" height="24" rx="5" fill="#102937"/>
+        <rect x="298" y="168" width="60" height="24" rx="5" fill="#102937"/>
+        <!-- center lines -->
+        <line x1="132" y1="40" x2="328" y2="40" stroke="#1c568c" stroke-width="1.2" stroke-dasharray="3 3"/>
+        <line x1="132" y1="180" x2="328" y2="180" stroke="#1c568c" stroke-width="1.2" stroke-dasharray="3 3"/>
+        <!-- Wheelbase dimension (X) -->
+        <line x1="132" y1="110" x2="328" y2="110" stroke="#0c7266" stroke-width="2" marker-start="url(#ar)" marker-end="url(#ar)"/>
+        <rect x="172" y="96" width="116" height="24" rx="4" fill="#fff" stroke="#9ad0c8"/>
+        <text x="230" y="112" font-size="11.5" font-weight="700" fill="#0c7266" text-anchor="middle" class="mono">轴距 216.0 mm</text>
+        <!-- Track dimension (Y/Z) -->
+        <line x1="78" y1="40" x2="78" y2="180" stroke="#1c568c" stroke-width="2" marker-start="url(#ar-b)" marker-end="url(#ar-b)"/>
+        <rect x="10" y="98" width="64" height="32" rx="4" fill="#e8f2fc" stroke="#9dc2e6"/>
+        <text x="42" y="111" font-size="10.5" font-weight="700" fill="#1c568c" text-anchor="middle">轮距</text>
+        <text x="42" y="124" font-size="10.5" font-weight="700" fill="#1c568c" text-anchor="middle" class="mono">217.4</text>
+        <!-- Wheel label -->
+        <text x="328" y="20" font-size="11" fill="#14252f" text-anchor="middle">标称 Ø75 / 参考 Ø76</text>
+        <text x="392" y="114" font-size="11" font-weight="700" fill="#0c7266">→ 车头</text>
+        <text x="230" y="209" font-size="11" fill="#526875" text-anchor="middle">软件横移/旋转用有效轮径 &amp; 接地中心（实测为准）</text>
+      </svg>
+    </figure>
+    <div>
+      <div class="kpis" style="grid-template-columns:1fr 1fr;margin-top:0">
+        <div class="kpi"><small>轴距 <span class="tag cad">CAD</span></small><b>216.0 mm</b></div>
+        <div class="kpi"><small>估计轮距 <span class="tag cad">CAD</span></small><b>217.4 mm</b></div>
+        <div class="kpi"><small>半轴距+半轮距 <span class="tag cad">CAD</span></small><b>216.7 mm</b></div>
+        <div class="kpi"><small>传动比 / 标称轮径</small><b>1:1 / Ø75</b></div>
+      </div>
+      <ol class="steps">
+        <li><b>定距前后各 3 趟</b>（500–1000 mm），停稳量起点到终点的直行投影，填入上位机 <kbd>卷尺实测</kbd> → 采纳建议轮径。</li>
+        <li>直行准后清空，<b>定距左右各 3 趟</b>，只改<b>横移补偿 %</b>。</li>
+        <li>开启<b>平移保向</b>，实测直行偏角与定角 90°/180° 误差（需在地面做，不要架空）。</li>
+      </ol>
+      <p class="sub">界面填 <code>76</code>（mm），存档自动存为 <code>76000</code>（µm）。<code>brake ≤ ramp</code>。</p>
+    </div>
+  </div>
+
+  <!-- Interactive calculator -->
+  <div class="calc" aria-label="轮径与横移补偿计算器">
+    <h3>实时换算小工具（不写主控，帮你手算复核）</h3>
+    <div class="calc-grid">
+      <label>当前轮径 (mm)<input id="calc-d" type="number" step="0.1" value="76"></label>
+      <label>当前横移倍率 (%)<input id="calc-s" type="number" step="1" value="100"></label>
+      <label>编码器估算距离 (mm)<input id="calc-enc" type="number" step="1" value="998"></label>
+      <label>卷尺实测距离 (mm)<input id="calc-tape" type="number" step="1" value="950"></label>
+    </div>
+    <div class="calc-out" id="calc-out">
+      <span>建议有效轮径：<b id="calc-new-d">72.345 mm</b> <span class="sub" id="calc-new-um">(72345 µm)</span></span>
+      <span>或横移补偿：<b id="calc-new-s">105%</b></span>
+      <span class="sub">（直行调轮径，横移调倍率，两项分别测）</span>
+    </div>
+  </div>
+
+  <details><summary>可选复核：为什么上位机不接收某趟测量 / 保向调参要点</summary>
+    <ul>
+      <li>必须按住定距按钮直至自动结束，目标 ≥ 100 mm，整表已同步；提前松手、打滑超 30% 或各趟极差超 5% 会被拦截。</li>
+      <li>保向 PD：先小幅调 P（如 1.40），出现来回晃再加 D；不晃就不用加大 D。默认 180 RPM 是软件上限，比赛速度按带载刹停余量分级测试。</li>
+    </ul>
+  </details>
+  <div class="verify">
+    <label class="check"><input type="checkbox" id="c-geom">轴距/轮距/传动比已核对</label>
+    <label class="check"><input type="checkbox" id="c-forward">前进/后退各 3 趟，有效轮径复测合格</label>
+    <label class="check"><input type="checkbox" id="c-strafe">左移/右移复测合格，带载刹停无越界</label>
+  </div>
+</section>
+
+<!-- 05 -->
+<section id="arm">
+  <div class="sec-head">
+    <h2 data-n="05">三轴原点与软限位</h2>
+    <span class="goal">产出：3 处实体标线 + <code>axis[0..2].min/max</code> + <code>lift_sign / reach_sign</code></span>
+  </div>
+  <div class="g-fig">
+    <figure class="fig">
+      <svg viewBox="0 0 490 232" role="img" aria-label="三轴机械臂结构与软限位区间示意">
+        <!-- Base -->
+        <rect x="36" y="182" width="190" height="22" rx="5" fill="#102937"/>
+        <text x="131" y="197" font-size="11" fill="#82e6cf" text-anchor="middle">底盘（回转轴心 X=2, Z=−55 CAD）</text>
+        <!-- Axis 5 turntable -->
+        <rect x="74" y="156" width="90" height="26" rx="6" fill="#e5f5f2" stroke="#0c7266" stroke-width="2"/>
+        <text x="119" y="173" font-size="11.5" font-weight="700" fill="#0b5f55" text-anchor="middle">5 回转</text>
+        <text x="200" y="168" font-size="10.5" fill="#1c568c" class="mono">20:60 (3:1)</text>
+        <!-- Mark 1 -->
+        <circle cx="74" cy="169" r="5" fill="#d9821f"/>
+        <line x1="69" y1="169" x2="36" y2="148" stroke="#d9821f" stroke-width="1.3"/>
+        <text x="14" y="143" font-size="10.5" font-weight="700" fill="#8a4a00">标线①</text>
+
+        <!-- Axis 6 lift column -->
+        <rect x="106" y="28" width="26" height="128" rx="4" fill="#d9e8ef" stroke="#1c568c" stroke-width="1.8"/>
+        <line x1="119" y1="36" x2="119" y2="148" stroke="#1c568c" stroke-width="1.5" stroke-dasharray="4 3"/>
+        <text x="86" y="92" font-size="11.5" font-weight="700" fill="#1c568c" text-anchor="end">6 升降</text>
+        <text x="86" y="108" font-size="10" fill="#526875" text-anchor="end">↑ lift_sign</text>
+        <!-- Lift carriage -->
+        <rect x="97" y="64" width="44" height="30" rx="5" fill="#1c568c"/>
+        <!-- Mark 2 -->
+        <circle cx="106" cy="79" r="5" fill="#d9821f"/>
+        <line x1="101" y1="79" x2="48" y2="62" stroke="#d9821f" stroke-width="1.3"/>
+        <text x="14" y="57" font-size="10.5" font-weight="700" fill="#8a4a00">标线②</text>
+
+        <!-- Axis 7 reach slide -->
+        <rect x="141" y="70" width="142" height="18" rx="4" fill="#e5f5f2" stroke="#0c7266" stroke-width="1.8"/>
+        <rect x="242" y="62" width="40" height="34" rx="5" fill="#0c7266"/>
+        <text x="262" y="83" font-size="11" font-weight="700" fill="#fff" text-anchor="middle">夹爪</text>
+        <text x="208" y="55" font-size="11.5" font-weight="700" fill="#0c7266" text-anchor="middle">7 伸缩 → reach_sign</text>
+        <text x="208" y="106" font-size="10" fill="#1c568c" text-anchor="middle" class="mono">m1 Z20 · 62.83 mm/转 · 行程≈100</text>
+        <!-- Mark 3 -->
+        <circle cx="155" cy="79" r="5" fill="#d9821f"/>
+        <line x1="155" y1="84" x2="178" y2="128" stroke="#d9821f" stroke-width="1.3"/>
+        <text x="182" y="132" font-size="10.5" font-weight="700" fill="#8a4a00">标线③ 缩回位</text>
+
+        <!-- Soft limit visual bars -->
+        <rect x="310" y="24" width="166" height="182" rx="9" fill="#fff" stroke="#d5e0e5"/>
+        <text x="393" y="45" font-size="12" font-weight="700" fill="#102937" text-anchor="middle">软限位示例区间（脉冲）</text>
+        <!-- 5 -->
+        <text x="322" y="72" font-size="11" font-weight="700" fill="#14252f">5 回转</text>
+        <rect x="322" y="78" width="142" height="12" rx="6" fill="#e2ebee"/>
+        <rect x="334" y="78" width="118" height="12" rx="6" fill="#0c7266" opacity=".8"/>
+        <line x1="393" y1="75" x2="393" y2="93" stroke="#d9821f" stroke-width="2.5"/>
+        <text x="322" y="102" font-size="10" fill="#526875" class="mono">min -5000     0     +5000</text>
+        <!-- 6 -->
+        <text x="322" y="124" font-size="11" font-weight="700" fill="#14252f">6 升降</text>
+        <rect x="322" y="130" width="142" height="12" rx="6" fill="#e2ebee"/>
+        <rect x="334" y="130" width="108" height="12" rx="6" fill="#1c568c" opacity=".8"/>
+        <line x1="432" y1="127" x2="432" y2="145" stroke="#d9821f" stroke-width="2.5"/>
+        <text x="322" y="154" font-size="10" fill="#526875" class="mono">min -4000         0 +200</text>
+        <!-- 7 -->
+        <text x="322" y="176" font-size="11" font-weight="700" fill="#14252f">7 伸缩</text>
+        <rect x="322" y="182" width="142" height="12" rx="6" fill="#e2ebee"/>
+        <rect x="334" y="182" width="118" height="12" rx="6" fill="#0c7266" opacity=".8"/>
+        <line x1="344" y1="179" x2="344" y2="197" stroke="#d9821f" stroke-width="2.5"/>
+        <text x="322" y="206" font-size="10" fill="#526875" class="mono">-200  0            +4000</text>
+      </svg>
+      <figcaption>橙点 = 每次上电前手动对齐的永久标线（默认对应收车 0、0、0）。16 细分下 1.8° 电机每圈 <b>3200 脉冲</b>（编码器 65536）。</figcaption>
+    </figure>
+    <ol class="steps">
+      <li><b>画 3 处永久标线</b>：选收车安全位（不碰挡块、夹爪可收起），固定件与运动件各画一线，建议定为 <code>0,0,0</code>。</li>
+      <li><kbd>参数与示教 → 读三轴每圈脉冲</kbd> → 给小区间点 <kbd>下发示教范围</kbd> → 摆齐标线点 <kbd>三轴认标记</kbd>。</li>
+      <li><kbd>机械臂调试</kbd> 小步点动（1 或 8 脉冲、5–10 RPM），确认升高/伸长为正填 <code>+1</code>，反之 <code>-1</code>。</li>
+      <li>慢慢探到<b>留有余量</b>的软边界，点 <kbd>当前位置填下限 / 上限</kbd>；每次改完重新点 <kbd>下发示教范围</kbd>。</li>
+    </ol>
+  </div>
+  <div class="warn-box"><b>记住：</b><b>断电后多圈位置不保留</b>，所以每次上电前把三轴摆到标线再上电。如果中途撞限位或外力拨动轴，重新摆齐点“三轴认标记”。想换上电标记位置时用 <kbd>记录收车姿态</kbd> 并同步重画标线。</div>
+  <details><summary>可选复核：提前停车 <code>guard_ms</code> 与收拢容差</summary>
+    <p>带载测试长按松手时的惯性滑行量，调整 <code>guard_ms</code>（默认 300 ms）。<code>start_tolerance</code> 按实际对标线重复误差设置，不靠放大容差掩盖错位。</p>
+  </details>
+  <div class="verify">
+    <label class="check"><input type="checkbox" id="c-axis">3 处永久标线、PPR、正方向、软限位余量已定</label>
+    <label class="check"><input type="checkbox" id="c-brake">带载正反向运动及停稳坐标一致</label>
+  </div>
+</section>
+
+<!-- 06 -->
+<section id="servo">
+  <div class="sec-head">
+    <h2 data-n="06">舵机脉宽与口号</h2>
+    <span class="goal">产出：核对 <b>1 夹爪 / 3 料盘 / 2 雷达</b> 口号 + 各目标安全 µs &amp; 等待 ms</span>
+  </div>
+  <div class="g-fig-r">
+    <figure class="fig">
+      <svg viewBox="0 0 380 185" role="img" aria-label="舵机物理插座引脚序与 U17 反向警告">
+        <text x="190" y="20" font-size="12.5" font-weight="700" fill="#102937" text-anchor="middle">插座引脚序（勿凭线色盲插！）</text>
+        <!-- Normal ports 1-3 -->
+        <rect x="14" y="34" width="352" height="72" rx="9" fill="#e5f5f2" stroke="#8ec8bf"/>
+        <text x="26" y="54" font-size="12" font-weight="700" fill="#0b5f55">1–3 号口：正常序</text>
+        <text x="26" y="74" font-size="11" fill="#14252f">1 夹爪 CN2 (PB4) · 2 雷达 CN13 (PB5) · 3 料盘 CN3 (PB6)</text>
+        <rect x="26" y="83" width="90" height="16" rx="4" fill="#102937"/><text x="71" y="95" font-size="10" fill="#fff" text-anchor="middle" class="mono">1: GND</text>
+        <rect x="122" y="83" width="90" height="16" rx="4" fill="#c0392b"/><text x="167" y="95" font-size="10" fill="#fff" text-anchor="middle" class="mono">2: 5V</text>
+        <rect x="218" y="83" width="90" height="16" rx="4" fill="#d9821f"/><text x="263" y="95" font-size="10" fill="#fff" text-anchor="middle" class="mono">3: SIG</text>
+        <!-- U17 reversed -->
+        <rect x="14" y="116" width="352" height="58" rx="9" fill="#fdeee9" stroke="#e0a290" stroke-width="1.5"/>
+        <text x="26" y="135" font-size="12" font-weight="700" fill="#8b2816">⚠ 4 号口 U17 (PB7)：预留留空 · 线序反向！</text>
+        <rect x="26" y="146" width="90" height="16" rx="4" fill="#d9821f"/><text x="71" y="158" font-size="10" fill="#fff" text-anchor="middle" class="mono">1: SIG</text>
+        <rect x="122" y="146" width="90" height="16" rx="4" fill="#c0392b"/><text x="167" y="158" font-size="10" fill="#fff" text-anchor="middle" class="mono">2: 5V</text>
+        <rect x="218" y="146" width="90" height="16" rx="4" fill="#102937"/><text x="263" y="158" font-size="10" fill="#fff" text-anchor="middle" class="mono">3: GND</text>
+      </svg>
+    </figure>
+    <div class="pwm-list" aria-label="三路舵机示例脉宽区间条">
+      <div class="pwm-row">
+        <div class="pwm-top"><b>1 · 夹爪 <span class="sub mono">CN2 · servo[0].port=1</span></b><span class="sub">等 <code>220 ms</code></span></div>
+        <div class="pwm-track">
+          <div class="pwm-safe" style="left:20%;width:60%"></div>
+          <div class="pwm-dot" style="left:35%;background:#0c7266" title="张开示例 1200"></div>
+          <div class="pwm-dot" style="left:65%;background:#a62f1a" title="夹紧示例 1800"></div>
+        </div>
+        <div class="pwm-scale"><span>500</span><span>张 1200?</span><span>夹 1800?</span><span>2500 µs</span></div>
+      </div>
+      <div class="pwm-row">
+        <div class="pwm-top"><b>3 · 旋转料盘 <span class="sub mono">CN3 · servo[1].port=3</span></b><span class="sub">等 <code>250 ms</code></span></div>
+        <div class="pwm-track">
+          <div class="pwm-safe" style="left:20%;width:60%"></div>
+          <div class="pwm-dot" style="left:25%;background:#1c568c" title="槽1 1000"></div>
+          <div class="pwm-dot" style="left:50%;background:#1c568c" title="槽2 1500"></div>
+          <div class="pwm-dot" style="left:75%;background:#1c568c" title="槽3 2000"></div>
+        </div>
+        <div class="pwm-scale"><span>500</span><span>槽1 1000?</span><span>槽2 1500?</span><span>槽3 2000?</span><span>2500</span></div>
+      </div>
+      <div class="pwm-row">
+        <div class="pwm-top"><b>2 · 雷达伸缩 <span class="sub mono">CN13 · servo[2].port=2</span></b><span class="sub">等 <code>350 ms</code></span></div>
+        <div class="pwm-track">
+          <div class="pwm-safe" style="left:20%;width:60%"></div>
+          <div class="pwm-dot" style="left:30%;background:#d9821f" title="收回 1100"></div>
+          <div class="pwm-dot" style="left:67.5%;background:#0c7266" title="伸出 1850"></div>
+        </div>
+        <div class="pwm-scale"><span>500</span><span>收 1100?</span><span>伸 1850?</span><span>2500 µs</span></div>
+      </div>
+      <div class="pwm-legend"><span><i style="background:#0c7266"></i>张开/伸出</span><span><i style="background:#a62f1a"></i>夹紧</span><span><i style="background:#1c568c"></i>料盘槽 1–3</span><span><i style="background:#d9821f"></i>收回（带问号均为示例初值）</span></div>
+    </div>
+  </div>
+  <ol class="steps">
+    <li>若旧档案显示 <code>4、2、1</code>，先点 <kbd>参数与示教 → 恢复实车插座</kbd> 改为 <b>夹爪 1、料盘 3、雷达 2</b>。</li>
+    <li>卸连杆或留安全空间，填保守范围后点 <kbd>下发示教范围</kbd>。在 <kbd>舵机测试</kbd> 用 <code>±10 / ±50</code> 点 <kbd>单路测试 1 s</kbd> 试位置（可勾 <kbd>本目标微调 45 秒</kbd> 省弹窗）。</li>
+    <li>不顶死、不震颤后点 <kbd>记录已测试值</kbd>；带载实测最慢到位时间再加余量作等待时间 <code>wait_ms</code>。</li>
+  </ol>
+  <details><summary>可选复核：持续保持与释放</summary>
+    <p>需要带料试夹时再点“张爪保持 / 夹紧保持 / 转槽”。保存参数或重新下表前必须先托稳物料再点“释放舵机”。</p>
+  </details>
+  <div class="verify">
+    <label class="check"><input type="checkbox" id="c-servo">夹爪 1 / 料盘 3 / 雷达 2 口号及全部 µs、wait_ms 已实测</label>
+    <label class="check"><input type="checkbox" id="c-grip">带载不滑落、不堵转，雷达收回无干涉</label>
+  </div>
+</section>
+
+<!-- 07 -->
+<section id="pose">
+  <div class="sec-head">
+    <h2 data-n="07">示教 13 个抓放点</h2>
+    <span class="goal">产出：<code>pose[0..12]</code>（回转 / 升降 / 伸缩）</span>
+  </div>
+  <figure class="fig" style="margin-bottom:10px">
+    <svg viewBox="0 0 760 98" role="img" aria-label="13个示教点分组与安全动作顺序">
+      <rect x="8" y="10" width="112" height="54" rx="8" fill="#e5f5f2" stroke="#8ec8bf"/>
+      <text x="64" y="31" font-size="12.5" font-weight="700" fill="#0b5f55" text-anchor="middle">pose[0]</text>
+      <text x="64" y="50" font-size="11" fill="#2c665f" text-anchor="middle">原料转盘抓取</text>
+
+      <rect x="132" y="10" width="136" height="54" rx="8" fill="#e8f2fc" stroke="#8ab8e0"/>
+      <text x="200" y="31" font-size="12.5" font-weight="700" fill="#164a78" text-anchor="middle">pose[1..3]</text>
+      <text x="200" y="50" font-size="11" fill="#355e82" text-anchor="middle">车载槽 1 / 2 / 3</text>
+
+      <rect x="280" y="10" width="144" height="54" rx="8" fill="#fff5e3" stroke="#e4b572"/>
+      <text x="352" y="31" font-size="12.5" font-weight="700" fill="#7d4300" text-anchor="middle">pose[4..6]</text>
+      <text x="352" y="50" font-size="11" fill="#7d4300" text-anchor="middle">粗加工环 1 / 2 / 3</text>
+
+      <rect x="436" y="10" width="150" height="54" rx="8" fill="#e5f5f2" stroke="#8ec8bf"/>
+      <text x="511" y="31" font-size="12.5" font-weight="700" fill="#0b5f55" text-anchor="middle">pose[7..9]</text>
+      <text x="511" y="50" font-size="11" fill="#2c665f" text-anchor="middle">暂存下层环 1 / 2 / 3</text>
+
+      <rect x="598" y="10" width="154" height="54" rx="8" fill="#fdeee9" stroke="#e0a290"/>
+      <text x="675" y="31" font-size="12.5" font-weight="700" fill="#8b2816" text-anchor="middle">pose[10..12]</text>
+      <text x="675" y="50" font-size="11" fill="#8b2816" text-anchor="middle">暂存上层（实放再教）</text>
+
+      <text x="380" y="86" font-size="12" font-weight="700" fill="#102937" text-anchor="middle">跨点动作顺序：<tspan fill="#0c7266">① 抬到安全高度</tspan> → <tspan fill="#1c568c">② 缩回 7 轴</tspan> → <tspan fill="#8a4a00">③ 5 轴回转</tspan> → ④ 伸出落位</text>
+    </svg>
+  </figure>
+  <div class="g2">
+    <div class="card">
+      <h3>怎么采集最省事</h3>
+      <p style="margin:0">在 <kbd>机械臂调试</kbd> 手动对准停稳 → 直接选示教目标点 <kbd>读取三轴填入该点</kbd>（一次写入三轴）。每采完一组立刻 <kbd>另存档案</kbd> 备份。</p>
+    </div>
+    <div class="card">
+      <h3>两个硬约束</h3>
+      <ul style="margin:0;padding-left:18px;font-size:13.5px">
+        <li><b>6 号安全高度</b>须高于全部 13 点；<b>7 号收车位</b>不比任何点更伸出。</li>
+        <li><b>上层 10–12</b> 必须在真实下层物料上逐个示教，别只加理论料高。</li>
+      </ul>
+    </div>
+  </div>
+  <div class="verify">
+    <label class="check"><input type="checkbox" id="c-tray">pose[0..3] 原料与三车槽就位</label>
+    <label class="check"><input type="checkbox" id="c-process">pose[4..6] 粗加工环可垂直放取</label>
+    <label class="check"><input type="checkbox" id="c-storage">pose[7..12] 暂存下层/上层带料验证通过</label>
+  </div>
+</section>
+
+<!-- 08 -->
+<section id="field">
+  <div class="sec-head">
+    <h2 data-n="08">场地、外廓与双摄</h2>
+    <span class="goal">产出：4 个车中心停靠点 <code>dock[0..3]</code>、外形余量、树莓派链路</span>
+  </div>
+  <div class="g-fig">
+    <figure class="fig">
+      <svg viewBox="0 0 360 350" role="img" aria-label="2400乘2400场地与四个停车中心示意图">
+        <!-- Field frame -->
+        <rect x="44" y="18" width="288" height="288" fill="#f9fcfc" stroke="#102937" stroke-width="2.5"/>
+        <!-- Subtle 600mm grid -->
+        <g stroke="#dfe8ec" stroke-width="1">
+          <line x1="116" y1="18" x2="116" y2="306"/><line x1="188" y1="18" x2="188" y2="306"/><line x1="260" y1="18" x2="260" y2="306"/>
+          <line x1="44" y1="90" x2="332" y2="90"/><line x1="44" y1="162" x2="332" y2="162"/><line x1="44" y1="234" x2="332" y2="234"/>
+        </g>
+        <!-- Origin -->
+        <circle cx="44" cy="306" r="4" fill="#102937"/>
+        <text x="42" y="324" font-size="10.5" fill="#102937" class="mono">(0,0)</text>
+        <text x="188" y="324" font-size="11" font-weight="700" fill="#102937" text-anchor="middle">+X → 2400 mm</text>
+        <text x="18" y="162" font-size="11" font-weight="700" fill="#102937" text-anchor="middle" transform="rotate(-90 18 162)">+Y → 2400 mm</text>
+
+        <!-- Zone 1 (2250, 2250) => x=44+270=314, y=306-270=36 -->
+        <rect x="296" y="18" width="36" height="36" fill="#0c7266" opacity=".22" stroke="#0c7266" stroke-width="1.5"/>
+        <circle cx="314" cy="36" r="4" fill="#0c7266"/>
+        <text x="290" y="38" font-size="10.5" font-weight="700" fill="#0c7266" text-anchor="end">1区 (2250,2250)</text>
+
+        <!-- Zone 2 (2250, 150) => x=314, y=288 -->
+        <rect x="296" y="270" width="36" height="36" fill="#1c568c" opacity=".22" stroke="#1c568c" stroke-width="1.5"/>
+        <circle cx="314" cy="288" r="4" fill="#1c568c"/>
+        <text x="290" y="292" font-size="10.5" font-weight="700" fill="#1c568c" text-anchor="end">2区 (2250,150)</text>
+
+        <!-- dock[0] scan (2125,1200) => x=44+255=299, y=306-144=162 -->
+        <circle cx="299" cy="162" r="9" fill="#fff" stroke="#d9821f" stroke-width="2.5"/>
+        <text x="299" y="166" font-size="9.5" font-weight="700" fill="#8a4a00" text-anchor="middle">0</text>
+        <text x="284" y="166" font-size="10.5" font-weight="700" fill="#8a4a00" text-anchor="end">扫码 (2125,1200)</text>
+
+        <!-- dock[1] raw (1200,2100) => x=188, y=54 -->
+        <circle cx="188" cy="54" r="9" fill="#fff" stroke="#0c7266" stroke-width="2.5"/>
+        <text x="188" y="58" font-size="9.5" font-weight="700" fill="#0c7266" text-anchor="middle">1</text>
+        <text x="188" y="76" font-size="10.5" font-weight="700" fill="#0c7266" text-anchor="middle">原料 (1200,2100)</text>
+
+        <!-- dock[2] process (1200,350) => x=188, y=264 -->
+        <circle cx="188" cy="264" r="9" fill="#fff" stroke="#a62f1a" stroke-width="2.5"/>
+        <text x="188" y="268" font-size="9.5" font-weight="700" fill="#a62f1a" text-anchor="middle">2</text>
+        <text x="188" y="249" font-size="10.5" font-weight="700" fill="#a62f1a" text-anchor="middle">粗加工 (1200,350)</text>
+
+        <!-- dock[3] storage (350,1200) => x=86, y=162 -->
+        <circle cx="86" cy="162" r="9" fill="#fff" stroke="#1c568c" stroke-width="2.5"/>
+        <text x="86" y="166" font-size="9.5" font-weight="700" fill="#1c568c" text-anchor="middle">3</text>
+        <text x="100" y="166" font-size="10.5" font-weight="700" fill="#1c568c">暂存 (350,1200)</text>
+
+        <text x="188" y="344" font-size="10.5" fill="#526875" text-anchor="middle">示例初值 · 填的是<tspan font-weight="700" fill="#102937">车体中心</tspan>坐标（25 mm 网格对齐）</text>
+      </svg>
+    </figure>
+    <div>
+      <h3>总装外廓 vs 规则限值 <span class="tag cad">CAD 参考 2026-12-19</span></h3>
+      <div class="kpis" style="grid-template-columns:1fr;gap:7px">
+        <div class="kpi"><small>车长 X（限 300 mm · 余量 <b>3.1 mm</b>）</small><b>296.9 mm</b><div class="bar tight"><i style="width:98.97%"></i></div></div>
+        <div class="kpi"><small>车宽 Z（限 300 mm · 余量 <b>2.7 mm</b>）</small><b>297.3 mm</b><div class="bar tight"><i style="width:99.09%"></i></div></div>
+        <div class="kpi"><small>车高 Y（限 400 mm · 余量 <b>17.5 mm</b>）</small><b>382.5 mm</b><div class="bar"><i style="width:95.62%"></i></div></div>
+      </div>
+      <div class="info" style="font-size:12.5px">长宽余量只有约 <b>3 mm</b>，实测务必包含线束、螺钉头和带载突出！<br><span class="sub">坐标系区分：CAD 用 +X 车头、Y 向上、+Z 车右；场地/控制用 +X 车头、+Y 车左。</span></div>
+      <ol class="steps">
+        <li>实测 4 个停靠点的<b>车体中心</b>坐标填入 <code>dock[0..3]</code>（25 mm 网格）。</li>
+        <li>在 <kbd>整车比赛 → 树莓派自检</kbd> 点 <kbd>一键自检</kbd>，核实 <code>pi=1</code>、柱数、任务码原文与空环号。</li>
+      </ol>
+    </div>
+  </div>
+  <details><summary>给树莓派同学的核对项（雷达光心 / 扫码 / 夹爪摄）</summary>
+    <ul>
+      <li><b>CY-Lidar01</b>（CAD 外壳 Ø66×40.5，包络中心 <code>113 / 90.25 / −93</code> mm）：光心相对车中心偏移、盲区、扫描耗时需实测；当前 <a href="树莓派备份与实机核查.md">备份程序</a> 尚未接好 <a href="树莓派联调.md">Q/R 协议</a>。</li>
+      <li><b>前摄扫码</b>：用四段码 <code>156+123+516+231</code> 验证；<b>夹爪摄</b>：区分转盘停稳、放前和放后，遮挡/错色不可报成功。</li>
+    </ul>
+  </details>
+  <div class="verify">
+    <label class="check"><input type="checkbox" id="c-route">外形未超 300×300×400，4 个停靠中心已实测</label>
+    <label class="check"><input type="checkbox" id="c-pi">树莓派心跳、雷达、扫码和夹爪相机反馈正常</label>
+  </div>
+</section>
+
+<!-- 09 -->
+<section id="vision">
+  <div class="sec-head">
+    <h2 data-n="09">视觉三点纠偏</h2>
+    <span class="goal">产出：<code>rotate_x100 / rotate_y100 / reach_x100 / reach_y100</code></span>
+  </div>
+  <div class="g-fig">
+    <figure class="fig">
+      <svg viewBox="0 0 420 200" role="img" aria-label="三点标定视觉纠偏像素坐标系与采样点示意图">
+        <!-- Camera frame -->
+        <rect x="16" y="16" width="236" height="168" rx="10" fill="#102937"/>
+        <text x="28" y="34" font-size="11" fill="#82e6cf" class="mono">夹爪相机画面（px）</text>
+        <!-- Axes -->
+        <line x1="36" y1="100" x2="232" y2="100" stroke="#4f7486" stroke-width="1" stroke-dasharray="4 3"/>
+        <line x1="134" y1="40" x2="134" y2="168" stroke="#4f7486" stroke-width="1" stroke-dasharray="4 3"/>
+        <text x="234" y="96" font-size="10.5" fill="#9cc2d0" text-anchor="end">+X 右</text>
+        <text x="140" y="175" font-size="10.5" fill="#9cc2d0">+Y 下</text>
+
+        <!-- Ring target -->
+        <circle cx="134" cy="100" r="24" fill="none" stroke="#82e6cf" stroke-width="2" stroke-dasharray="4 2"/>
+        <!-- Point 0: Center -->
+        <circle cx="134" cy="100" r="6" fill="#0c7266" stroke="#fff" stroke-width="2"/>
+        <text x="122" y="90" font-size="11" font-weight="700" fill="#fff" text-anchor="end">① 对中</text>
+
+        <!-- Point A: Axis 5 -->
+        <line x1="134" y1="100" x2="196" y2="106" stroke="#eab975" stroke-width="2.5" marker-end="url(#ar-a)"/>
+        <circle cx="198" cy="106" r="6" fill="#d9821f" stroke="#fff" stroke-width="2"/>
+        <text x="200" y="125" font-size="11" font-weight="700" fill="#ffd28a" text-anchor="middle">② 采 A（仅动5轴）</text>
+
+        <!-- Point B: Axis 7 -->
+        <line x1="134" y1="100" x2="138" y2="54" stroke="#8ab8e0" stroke-width="2.5" marker-end="url(#ar-b)"/>
+        <circle cx="138" cy="52" r="6" fill="#2b75b8" stroke="#fff" stroke-width="2"/>
+        <text x="190" y="55" font-size="11" font-weight="700" fill="#b4d9fb" text-anchor="middle">③ 采 B（仅动7轴）</text>
+
+        <!-- Formula card on right -->
+        <rect x="266" y="24" width="142" height="152" rx="9" fill="#f2faf8" stroke="#9ad0c8"/>
+        <text x="337" y="48" font-size="12" font-weight="700" fill="#0b5f55" text-anchor="middle">原理一句话</text>
+        <text x="278" y="72" font-size="11.5" fill="#14252f">固定车身，对着</text>
+        <text x="278" y="90" font-size="11.5" font-weight="700" fill="#a62f1a">空的加工 1 号环</text>
+        <text x="278" y="112" font-size="11.5" fill="#14252f">测出每偏 100 px</text>
+        <text x="278" y="130" font-size="11.5" fill="#14252f">要补多少脉冲。</text>
+        <text x="278" y="156" font-size="11" fill="#0c7266" class="mono">偏移 ≥ 8 px 且</text>
+        <text x="278" y="170" font-size="11" fill="#0c7266" class="mono">两方向不能平行</text>
+      </svg>
+    </figure>
+    <ol class="steps">
+      <li>底盘停在加工点，<b>加工 1 号环保持空置</b>，机械臂对准环心，点 <kbd>采对中点</kbd>。</li>
+      <li><b>只微调 5 号回转</b>（环仍在视野内，移 ≥ 8 px），点 <kbd>采回转 A</kbd>。</li>
+      <li>回中心，<b>只微调 7 号伸缩</b>（同样 ≥ 8 px），点 <kbd>采伸缩 B</kbd>。</li>
+      <li>点 <kbd>计算并填入</kbd>，小步验证误差确实变小后下发整表。</li>
+    </ol>
+  </div>
+  <details><summary>可选复核：各工位只读检查 &amp; 反测</summary>
+    <p>各工位共用同一套系数；若转盘/暂存等处比例差别大，暂停自动纠偏检查相机安装。可按需验证帧龄（<code>age_ms</code>）、置信度、累计纠偏上限 <code>adjust_limit</code> 与最大轮数 <code>adjust_tries</code>。</p>
+  </details>
+  <div class="verify">
+    <label class="check"><input type="checkbox" id="c-camera">三点标定完成，实测纠偏方向正确且收敛</label>
+    <label class="check"><input type="checkbox" id="c-reject">错色、遮挡、冻结帧不会被当作对准成功</label>
+  </div>
+</section>
+
+<!-- 10 -->
+<section id="screen">
+  <div class="sec-head">
+    <h2 data-n="10">车载串口屏</h2>
+    <span class="goal">产出：确认 <code>screen_port=4</code>、波特率与 6 个文本控件</span>
+  </div>
+  <div class="g-fig">
+    <figure class="fig">
+      <svg viewBox="0 0 430 164" role="img" aria-label="车载串口屏第0页布局预览（保留原码231）">
+        <rect x="10" y="10" width="410" height="144" rx="12" fill="#182730" stroke="#4a6370" stroke-width="3"/>
+        <text x="26" y="30" font-size="10.5" fill="#7fa2b2" class="mono">PAGE 0 · U14 (UART4) · 结尾 FF FF FF</text>
+        <!-- t0 t2 t3 t4 -->
+        <rect x="24" y="42" width="382" height="54" rx="8" fill="#0d171d" stroke="#2c4957"/>
+        <text x="68" y="75" font-size="22" font-weight="800" fill="#82e6cf" text-anchor="middle" class="mono">156</text>
+        <text x="68" y="90" font-size="9.5" fill="#7fa2b2" text-anchor="middle">t0</text>
+        <text x="115" y="74" font-size="18" fill="#507382" text-anchor="middle">+</text>
+        <text x="162" y="75" font-size="22" font-weight="800" fill="#82e6cf" text-anchor="middle" class="mono">123</text>
+        <text x="162" y="90" font-size="9.5" fill="#7fa2b2" text-anchor="middle">t2</text>
+        <text x="210" y="74" font-size="18" fill="#507382" text-anchor="middle">+</text>
+        <text x="258" y="75" font-size="22" font-weight="800" fill="#82e6cf" text-anchor="middle" class="mono">516</text>
+        <text x="258" y="90" font-size="9.5" fill="#7fa2b2" text-anchor="middle">t3</text>
+        <text x="306" y="74" font-size="18" fill="#507382" text-anchor="middle">+</text>
+        <text x="356" y="75" font-size="22" font-weight="800" fill="#ffd28a" text-anchor="middle" class="mono">231</text>
+        <text x="356" y="90" font-size="9.5" fill="#eab975" text-anchor="middle">t4 保留原码!</text>
+        <!-- t1 t6 -->
+        <rect x="24" y="106" width="184" height="36" rx="7" fill="#0d171d" stroke="#2c4957"/>
+        <text x="40" y="129" font-size="12.5" fill="#b7d2dd">抓入车 <tspan font-weight="800" fill="#fff" class="mono" font-size="16">t1: 0–12</tspan></text>
+        <rect x="222" y="106" width="184" height="36" rx="7" fill="#0d171d" stroke="#2c4957"/>
+        <text x="238" y="129" font-size="12.5" fill="#b7d2dd">已放置 <tspan font-weight="800" fill="#fff" class="mono" font-size="16">t6: 0–12</tspan></text>
+      </svg>
+    </figure>
+    <ol class="steps">
+      <li><code>screen_port</code> 填 <b>4（U14）</b>，波特率与屏端一致。</li>
+      <li>打开 <kbd>车载串口屏 → 写屏并读回</kbd>，依次测计数 <code>0 / 9 / 10 / 12</code>，用尺量可见字高 <b>≥ 12 mm</b>。</li>
+      <li>确认屏上第四段始终显示<b>原码 231</b>（码垛顺序 213 只用于动作）。</li>
+    </ol>
+  </div>
+  <details><summary>可选复核：整场节拍提示</summary>
+    <p>默认参数在示例场景下估算约 199.6 秒（超 180 秒赛限）。跑通后再按真实速度、舵机等待与树莓派耗时逐步压缩。</p>
+  </details>
+  <div class="verify">
+    <label class="check"><input type="checkbox" id="c-screen">实体屏四段原码、t1/t6 计数与 ≥12mm 字高已确认</label>
+  </div>
+</section>
+
+<!-- 11 -->
+<section id="joint">
+  <div class="sec-head">
+    <h2 data-n="11">单件到整场顺序</h2>
+    <span class="goal">产出：按从低风险到全自动的 4 阶验证</span>
+  </div>
+  <figure class="fig" style="margin-bottom:8px">
+    <svg viewBox="0 0 760 76" role="img" aria-label="从仿真到整场运行四步流程">
+      <rect x="6" y="12" width="166" height="52" rx="9" fill="#f3f8fb" stroke="#9db9c7"/>
+      <text x="89" y="34" font-size="12.5" font-weight="700" fill="#102937" text-anchor="middle">1. 电脑演练 / 板端空跑</text>
+      <text x="89" y="52" font-size="10.5" fill="#526875" text-anchor="middle">不动实物，验 12 抓 12 放</text>
+      <line x1="176" y1="38" x2="196" y2="38" stroke="#0c7266" stroke-width="2" marker-end="url(#ar)"/>
+      <rect x="200" y="12" width="168" height="52" rx="9" fill="#e5f5f2" stroke="#8ec8bf"/>
+      <text x="284" y="34" font-size="12.5" font-weight="700" fill="#0b5f55" text-anchor="middle">2. 固定单件（先测第 4 件）</text>
+      <text x="284" y="52" font-size="10.5" fill="#2c665f" text-anchor="middle">底盘不动，只验臂+爪</text>
+      <line x1="372" y1="38" x2="392" y2="38" stroke="#0c7266" stroke-width="2" marker-end="url(#ar)"/>
+      <rect x="396" y="12" width="168" height="52" rx="9" fill="#fff5e3" stroke="#e4b572"/>
+      <text x="480" y="34" font-size="12.5" font-weight="700" fill="#7d4300" text-anchor="middle">3. 分组单件（1–24）</text>
+      <text x="480" y="52" font-size="10.5" fill="#7d4300" text-anchor="middle">原料 / 加工 / 下层 / 上层</text>
+      <line x1="568" y1="38" x2="588" y2="38" stroke="#0c7266" stroke-width="2" marker-end="url(#ar)"/>
+      <rect x="592" y="12" width="162" height="52" rx="9" fill="#102937"/>
+      <text x="673" y="34" font-size="12.5" font-weight="700" fill="#82e6cf" text-anchor="middle">4. 两起点整场</text>
+      <text x="673" y="52" font-size="10.5" fill="#dcecf2" text-anchor="middle">空场 + 有柱场返程</text>
+    </svg>
+  </figure>
+  <details><summary>展开 24 个单件分组对照表</summary>
+    <div class="table"><table><thead><tr><th>序号</th><th>物料初态</th><th>核对</th></tr></thead><tbody>
+      <tr><td>1–3 / 13–15</td><td>原料位有料，车槽空</td><td>入车，抓计数 +1</td></tr>
+      <tr><td>4–6 / 16–18</td><td>车槽有料，加工环空</td><td>放加工环，放计数 +1</td></tr>
+      <tr><td>7–9 / 19–21</td><td>加工环有料，车槽空</td><td>取回，抓计数 +1</td></tr>
+      <tr><td>10–12</td><td>第 1 批在车，暂存下层空</td><td>落环，放计数 +1</td></tr>
+      <tr><td>22–24</td><td>第 2 批在车，已有同色下层</td><td>码垛上层，放计数 +1</td></tr>
+    </tbody></table></div>
+    <p>提示：“无视觉盲测”勿对运动转盘盲抓；验收时先关容错模式，排查真实故障。</p>
+  </details>
+  <div class="verify">
+    <label class="check"><input type="checkbox" id="c-sim">演练与空跑通过</label>
+    <label class="check"><input type="checkbox" id="c-items">单件抓放与撤退复核完成</label>
+    <label class="check"><input type="checkbox" id="c-match">两起点整场可安全返程</label>
+  </div>
+</section>
+
+<!-- 12 -->
+<section id="save">
+  <div class="sec-head">
+    <h2 data-n="12">保存与上电模式</h2>
+    <span class="goal">产出：参数写入片内 Flash + 电脑留存 <code>.gx2</code> + 选择开机行为</span>
+  </div>
+  <div class="g3">
+    <div class="mode-card">
+      <b class="mtitle">只恢复参数</b>
+      <p class="sub" style="margin:0 0 6px">联调阶段</p>
+      <p style="margin:0;font-size:13px">上电仅载入 129 项参数到 RAM，不认标记、不待赛。</p>
+    </div>
+    <div class="mode-card mid">
+      <b class="mtitle">恢复参数并认标记</b>
+      <p class="sub" style="margin:0 0 6px">标线画好后</p>
+      <p style="margin:0;font-size:13px">上电自动读 5–7 号静止编码器建坐标，不自动进待赛。</p>
+    </div>
+    <div class="mode-card rec">
+      <b class="mtitle">认标记并整场待赛 <span class="badge">赛场</span></b>
+      <p class="sub" style="margin:0 0 6px">13 组确认 + KEY 通过</p>
+      <p style="margin:0;font-size:13px">脱离电脑，摆齐三轴上电即进入待发状态，等短按 KEY。</p>
+    </div>
+  </div>
+  <ol class="steps" style="margin-top:12px">
+    <li>车停稳、关 PWM，先 <kbd>另存档案</kbd> 存电脑 <code>.gx2</code>，再选上电模式点 <kbd>下发并保存</kbd>，等提示“校验通过”。</li>
+    <li><b>真正断电</b>（确保无 DAP 反供电）→ 摆齐三处标线 → 重新上电 → 读回确认版本与校验值一致（重复 3 次，<b>只按 RST 不算冷启动</b>）。</li>
+    <li>上赛场前确认 <code>chassis_only=0</code>（纯底盘关闭），且保存为<b>认标记并整场待赛</b>。</li>
+  </ol>
+  <div class="warn-box"><b>注意：</b>只改 RAM 或断线不会覆盖旧的 Flash 存档；回台架长期调试前，请显式保存一次“只恢复参数”。板上不保存实时编码器计数、临时 A/B 和当轮切区。</div>
+  <div class="verify">
+    <label class="check"><input type="checkbox" id="c-backup">已存 .gx2 备份，断电后读回版本一致</label>
+    <label class="check"><input type="checkbox" id="c-datum">3 次冷启动认标记位置均准确</label>
+    <label class="check"><input type="checkbox" id="c-standby">脱离电脑可正常进入待赛并响应切区/取消</label>
+  </div>
+</section>
+
+<!-- 13 -->
+<section id="match">
+  <div class="sec-head">
+    <h2 data-n="13">比赛当天 30 秒速查</h2>
+    <span class="goal">赛前：摆标线 → 松 KEY 上电 → 看 PC0 灯 → 切区 → 发令短按</span>
+  </div>
+  <figure class="fig">
+    <svg viewBox="0 0 640 162" role="img" aria-label="PC0 指示灯节奏波形对照图">
+      <!-- Row 1: Fast blink -->
+      <text x="12" y="29" font-size="12" font-weight="700" fill="#102937">快闪 (240ms)</text>
+      <path d="M128 34 L128 16 L142 16 L142 34 L156 34 L156 16 L170 16 L170 34 L184 34 L184 16 L198 16 L198 34 L212 34 L212 16 L226 16 L226 34 L240 34" fill="none" stroke="#1c568c" stroke-width="2.5"/>
+      <text x="260" y="29" font-size="12" fill="#355e82">正在认标记 / 等外设，<b>先别按发车键</b></text>
+
+      <!-- Row 2: 1 flash / 2s -->
+      <text x="12" y="67" font-size="12" font-weight="700" fill="#0c7266">每 2 秒 1 下</text>
+      <path d="M128 72 L138 72 L138 54 L156 54 L156 72 L240 72" fill="none" stroke="#0c7266" stroke-width="2.5"/>
+      <text x="260" y="67" font-size="12" fill="#0b5f55"><b>1 区待发</b>（看两轮确认）</text>
+
+      <!-- Row 3: 2 flashes / 2s -->
+      <text x="12" y="105" font-size="12" font-weight="700" fill="#0c7266">每 2 秒 2 下</text>
+      <path d="M128 110 L138 110 L138 92 L152 92 L152 110 L166 110 L166 92 L180 92 L180 110 L240 110" fill="none" stroke="#0c7266" stroke-width="2.5"/>
+      <text x="260" y="105" font-size="12" fill="#0b5f55"><b>2 区待发</b>（看两轮确认）</text>
+
+      <!-- Row 4: Error double burst -->
+      <text x="12" y="143" font-size="12" font-weight="700" fill="#a62f1a">每秒急闪 2 下</text>
+      <path d="M128 148 L136 148 L136 130 L144 130 L144 148 L152 148 L152 130 L160 130 L160 148 L194 148 L194 130 L202 130 L202 148 L210 148 L210 130 L218 130 L218 148 L240 148" fill="none" stroke="#a62f1a" stroke-width="2.5"/>
+      <text x="260" y="143" font-size="12" fill="#8b2816"><b>认标记或运行出错</b>（别误认成 2 区！）</text>
+    </svg>
+  </figure>
+  <div class="g2" style="margin-top:10px">
+    <div class="card"><b>发令前换区</b>：整场待赛时按住 KEY <b>约 2 秒</b>松手（切一次，不发车）。断电后仍恢复存档默认区。</div>
+    <div class="card"><b>裁判发令</b>：短按 KEY <b>约 0.2 秒</b>松手 → 立即手离车与电脑。调试中再按一次立即请求停机。</div>
+  </div>
+  <details><summary>常见问题快查（KEY / 存档 / 认标记 / 走偏）</summary>
+    <ul>
+      <li><b>一直快闪</b>：点 <kbd>整场与单件 → 查询状态</kbd>，查树莓派、IMU、屏和 KEY。</li>
+      <li><b>认标记失败</b>：查驱动电源、地址、使能、应答、PPR 和漂移；三轴必须全通过。</li>
+      <li><b>架空正常落地走偏</b>：查联轴器、麦轮 X 型、滚子卡滞、轮压与带载电流，不要只提速度。</li>
+      <li><b>无存档 / 校验不符</b>：区分草稿 / RAM / Flash；读回确认后再重存。</li>
+    </ul>
+  </details>
+</section>
+
+<!-- 14 -->
+<section id="table">
+  <div class="sec-head">
+    <h2 data-n="14">参数与记录（129 项）</h2>
+    <span class="goal">本地打开 <code>.gx2</code> 离线核对范围与校验值，不连串口</span>
+  </div>
+  <div class="tools">
+    <input id="profile" type="file" accept=".gx2,text/plain" aria-label="选择本地 gx2 档案">
+    <button id="defaults">查看示例初值</button>
+  </div>
+  <p id="loaded" role="status" class="sub"></p>
+  <div class="tools" id="paramsSearch">
+    <select id="group" aria-label="按组过滤"><option value="">全部组</option></select>
+    <input type="search" id="search" placeholder="查轮径、回转、信号、字段名…" aria-label="搜索字段">
+    <span class="sub" id="hits"></span>
+  </div>
+  <div id="params" class="table">
+    <table>
+      <thead><tr><th>分组</th><th>项目与字段</th><th>界面值</th><th>单位</th><th>可输入范围</th><th>档案整数</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+  <h3>现场笔记</h3>
+  <textarea id="notes" rows="5" maxlength="16000" placeholder="记录日期、地面、轮径/横移实测、软限位余量、抓取成功率、两轮时间或异常码…" aria-label="试车笔记"></textarea>
+  <div id="paperNote" hidden></div>
+  <div class="tools">
+    <button id="export2" class="primary">导出记录</button>
+    <button id="wipe">重置本页勾选和笔记</button>
+  </div>
+</section>
+
+<footer>
+  适用 <code>gongxun_v2.0</code> · 参数表 <a href="../Config/race_fields.def">race_fields.def</a> · 接线 <a href="硬件与接线.md">硬件与接线.md</a> · <a href="#top">回到顶部 ↑</a>
+</footer>
+</main>
+</div>
+
+<script type="text/plain" id="catalog">
+/* 成员路径, 假设值, 下限, 上限, 分组, 上位机名称, 单位。初值仅供推演。 */
+
+/* 场地与车道 */
+FIELD(zone, 1, 1, 2)                              /* 场地与车道 | 抽签启停区 | 1 或 2 */
+FIELD(body_mm, 280, 160, 300)                     /* 场地与车道 | 车体最大边长（含负载） | mm */
+FIELD(margin_mm, 15, 0, 60)                       /* 场地与车道 | 单边避障余量 | mm */
+FIELD(yaw_limit, 3, 1, 10)                        /* 场地与车道 | 相对出发航向最大偏差 | ° */
+FIELD(dock[0].x, 2125, 150, 2250)                 /* 场地与车道 | 扫码中心 X | mm，25 的倍数 */
+FIELD(dock[0].y, 1200, 150, 2250)                 /* 场地与车道 | 扫码中心 Y | mm，25 的倍数 */
+FIELD(dock[1].x, 1200, 150, 2250)                 /* 场地与车道 | 原料中心 X | mm，25 的倍数 */
+FIELD(dock[1].y, 2100, 150, 2250)                 /* 场地与车道 | 原料中心 Y | mm，25 的倍数 */
+FIELD(dock[2].x, 1200, 150, 2250)                 /* 场地与车道 | 粗加工中心 X | mm，25 的倍数 */
+FIELD(dock[2].y, 350, 150, 2250)                  /* 场地与车道 | 粗加工中心 Y | mm，25 的倍数 */
+FIELD(dock[3].x, 350, 150, 2250)                  /* 场地与车道 | 暂存中心 X | mm，25 的倍数 */
+FIELD(dock[3].y, 1200, 150, 2250)                 /* 场地与车道 | 暂存中心 Y | mm，25 的倍数 */
+FIELD(qr_search_mm, 100, 0, 200)                  /* 场地与车道 | 扫码失败时两侧搜索偏移 | mm，25 的倍数 */
+
+/* 底盘与保向 */
+FIELD(travel_rpm, 100, 10, 180)                   /* 底盘与保向 | 行驶限速 | RPM */
+FIELD(diameter_um, 76000, 30000, 150000)          /* 底盘与保向 | 有效轮径 | µm */
+FIELD(track_um, 213134, 50000, 400000)            /* 底盘与保向 | 左右轮中心距 | µm */
+FIELD(base_um, 216000, 50000, 400000)             /* 底盘与保向 | 前后轮中心距 | µm */
+FIELD(ratio_milli, 1000, 100, 10000)              /* 底盘与保向 | 电机转数 / 轮转数 | × 1000 */
+FIELD(strafe_pct, 100, 50, 150)                   /* 底盘与保向 | 横移补偿 | % */
+FIELD(kp100, 140, 1, 2000)                        /* 底盘与保向 | 保向 P | × 100 */
+FIELD(kd100, 16, 0, 1000)                         /* 底盘与保向 | 保向 D | × 100 */
+FIELD(arrival_mm, 12, 3, 30)                      /* 底盘与保向 | 单段里程误差上限 | mm */
+FIELD(ramp, 240, 30, 900)                         /* 底盘与保向 | 轮速加速斜率 | RPM/s */
+FIELD(brake, 160, 30, 900)                        /* 底盘与保向 | 制动规划斜率 | RPM/s */
+FIELD(motor_sign[0], 1, -1, 1)                    /* 底盘与保向 | 1 号左前方向 | ±1 */
+FIELD(motor_sign[1], -1, -1, 1)                   /* 底盘与保向 | 2 号右前方向 | ±1 */
+FIELD(motor_sign[2], 1, -1, 1)                    /* 底盘与保向 | 3 号左后方向 | ±1 */
+FIELD(motor_sign[3], -1, -1, 1)                   /* 底盘与保向 | 4 号右后方向 | ±1 */
+
+/* 三轴软限位 */
+FIELD(axis[0].min, -5000, -100000, 0)             /* 三轴软限位 | 5 回转 下限 | 脉冲 */
+FIELD(axis[0].max, 5000, 0, 100000)               /* 三轴软限位 | 5 回转 上限 | 脉冲 */
+FIELD(axis[0].rpm, 120, 5, 300)                   /* 三轴软限位 | 5 回转 自动速度 | RPM */
+FIELD(axis[0].ppr, 3200, 3200, 6400)              /* 三轴软限位 | 5 回转 每圈脉冲 | 3200 / 6400 */
+FIELD(axis[1].min, -4000, -100000, 0)             /* 三轴软限位 | 6 升降 下限 | 脉冲 */
+FIELD(axis[1].max, 200, 0, 100000)                /* 三轴软限位 | 6 升降 上限 | 脉冲 */
+FIELD(axis[1].rpm, 120, 5, 300)                   /* 三轴软限位 | 6 升降 自动速度 | RPM */
+FIELD(axis[1].ppr, 3200, 3200, 6400)              /* 三轴软限位 | 6 升降 每圈脉冲 | 3200 / 6400 */
+FIELD(axis[2].min, -200, -100000, 0)              /* 三轴软限位 | 7 伸缩 下限 | 脉冲 */
+FIELD(axis[2].max, 4000, 0, 100000)               /* 三轴软限位 | 7 伸缩 上限 | 脉冲 */
+FIELD(axis[2].rpm, 120, 5, 300)                   /* 三轴软限位 | 7 伸缩 自动速度 | RPM */
+FIELD(axis[2].ppr, 3200, 3200, 6400)              /* 三轴软限位 | 7 伸缩 每圈脉冲 | 3200 / 6400 */
+FIELD(lift_sign, 1, -1, 1)                        /* 三轴软限位 | 升高方向 | ±1 */
+FIELD(reach_sign, 1, -1, 1)                       /* 三轴软限位 | 伸长方向 | ±1 */
+FIELD(safe_lift, 0, -100000, 100000)              /* 三轴软限位 | 6 安全高度 / 收车高度 | 脉冲 */
+FIELD(folded_rotate, 0, -100000, 100000)          /* 三轴软限位 | 5 收车角度 | 脉冲 */
+FIELD(folded_reach, 0, -100000, 100000)           /* 三轴软限位 | 7 收车伸缩位置 | 脉冲 */
+FIELD(start_tolerance, 8, 1, 100)                 /* 三轴软限位 | 收拢姿态容差 | 脉冲 */
+
+FIELD(guard_ms, 300, 150, 1500)                   /* 三轴软限位 | 按住移动提前停车量 | ms */
+FIELD(park_each, 0, 0, 1)                         /* 三轴软限位 | 同一工位每件都回行车角 | 1 是，0 否 */
+
+/* 转盘与车槽 */
+FIELD(pose[0].rotate, 2400, -100000, 100000)      /* 转盘与车槽 | 原料抓取 · 5 回转 | 脉冲 */
+FIELD(pose[0].lift, -600, -100000, 100000)        /* 转盘与车槽 | 原料抓取 · 6 升降 | 脉冲 */
+FIELD(pose[0].reach, 1400, -100000, 100000)       /* 转盘与车槽 | 原料抓取 · 7 伸缩 | 脉冲 */
+FIELD(pose[1].rotate, 0, -100000, 100000)         /* 转盘与车槽 | 车槽 1 · 5 回转 | 脉冲 */
+FIELD(pose[1].lift, -950, -100000, 100000)        /* 转盘与车槽 | 车槽 1 · 6 升降 | 脉冲 */
+FIELD(pose[1].reach, 450, -100000, 100000)        /* 转盘与车槽 | 车槽 1 · 7 伸缩 | 脉冲 */
+FIELD(pose[2].rotate, 0, -100000, 100000)         /* 转盘与车槽 | 车槽 2 · 5 回转 | 脉冲 */
+FIELD(pose[2].lift, -950, -100000, 100000)        /* 转盘与车槽 | 车槽 2 · 6 升降 | 脉冲 */
+FIELD(pose[2].reach, 450, -100000, 100000)        /* 转盘与车槽 | 车槽 2 · 7 伸缩 | 脉冲 */
+FIELD(pose[3].rotate, 0, -100000, 100000)         /* 转盘与车槽 | 车槽 3 · 5 回转 | 脉冲 */
+FIELD(pose[3].lift, -950, -100000, 100000)        /* 转盘与车槽 | 车槽 3 · 6 升降 | 脉冲 */
+FIELD(pose[3].reach, 450, -100000, 100000)        /* 转盘与车槽 | 车槽 3 · 7 伸缩 | 脉冲 */
+
+/* 粗加工工位 */
+FIELD(pose[4].rotate, -3050, -100000, 100000)     /* 粗加工工位 | 加工 1 · 5 回转 | 脉冲 */
+FIELD(pose[4].lift, -1800, -100000, 100000)       /* 粗加工工位 | 加工 1 · 6 升降 | 脉冲 */
+FIELD(pose[4].reach, 1750, -100000, 100000)       /* 粗加工工位 | 加工 1 · 7 伸缩 | 脉冲 */
+FIELD(pose[5].rotate, -2400, -100000, 100000)     /* 粗加工工位 | 加工 2 · 5 回转 | 脉冲 */
+FIELD(pose[5].lift, -1800, -100000, 100000)       /* 粗加工工位 | 加工 2 · 6 升降 | 脉冲 */
+FIELD(pose[5].reach, 1350, -100000, 100000)       /* 粗加工工位 | 加工 2 · 7 伸缩 | 脉冲 */
+FIELD(pose[6].rotate, -1750, -100000, 100000)     /* 粗加工工位 | 加工 3 · 5 回转 | 脉冲 */
+FIELD(pose[6].lift, -1800, -100000, 100000)       /* 粗加工工位 | 加工 3 · 6 升降 | 脉冲 */
+FIELD(pose[6].reach, 1750, -100000, 100000)       /* 粗加工工位 | 加工 3 · 7 伸缩 | 脉冲 */
+
+/* 暂存下层 */
+FIELD(pose[7].rotate, 3520, -100000, 100000)      /* 暂存下层 | 下层 1 · 5 回转 | 脉冲 */
+FIELD(pose[7].lift, -1800, -100000, 100000)       /* 暂存下层 | 下层 1 · 6 升降 | 脉冲 */
+FIELD(pose[7].reach, 1750, -100000, 100000)       /* 暂存下层 | 下层 1 · 7 伸缩 | 脉冲 */
+FIELD(pose[8].rotate, 4000, -100000, 100000)      /* 暂存下层 | 下层 2 · 5 回转 | 脉冲 */
+FIELD(pose[8].lift, -1800, -100000, 100000)       /* 暂存下层 | 下层 2 · 6 升降 | 脉冲 */
+FIELD(pose[8].reach, 1350, -100000, 100000)       /* 暂存下层 | 下层 2 · 7 伸缩 | 脉冲 */
+FIELD(pose[9].rotate, 4480, -100000, 100000)      /* 暂存下层 | 下层 3 · 5 回转 | 脉冲 */
+FIELD(pose[9].lift, -1800, -100000, 100000)       /* 暂存下层 | 下层 3 · 6 升降 | 脉冲 */
+FIELD(pose[9].reach, 1750, -100000, 100000)       /* 暂存下层 | 下层 3 · 7 伸缩 | 脉冲 */
+
+/* 同色码垛 */
+FIELD(pose[10].rotate, 3520, -100000, 100000)     /* 同色码垛 | 上层 1 · 5 回转 | 脉冲 */
+FIELD(pose[10].lift, -1050, -100000, 100000)      /* 同色码垛 | 上层 1 · 6 升降 | 脉冲 */
+FIELD(pose[10].reach, 1750, -100000, 100000)      /* 同色码垛 | 上层 1 · 7 伸缩 | 脉冲 */
+FIELD(pose[11].rotate, 4000, -100000, 100000)     /* 同色码垛 | 上层 2 · 5 回转 | 脉冲 */
+FIELD(pose[11].lift, -1050, -100000, 100000)      /* 同色码垛 | 上层 2 · 6 升降 | 脉冲 */
+FIELD(pose[11].reach, 1350, -100000, 100000)      /* 同色码垛 | 上层 2 · 7 伸缩 | 脉冲 */
+FIELD(pose[12].rotate, 4480, -100000, 100000)     /* 同色码垛 | 上层 3 · 5 回转 | 脉冲 */
+FIELD(pose[12].lift, -1050, -100000, 100000)      /* 同色码垛 | 上层 3 · 6 升降 | 脉冲 */
+FIELD(pose[12].reach, 1750, -100000, 100000)      /* 同色码垛 | 上层 3 · 7 伸缩 | 脉冲 */
+
+/* 夹爪舵机 */
+FIELD(servo[0].port, 1, 1, 4)                     /* 夹爪舵机 | 物理插座 | 1–4 */
+FIELD(servo[0].low, 900, 500, 2500)               /* 夹爪舵机 | 最小脉宽 | µs */
+FIELD(servo[0].high, 2100, 500, 2500)             /* 夹爪舵机 | 最大脉宽 | µs */
+FIELD(servo[0].wait_ms, 220, 40, 2500)            /* 夹爪舵机 | 动作等待 | ms */
+FIELD(open_us, 1200, 500, 2500)                   /* 夹爪舵机 | 张开 | µs */
+FIELD(closed_us, 1800, 500, 2500)                 /* 夹爪舵机 | 夹紧 | µs */
+
+/* 料盘舵机 */
+FIELD(servo[1].port, 3, 0, 4)                     /* 料盘舵机 | 物理插座 | 1–4，0 固定 */
+FIELD(servo[1].low, 900, 500, 2500)               /* 料盘舵机 | 最小脉宽 | µs */
+FIELD(servo[1].high, 2100, 500, 2500)             /* 料盘舵机 | 最大脉宽 | µs */
+FIELD(servo[1].wait_ms, 250, 40, 2500)            /* 料盘舵机 | 动作等待 | ms */
+FIELD(tray_us[0], 1000, 500, 2500)                /* 料盘舵机 | 车槽 1 | µs */
+FIELD(tray_us[1], 1500, 500, 2500)                /* 料盘舵机 | 车槽 2 | µs */
+FIELD(tray_us[2], 2000, 500, 2500)                /* 料盘舵机 | 车槽 3 | µs */
+
+/* 雷达舵机 */
+FIELD(servo[2].port, 2, 0, 4)                     /* 雷达舵机 | 物理插座 | 1–4，0 固定 */
+FIELD(servo[2].low, 900, 500, 2500)               /* 雷达舵机 | 最小脉宽 | µs */
+FIELD(servo[2].high, 2100, 500, 2500)             /* 雷达舵机 | 最大脉宽 | µs */
+FIELD(servo[2].wait_ms, 350, 40, 2500)            /* 雷达舵机 | 动作等待 | ms */
+FIELD(scan_out_us, 1850, 500, 2500)               /* 雷达舵机 | 伸出 | µs */
+FIELD(scan_in_us, 1100, 500, 2500)                /* 雷达舵机 | 收回 | µs */
+
+/* 视觉纠偏 */
+FIELD(stable_frames, 3, 2, 10)                    /* 视觉纠偏 | 连续有效图像 | 帧 */
+FIELD(age_ms, 180, 20, 500)                       /* 视觉纠偏 | 最大帧龄 | ms */
+FIELD(confidence, 80, 30, 100)                    /* 视觉纠偏 | 最低置信度 | % */
+FIELD(pixel_tol, 4, 1, 35)                        /* 视觉纠偏 | 中心允许误差 | px */
+FIELD(adjust_limit, 300, 1, 3000)                 /* 视觉纠偏 | 每轴累计纠偏上限 | 脉冲 */
+FIELD(adjust_tries, 4, 1, 12)                     /* 视觉纠偏 | 最大纠偏轮数 | 次 */
+FIELD(rotate_x100, 250, -20000, 20000)            /* 视觉纠偏 | 水平误差 → 回转 | 脉冲/100px */
+FIELD(rotate_y100, 0, -20000, 20000)              /* 视觉纠偏 | 垂直误差 → 回转 | 脉冲/100px */
+FIELD(reach_x100, 0, -20000, 20000)               /* 视觉纠偏 | 水平误差 → 伸缩 | 脉冲/100px */
+FIELD(reach_y100, -300, -20000, 20000)            /* 视觉纠偏 | 垂直误差 → 伸缩 | 脉冲/100px */
+
+/* 车载显示 */
+FIELD(screen_port, 4, 0, 5)                       /* 车载显示 | 串口屏接口 | 4 U14 / 2 U12 / 0 树莓派 */
+FIELD(screen_baud, 115200, 9600, 460800)          /* 车载显示 | 屏端实际波特率 | bps */
+
+/* 通信与超时 */
+FIELD(imu_baud, 9600, 4800, 115200)               /* 通信与超时 | USART6 姿态 | bps */
+FIELD(pi_baud, 115200, 9600, 460800)              /* 通信与超时 | UART5 树莓派 | bps */
+FIELD(scan_ms, 9000, 1000, 14000)                 /* 通信与超时 | 启停区扫描 | ms */
+FIELD(seek_ms, 18000, 500, 22000)                 /* 通信与超时 | 等待转盘抓取窗口 | ms */
+FIELD(vision_ms, 3000, 250, 12000)                /* 通信与超时 | 扫码 / 静态目标 / 落位 | ms */
+FIELD(round_ms, 180000, 1000, 180000)             /* 通信与超时 | 单轮总时限 | ms */
+
+/* 容错与联调 */
+FIELD(tolerant_mode, 0, 0, 1)                     /* 容错与联调 | 比赛容错模式（非致命故障继续跑） | 1 开启，0 严苛 */
+FIELD(fault_screen, 1, 0, 2)                      /* 容错与联调 | 屏幕显错 | 0 关，1 保码显错，2 大字 */
+FIELD(endgame_ms, 15000, 0, 45000)                /* 容错与联调 | 容错收尾保底回家余量 | ms，0 关闭 */
+FIELD(chassis_only, 0, 0, 1)                      /* 容错与联调 | 纯底盘巡航联调 | 1 跳过臂与舵机 */
+FIELD(key_input, 0, 0, 2)                         /* 容错与联调 | 实车启动键 | 0 PC1低 / 1 PC1高 / 2 外接PC13低 */
+</script>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const chapters = Array.from(document.querySelectorAll('section[id]'));
+const links = chapters.map(s => {
+  const h = s.querySelector('h2'), a = document.createElement('a');
+  a.href = '#' + s.id;
+  a.textContent = h.dataset.n + '　' + h.textContent;
+  byId('nav').appendChild(a);
+  return a;
+});
+function markActive() {
+  let index = 0;
+  chapters.forEach((s, i) => { if (s.getBoundingClientRect().top <= 110) index = i; });
+  links.forEach((a, i) => a.classList.toggle('selected', i === index));
+}
+window.addEventListener('scroll', markActive, {passive: true});
+markActive();
+
+/* Interactive chassis calculator */
+function updateCalc() {
+  const d = parseFloat(byId('calc-d').value);
+  const s = parseFloat(byId('calc-s').value);
+  const enc = parseFloat(byId('calc-enc').value);
+  const tape = parseFloat(byId('calc-tape').value);
+  if (d > 0 && s > 0 && enc > 0 && tape > 0) {
+    const newD = d * tape / enc;
+    const newS = Math.round(s * enc / tape);
+    byId('calc-new-d').textContent = newD.toFixed(3) + ' mm';
+    byId('calc-new-um').textContent = '(' + Math.round(newD * 1000) + ' µm)';
+    byId('calc-new-s').textContent = newS + '%';
+  } else {
+    byId('calc-new-d').textContent = '—';
+    byId('calc-new-um').textContent = '';
+    byId('calc-new-s').textContent = '—';
+  }
+}
+['calc-d', 'calc-s', 'calc-enc', 'calc-tape'].forEach(id => byId(id).addEventListener('input', updateCalc));
+updateCalc();
+
+/* Checklist persistence */
+const checks = Array.from(document.querySelectorAll('.check input[type=checkbox]'));
+const note = byId('notes'), storeKey = 'gongxun.v2.checklist.1';
+function storageWarning() {
+  byId('storeHint').textContent = '浏览器未能保存进度，请在关闭前导出记录。';
+}
+try {
+  const saved = JSON.parse(localStorage.getItem(storeKey) || '{}');
+  checks.forEach(c => c.checked = saved[c.id] === true);
+  note.value = typeof saved.note === 'string' ? saved.note : '';
+} catch (e) { storageWarning(); }
+function refresh(save) {
+  const count = checks.filter(c => c.checked).length;
+  byId('progress').max = checks.length;
+  byId('progress').value = count;
+  byId('count').textContent = '实车验收　' + count + ' / ' + checks.length;
+  byId('paperNote').textContent = note.value;
+  if (!save) return;
+  const data = {note: note.value};
+  checks.forEach(c => data[c.id] = c.checked);
+  try { localStorage.setItem(storeKey, JSON.stringify(data)); }
+  catch (e) { storageWarning(); }
+}
+checks.forEach(c => c.onchange = () => refresh(true));
+note.oninput = () => refresh(true);
+refresh(false);
+byId('wipe').onclick = () => {
+  if (!confirm('清除本页的勾选和笔记？主控参数与 .gx2 文件不受影响。')) return;
+  checks.forEach(c => c.checked = false);
+  note.value = '';
+  refresh(true);
+};
+
+/* Parameter catalog & .gx2 verifier */
+const fields = [];
+for (const line of byId('catalog').textContent.split(/\r?\n/)) {
+  if (!line.startsWith('FIELD(')) continue;
+  const m = /^FIELD\(([^,]+), (-?\d+), (-?\d+), (-?\d+)\)\s*\/\* (.+?) \| (.+?) \| (.*?) \*\/$/.exec(line);
+  if (!m) throw Error('参数表格式错误');
+  const [, key, initial, min, max, group, label, unit] = m;
+  const factor = unit === 'µm' || key === 'ratio_milli' ? 1000 :
+    (key === 'kp100' || key === 'kd100' ? 100 : 1);
+  const shownUnit = unit === 'µm' ? 'mm' : key === 'ratio_milli' ? '倍' : factor === 100 ? '系数' : unit;
+  fields.push({key, initial: +initial, min: +min, max: +max, group, label, factor, unit: shownUnit});
+}
+const groups = [...new Set(fields.map(f => f.group))];
+const group = byId('group'), search = byId('search'), file = byId('profile');
+groups.forEach(g => group.add(new Option(g, g)));
+const defaults = '示例初值，尚未导入本车 .gx2 档案。';
+let values = new Map(), source = defaults, fileRequest = 0;
+function renderFields(all = false) {
+  const keyword = all ? '' : search.value.trim().toLowerCase();
+  const body = byId('rows');
+  body.textContent = '';
+  for (const f of fields) {
+    if (!all && group.value && group.value !== f.group) continue;
+    if (![f.group, f.label, f.key, f.unit].join(' ').toLowerCase().includes(keyword)) continue;
+    const imported = values.has(f.key);
+    const raw = imported ? values.get(f.key) : f.initial;
+    const row = body.insertRow();
+    if (raw !== f.initial) row.classList.add('changed');
+    const range = (f.min / f.factor) + ' 至 ' + (f.max / f.factor);
+    [f.group, f.label, raw / f.factor, f.unit, range, raw].forEach((s, i) => {
+      const cell = row.insertCell();
+      cell.textContent = String(s);
+      if (i === 1) {
+        const key = document.createElement('code');
+        key.textContent = f.key;
+        cell.append(document.createElement('br'), key);
+        if (values.size && !imported) cell.append(' 新增项，沿用初值');
+      }
+    });
+  }
+  byId('params').scrollTop = 0;
+  byId('hits').textContent = body.rows.length + ' / ' + fields.length + ' 项';
+}
+function decodeProfile(text) {
+  if (text.split(/\r?\n/, 1)[0] !== '# gongxun_v2') throw Error('请选择 v2 标定档案');
+  const data = new Map(), measured = new Set();
+  let expected;
+  for (let line of text.split(/\r?\n/)) {
+    line = line.trim();
+    if (!line) continue;
+    if (line.startsWith('# hash=')) {
+      if (expected !== undefined || !/^# hash=\d+$/.test(line)) throw Error('校验值格式或数量有误');
+      expected = Number(line.slice(7));
+    }
+    if (line.startsWith('# measured=')) {
+      const g = line.slice(11);
+      if (!groups.includes(g)) throw Error('实测分组无法识别');
+      measured.add(g);
+    }
+    if (line.startsWith('#')) continue;
+    const pair = /^([^=]+)=(-?\d+)$/.exec(line);
+    if (!pair || data.has(pair[1])) throw Error('存在重复字段或错误行');
+    data.set(pair[1], Number(pair[2]));
+  }
+  if (![124, 128, fields.length].includes(data.size)) throw Error('字段数量不符');
+  let h = 2166136261;
+  const mix = b => { h = Math.imul(h ^ b, 16777619) >>> 0; };
+  for (const f of fields.slice(0, data.size)) {
+    let v = data.get(f.key);
+    if (!Number.isInteger(v) || v < f.min || v > f.max) throw Error('缺失或越界 ' + f.key);
+    for (const c of f.key) mix(c.charCodeAt(0));
+    for (let i = 0; i < 4; ++i) { mix(v & 255); v >>>= 8; }
+  }
+  if (h !== expected) throw Error('校验值缺失或不匹配');
+  return {data, measured, h};
+}
+function showSource() {
+  byId('loaded').textContent = source;
+  group.value = search.value = '';
+  renderFields();
+}
+file.onchange = async () => {
+  const chosen = file.files[0];
+  if (!chosen) return;
+  const serial = ++fileRequest;
+  try {
+    if (chosen.size > 256 * 1024) throw Error('文件过大');
+    const p = decodeProfile(await chosen.text());
+    if (serial !== fileRequest) return;
+    values = p.data;
+    source = chosen.name + '　' + values.size + ' 项，校验通过 ' + p.h +
+      '。浅绿行与示例不同。实测勾选 ' + (Array.from(p.measured).join('、') || '无') + '。';
+    const badServo = [1, 3, 2].some((port, i) => {
+      const saved = values.get('servo[' + i + '].port');
+      return saved !== 0 && saved !== port;
+    });
+    if (badServo || values.get('screen_port') === 5)
+      source = '⚠ 接线与本车不符，请在上位机点击“恢复实车插座”并复核。 ' + source;
+  } catch (e) {
+    if (serial !== fileRequest) return;
+    values = new Map();
+    source = '导入失败：' + e.message + '。表中已恢复示例值。';
+  }
+  file.value = '';
+  showSource();
+};
+byId('defaults').onclick = () => {
+  ++fileRequest;
+  values = new Map();
+  source = defaults;
+  file.value = '';
+  showSource();
+};
+group.onchange = search.oninput = () => renderFields();
+showSource();
+
+function exportRecord() {
+  const lines = ['工创搬运 v2.0 实车验收记录', new Date().toLocaleString(), source, byId('count').textContent];
+  for (const sec of chapters) {
+    const list = sec.querySelectorAll('label.check');
+    if (!list.length) continue;
+    lines.push('', sec.querySelector('h2').textContent);
+    list.forEach(l => lines.push((l.querySelector('input').checked ? '[通过] ' : '[待验] ') + l.textContent.trim()));
+  }
+  lines.push('', '现场笔记', note.value);
+  const blob = new Blob(['\uFEFF', lines.join('\r\n')], {type: 'text/plain;charset=utf-8'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = '工创搬运_实车记录_' + new Date().toISOString().slice(0, 10) + '.txt';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+byId('export').onclick = byId('export2').onclick = exportRecord;
+let collapsed = [];
+window.onbeforeprint = () => {
+  collapsed = Array.from(document.querySelectorAll('details:not([open])'));
+  collapsed.forEach(d => d.open = true);
+  byId('paperNote').hidden = false;
+  renderFields(true);
+};
+window.onafterprint = () => {
+  collapsed.forEach(d => d.open = false);
+  byId('paperNote').hidden = true;
+  renderFields();
+};
+byId('print').onclick = () => window.print();
+</script>
+</body>
+</html>

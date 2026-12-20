@@ -1,0 +1,3195 @@
+[
+  {
+    "designator": "U1",
+    "pin": "1",
+    "point": [
+      285.0,
+      -625.0
+    ],
+    "schematic": [
+      "5V"
+    ],
+    "pcb": "5V",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "42",
+    "point": [
+      345.0,
+      -425.0
+    ],
+    "schematic": [
+      "C13"
+    ],
+    "pcb": "C13",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "3",
+    "point": [
+      285.0,
+      -615.0
+    ],
+    "schematic": [
+      "3V3"
+    ],
+    "pcb": "3V3",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "40",
+    "point": [
+      345.0,
+      -435.0
+    ],
+    "schematic": [
+      "E6"
+    ],
+    "pcb": "E6",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "5",
+    "point": [
+      285.0,
+      -605.0
+    ],
+    "schematic": [
+      "USART1/PA10(RX)"
+    ],
+    "pcb": "USART1/PA10(RX)",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "38",
+    "point": [
+      345.0,
+      -445.0
+    ],
+    "schematic": [
+      "E4"
+    ],
+    "pcb": "E4",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "7",
+    "point": [
+      285.0,
+      -595.0
+    ],
+    "schematic": [
+      "USART6/PC6(TX)"
+    ],
+    "pcb": "USART6/PC6(TX)",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "36",
+    "point": [
+      345.0,
+      -455.0
+    ],
+    "schematic": [
+      "E2"
+    ],
+    "pcb": "E2",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "9",
+    "point": [
+      285.0,
+      -585.0
+    ],
+    "schematic": [
+      "C8"
+    ],
+    "pcb": "C8",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "34",
+    "point": [
+      345.0,
+      -465.0
+    ],
+    "schematic": [
+      "E0"
+    ],
+    "pcb": "E0",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "11",
+    "point": [
+      285.0,
+      -575.0
+    ],
+    "schematic": [
+      "A8"
+    ],
+    "pcb": "A8",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "32",
+    "point": [
+      345.0,
+      -475.0
+    ],
+    "schematic": [
+      "CAN1_RX/PB8"
+    ],
+    "pcb": "CAN1_RX/PB8",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "13",
+    "point": [
+      285.0,
+      -565.0
+    ],
+    "schematic": [
+      "A11"
+    ],
+    "pcb": "A11",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "30",
+    "point": [
+      345.0,
+      -485.0
+    ],
+    "schematic": [
+      "TIM4_CH1/PB6"
+    ],
+    "pcb": "TIM4_CH1/PB6",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "15",
+    "point": [
+      285.0,
+      -555.0
+    ],
+    "schematic": [
+      "USART4/PC10(TX)"
+    ],
+    "pcb": "USART4/PC10(TX)",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "28",
+    "point": [
+      345.0,
+      -495.0
+    ],
+    "schematic": [
+      "B4"
+    ],
+    "pcb": "B4",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "17",
+    "point": [
+      285.0,
+      -545.0
+    ],
+    "schematic": [
+      "USART5/PC12(TX)"
+    ],
+    "pcb": "USART5/PC12(TX)",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "26",
+    "point": [
+      345.0,
+      -505.0
+    ],
+    "schematic": [
+      "USART2/PD6(RX)"
+    ],
+    "pcb": "USART2/PD6(RX)",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "19",
+    "point": [
+      285.0,
+      -535.0
+    ],
+    "schematic": [
+      "D0"
+    ],
+    "pcb": "D0",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "24",
+    "point": [
+      345.0,
+      -515.0
+    ],
+    "schematic": [
+      "D4"
+    ],
+    "pcb": "D4",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "21",
+    "point": [
+      285.0,
+      -525.0
+    ],
+    "schematic": [
+      "USART5/PD2(RX)"
+    ],
+    "pcb": "USART5/PD2(RX)",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "22",
+    "point": [
+      345.0,
+      -525.0
+    ],
+    "schematic": [
+      "D3"
+    ],
+    "pcb": "D3",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "23",
+    "point": [
+      285.0,
+      -515.0
+    ],
+    "schematic": [
+      "USART2/PD5(TX)"
+    ],
+    "pcb": "USART2/PD5(TX)",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "20",
+    "point": [
+      345.0,
+      -535.0
+    ],
+    "schematic": [
+      "D1"
+    ],
+    "pcb": "D1",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "25",
+    "point": [
+      285.0,
+      -505.0
+    ],
+    "schematic": [
+      "D7"
+    ],
+    "pcb": "D7",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "18",
+    "point": [
+      345.0,
+      -545.0
+    ],
+    "schematic": [
+      "USART4/PC11(RX)"
+    ],
+    "pcb": "USART4/PC11(RX)",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "27",
+    "point": [
+      285.0,
+      -495.0
+    ],
+    "schematic": [
+      "B3"
+    ],
+    "pcb": "B3",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "16",
+    "point": [
+      345.0,
+      -555.0
+    ],
+    "schematic": [
+      "A15"
+    ],
+    "pcb": "A15",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "29",
+    "point": [
+      285.0,
+      -485.0
+    ],
+    "schematic": [
+      "B5"
+    ],
+    "pcb": "B5",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "14",
+    "point": [
+      345.0,
+      -565.0
+    ],
+    "schematic": [
+      "A12"
+    ],
+    "pcb": "A12",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "31",
+    "point": [
+      285.0,
+      -475.0
+    ],
+    "schematic": [
+      "TIM4_CH2/PB7"
+    ],
+    "pcb": "TIM4_CH2/PB7",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "12",
+    "point": [
+      345.0,
+      -575.0
+    ],
+    "schematic": [
+      "C9"
+    ],
+    "pcb": "C9",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "33",
+    "point": [
+      285.0,
+      -465.0
+    ],
+    "schematic": [
+      "CAN1_TX/PB9"
+    ],
+    "pcb": "CAN1_TX/PB9",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "10",
+    "point": [
+      345.0,
+      -585.0
+    ],
+    "schematic": [
+      "USART6/PC7(RX)"
+    ],
+    "pcb": "USART6/PC7(RX)",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "35",
+    "point": [
+      285.0,
+      -455.0
+    ],
+    "schematic": [
+      "E1"
+    ],
+    "pcb": "E1",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "8",
+    "point": [
+      345.0,
+      -595.0
+    ],
+    "schematic": [
+      "D15"
+    ],
+    "pcb": "D15",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "37",
+    "point": [
+      285.0,
+      -445.0
+    ],
+    "schematic": [
+      "E3"
+    ],
+    "pcb": "E3",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "6",
+    "point": [
+      345.0,
+      -605.0
+    ],
+    "schematic": [
+      "USART1/PA9(TX)"
+    ],
+    "pcb": "USART1/PA9(TX)",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "39",
+    "point": [
+      285.0,
+      -435.0
+    ],
+    "schematic": [
+      "E5"
+    ],
+    "pcb": "E5",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "4",
+    "point": [
+      345.0,
+      -615.0
+    ],
+    "schematic": [
+      "3V3"
+    ],
+    "pcb": "3V3",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "41",
+    "point": [
+      285.0,
+      -425.0
+    ],
+    "schematic": [
+      "C0"
+    ],
+    "pcb": "C0",
+    "match": true
+  },
+  {
+    "designator": "U1",
+    "pin": "2",
+    "point": [
+      345.0,
+      -625.0
+    ],
+    "schematic": [
+      "5V"
+    ],
+    "pcb": "5V",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "1",
+    "point": [
+      530.0,
+      -620.0
+    ],
+    "schematic": [
+      "GND"
+    ],
+    "pcb": "GND",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "42",
+    "point": [
+      590.0,
+      -420.0
+    ],
+    "schematic": [
+      "C1"
+    ],
+    "pcb": "C1",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "3",
+    "point": [
+      530.0,
+      -610.0
+    ],
+    "schematic": [
+      "GND"
+    ],
+    "pcb": "GND",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "40",
+    "point": [
+      590.0,
+      -430.0
+    ],
+    "schematic": [
+      "C3"
+    ],
+    "pcb": "C3",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "5",
+    "point": [
+      530.0,
+      -600.0
+    ],
+    "schematic": [
+      "D14"
+    ],
+    "pcb": "D14",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "38",
+    "point": [
+      590.0,
+      -440.0
+    ],
+    "schematic": [
+      "A1"
+    ],
+    "pcb": "A1",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "7",
+    "point": [
+      530.0,
+      -590.0
+    ],
+    "schematic": [
+      "D12"
+    ],
+    "pcb": "D12",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "36",
+    "point": [
+      590.0,
+      -450.0
+    ],
+    "schematic": [
+      "A3"
+    ],
+    "pcb": "A3",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "9",
+    "point": [
+      530.0,
+      -580.0
+    ],
+    "schematic": [
+      "D10"
+    ],
+    "pcb": "D10",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "34",
+    "point": [
+      590.0,
+      -460.0
+    ],
+    "schematic": [
+      "SPI1/PA5(SCK)"
+    ],
+    "pcb": "SPI1/PA5(SCK)",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "11",
+    "point": [
+      530.0,
+      -570.0
+    ],
+    "schematic": [
+      "USART3/PD8(TX)"
+    ],
+    "pcb": "USART3/PD8(TX)",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "32",
+    "point": [
+      590.0,
+      -470.0
+    ],
+    "schematic": [
+      "SPI1/PA7(MOSI)"
+    ],
+    "pcb": "SPI1/PA7(MOSI)",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "13",
+    "point": [
+      530.0,
+      -560.0
+    ],
+    "schematic": [
+      "CAN2_TX/PB13"
+    ],
+    "pcb": "CAN2_TX/PB13",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "30",
+    "point": [
+      590.0,
+      -480.0
+    ],
+    "schematic": [
+      "C5"
+    ],
+    "pcb": "C5",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "15",
+    "point": [
+      530.0,
+      -550.0
+    ],
+    "schematic": [
+      "B14"
+    ],
+    "pcb": "B14",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "28",
+    "point": [
+      590.0,
+      -490.0
+    ],
+    "schematic": [
+      "B1"
+    ],
+    "pcb": "B1",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "17",
+    "point": [
+      530.0,
+      -540.0
+    ],
+    "schematic": [
+      "B10"
+    ],
+    "pcb": "B10",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "26",
+    "point": [
+      590.0,
+      -500.0
+    ],
+    "schematic": [
+      "E7"
+    ],
+    "pcb": "E7",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "19",
+    "point": [
+      530.0,
+      -530.0
+    ],
+    "schematic": [
+      "E14"
+    ],
+    "pcb": "E14",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "24",
+    "point": [
+      590.0,
+      -510.0
+    ],
+    "schematic": [
+      "E9"
+    ],
+    "pcb": "E9",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "21",
+    "point": [
+      530.0,
+      -520.0
+    ],
+    "schematic": [
+      "E12"
+    ],
+    "pcb": "E12",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "22",
+    "point": [
+      590.0,
+      -520.0
+    ],
+    "schematic": [
+      "E11"
+    ],
+    "pcb": "E11",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "23",
+    "point": [
+      530.0,
+      -510.0
+    ],
+    "schematic": [
+      "E10"
+    ],
+    "pcb": "E10",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "20",
+    "point": [
+      590.0,
+      -530.0
+    ],
+    "schematic": [
+      "E13"
+    ],
+    "pcb": "E13",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "25",
+    "point": [
+      530.0,
+      -500.0
+    ],
+    "schematic": [
+      "E8"
+    ],
+    "pcb": "E8",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "18",
+    "point": [
+      590.0,
+      -540.0
+    ],
+    "schematic": [
+      "E15"
+    ],
+    "pcb": "E15",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "27",
+    "point": [
+      530.0,
+      -490.0
+    ],
+    "schematic": [
+      "B2"
+    ],
+    "pcb": "B2",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "16",
+    "point": [
+      590.0,
+      -550.0
+    ],
+    "schematic": [
+      "B11"
+    ],
+    "pcb": "B11",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "29",
+    "point": [
+      530.0,
+      -480.0
+    ],
+    "schematic": [
+      "B0"
+    ],
+    "pcb": "B0",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "14",
+    "point": [
+      590.0,
+      -560.0
+    ],
+    "schematic": [
+      "CAN2_RX/PB12"
+    ],
+    "pcb": "CAN2_RX/PB12",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "31",
+    "point": [
+      530.0,
+      -470.0
+    ],
+    "schematic": [
+      "C4"
+    ],
+    "pcb": "C4",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "12",
+    "point": [
+      590.0,
+      -570.0
+    ],
+    "schematic": [
+      "B15"
+    ],
+    "pcb": "B15",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "33",
+    "point": [
+      530.0,
+      -460.0
+    ],
+    "schematic": [
+      "SPI1/PA6(MISO)"
+    ],
+    "pcb": "SPI1/PA6(MISO)",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "10",
+    "point": [
+      590.0,
+      -580.0
+    ],
+    "schematic": [
+      "USART3/PD9(RX)"
+    ],
+    "pcb": "USART3/PD9(RX)",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "35",
+    "point": [
+      530.0,
+      -450.0
+    ],
+    "schematic": [
+      "SPI1/PA4(NSS)"
+    ],
+    "pcb": "SPI1/PA4(NSS)",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "8",
+    "point": [
+      590.0,
+      -590.0
+    ],
+    "schematic": [
+      "D11"
+    ],
+    "pcb": "D11",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "37",
+    "point": [
+      530.0,
+      -440.0
+    ],
+    "schematic": [
+      "A2"
+    ],
+    "pcb": "A2",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "6",
+    "point": [
+      590.0,
+      -600.0
+    ],
+    "schematic": [
+      "D13"
+    ],
+    "pcb": "D13",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "39",
+    "point": [
+      530.0,
+      -430.0
+    ],
+    "schematic": [
+      "A0"
+    ],
+    "pcb": "A0",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "4",
+    "point": [
+      590.0,
+      -610.0
+    ],
+    "schematic": [
+      "GND"
+    ],
+    "pcb": "GND",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "41",
+    "point": [
+      530.0,
+      -420.0
+    ],
+    "schematic": [
+      "C2"
+    ],
+    "pcb": "C2",
+    "match": true
+  },
+  {
+    "designator": "U2",
+    "pin": "2",
+    "point": [
+      590.0,
+      -620.0
+    ],
+    "schematic": [
+      "GND"
+    ],
+    "pcb": "GND",
+    "match": true
+  },
+  {
+    "designator": "U16",
+    "pin": "1",
+    "point": [
+      1110.0,
+      -660.0
+    ],
+    "schematic": [
+      "",
+      "5V"
+    ],
+    "pcb": "5V",
+    "match": true
+  },
+  {
+    "designator": "U16",
+    "pin": "2",
+    "point": [
+      1110.0,
+      -650.0
+    ],
+    "schematic": [
+      "",
+      "USART1/PA9(TX)"
+    ],
+    "pcb": "USART1/PA9(TX)",
+    "match": true
+  },
+  {
+    "designator": "U16",
+    "pin": "3",
+    "point": [
+      1110.0,
+      -640.0
+    ],
+    "schematic": [
+      "",
+      "USART1/PA10(RX)"
+    ],
+    "pcb": "USART1/PA10(RX)",
+    "match": true
+  },
+  {
+    "designator": "U16",
+    "pin": "4",
+    "point": [
+      1110.0,
+      -630.0
+    ],
+    "schematic": [
+      "",
+      "GND"
+    ],
+    "pcb": "GND",
+    "match": true
+  },
+  {
+    "designator": "U16",
+    "pin": "5",
+    "point": [
+      1140.0,
+      -610.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "U16",
+    "pin": "6",
+    "point": [
+      1140.0,
+      -680.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "*1",
+    "pin": "1",
+    "point": [
+      1450.0,
+      -1080.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "*1",
+    "pin": "2",
+    "point": [
+      1450.0,
+      -1070.0
+    ],
+    "schematic": [
+      "5V"
+    ],
+    "pcb": "5V",
+    "match": true
+  },
+  {
+    "designator": "*1",
+    "pin": "3",
+    "point": [
+      1450.0,
+      -1060.0
+    ],
+    "schematic": [
+      "USART6/PC6(TX)"
+    ],
+    "pcb": "USART6/PC6(TX)",
+    "match": true
+  },
+  {
+    "designator": "*1",
+    "pin": "4",
+    "point": [
+      1450.0,
+      -1050.0
+    ],
+    "schematic": [
+      "USART6/PC7(RX)"
+    ],
+    "pcb": "USART6/PC7(RX)",
+    "match": true
+  },
+  {
+    "designator": "*1",
+    "pin": "5",
+    "point": [
+      1450.0,
+      -1040.0
+    ],
+    "schematic": [
+      "GND"
+    ],
+    "pcb": "GND",
+    "match": true
+  },
+  {
+    "designator": "*1",
+    "pin": "6",
+    "point": [
+      1450.0,
+      -1030.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "*1",
+    "pin": "7",
+    "point": [
+      1570.0,
+      -1030.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "*1",
+    "pin": "8",
+    "point": [
+      1570.0,
+      -1040.0
+    ],
+    "schematic": [
+      "",
+      "GND"
+    ],
+    "pcb": "GND",
+    "match": true
+  },
+  {
+    "designator": "*1",
+    "pin": "9",
+    "point": [
+      1570.0,
+      -1050.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "*1",
+    "pin": "10",
+    "point": [
+      1570.0,
+      -1060.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "*1",
+    "pin": "11",
+    "point": [
+      1570.0,
+      -1070.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "*1",
+    "pin": "12",
+    "point": [
+      1570.0,
+      -1080.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "U9",
+    "pin": "3",
+    "point": [
+      605.0,
+      -835.0
+    ],
+    "schematic": [
+      "",
+      "12V_POWER"
+    ],
+    "pcb": "12V_POWER",
+    "match": true
+  },
+  {
+    "designator": "U9",
+    "pin": "2",
+    "point": [
+      605.0,
+      -845.0
+    ],
+    "schematic": [
+      "",
+      "12V_POWER"
+    ],
+    "pcb": "12V_POWER",
+    "match": true
+  },
+  {
+    "designator": "U9",
+    "pin": "1",
+    "point": [
+      605.0,
+      -855.0
+    ],
+    "schematic": [
+      "",
+      "12V"
+    ],
+    "pcb": "12V",
+    "match": true
+  },
+  {
+    "designator": "C1",
+    "pin": "1",
+    "point": [
+      605.0,
+      -855.0
+    ],
+    "schematic": [
+      "",
+      "12V"
+    ],
+    "pcb": "12V",
+    "match": true
+  },
+  {
+    "designator": "C1",
+    "pin": "2",
+    "point": [
+      605.0,
+      -895.0
+    ],
+    "schematic": [
+      "PGND"
+    ],
+    "pcb": "PGND",
+    "match": true
+  },
+  {
+    "designator": "CN9",
+    "pin": "1",
+    "point": [
+      155.0,
+      -885.0
+    ],
+    "schematic": [
+      "",
+      "PGND"
+    ],
+    "pcb": "PGND",
+    "match": true
+  },
+  {
+    "designator": "CN9",
+    "pin": "2",
+    "point": [
+      155.0,
+      -875.0
+    ],
+    "schematic": [
+      "",
+      "12V_POWER"
+    ],
+    "pcb": "12V_POWER",
+    "match": true
+  },
+  {
+    "designator": "U13",
+    "pin": "1",
+    "point": [
+      1365.0,
+      -395.0
+    ],
+    "schematic": [
+      "CAN2_TX/PB13"
+    ],
+    "pcb": "CAN2_TX/PB13",
+    "match": true
+  },
+  {
+    "designator": "U13",
+    "pin": "2",
+    "point": [
+      1365.0,
+      -385.0
+    ],
+    "schematic": [
+      "",
+      "GND"
+    ],
+    "pcb": "GND",
+    "match": true
+  },
+  {
+    "designator": "U13",
+    "pin": "3",
+    "point": [
+      1365.0,
+      -375.0
+    ],
+    "schematic": [
+      "",
+      "5V"
+    ],
+    "pcb": "5V",
+    "match": true
+  },
+  {
+    "designator": "U13",
+    "pin": "4",
+    "point": [
+      1365.0,
+      -365.0
+    ],
+    "schematic": [
+      "CAN2_RX/PB12"
+    ],
+    "pcb": "CAN2_RX/PB12",
+    "match": true
+  },
+  {
+    "designator": "U13",
+    "pin": "5",
+    "point": [
+      1465.0,
+      -365.0
+    ],
+    "schematic": [
+      "3V3"
+    ],
+    "pcb": "3V3",
+    "match": true
+  },
+  {
+    "designator": "U13",
+    "pin": "6",
+    "point": [
+      1465.0,
+      -375.0
+    ],
+    "schematic": [
+      "CANL_2"
+    ],
+    "pcb": "CANL_2",
+    "match": true
+  },
+  {
+    "designator": "U13",
+    "pin": "7",
+    "point": [
+      1465.0,
+      -385.0
+    ],
+    "schematic": [
+      "CANH_2"
+    ],
+    "pcb": "CANH_2",
+    "match": true
+  },
+  {
+    "designator": "U13",
+    "pin": "8",
+    "point": [
+      1465.0,
+      -395.0
+    ],
+    "schematic": [
+      "GND"
+    ],
+    "pcb": "GND",
+    "match": true
+  },
+  {
+    "designator": "R2",
+    "pin": "2",
+    "point": [
+      1520.0,
+      -400.0
+    ],
+    "schematic": [
+      "CANH_2"
+    ],
+    "pcb": "CANH_2",
+    "match": true
+  },
+  {
+    "designator": "R2",
+    "pin": "1",
+    "point": [
+      1520.0,
+      -360.0
+    ],
+    "schematic": [
+      "CANL_2"
+    ],
+    "pcb": "CANL_2",
+    "match": true
+  },
+  {
+    "designator": "C8",
+    "pin": "1",
+    "point": [
+      1245.0,
+      -335.0
+    ],
+    "schematic": [
+      "GND"
+    ],
+    "pcb": "GND",
+    "match": true
+  },
+  {
+    "designator": "C8",
+    "pin": "2",
+    "point": [
+      1245.0,
+      -375.0
+    ],
+    "schematic": [
+      "",
+      "5V"
+    ],
+    "pcb": "5V",
+    "match": true
+  },
+  {
+    "designator": "CN8",
+    "pin": "4",
+    "point": [
+      1090.0,
+      -395.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "CN8",
+    "pin": "3",
+    "point": [
+      1090.0,
+      -345.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "CN8",
+    "pin": "2",
+    "point": [
+      1060.0,
+      -365.0
+    ],
+    "schematic": [
+      "CANH_2"
+    ],
+    "pcb": "CANH_2",
+    "match": true
+  },
+  {
+    "designator": "CN8",
+    "pin": "1",
+    "point": [
+      1060.0,
+      -375.0
+    ],
+    "schematic": [
+      "CANL_2"
+    ],
+    "pcb": "CANL_2",
+    "match": true
+  },
+  {
+    "designator": "R1",
+    "pin": "2",
+    "point": [
+      590.0,
+      -760.0
+    ],
+    "schematic": [
+      "PGND"
+    ],
+    "pcb": "PGND",
+    "match": true
+  },
+  {
+    "designator": "R1",
+    "pin": "1",
+    "point": [
+      550.0,
+      -760.0
+    ],
+    "schematic": [
+      "GND"
+    ],
+    "pcb": "GND",
+    "match": true
+  },
+  {
+    "designator": "CN10",
+    "pin": "1",
+    "point": [
+      340.0,
+      -880.0
+    ],
+    "schematic": [
+      "",
+      "PGND"
+    ],
+    "pcb": "PGND",
+    "match": true
+  },
+  {
+    "designator": "CN10",
+    "pin": "2",
+    "point": [
+      340.0,
+      -870.0
+    ],
+    "schematic": [
+      "",
+      "12V"
+    ],
+    "pcb": "12V",
+    "match": true
+  },
+  {
+    "designator": "CN10",
+    "pin": "3",
+    "point": [
+      305.0,
+      -850.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "CN10",
+    "pin": "4",
+    "point": [
+      305.0,
+      -900.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "CN3",
+    "pin": "1",
+    "point": [
+      1405.0,
+      -875.0
+    ],
+    "schematic": [
+      "",
+      "GND"
+    ],
+    "pcb": "GND",
+    "match": true
+  },
+  {
+    "designator": "CN3",
+    "pin": "2",
+    "point": [
+      1405.0,
+      -865.0
+    ],
+    "schematic": [
+      "",
+      "5V"
+    ],
+    "pcb": "5V",
+    "match": true
+  },
+  {
+    "designator": "CN3",
+    "pin": "3",
+    "point": [
+      1405.0,
+      -855.0
+    ],
+    "schematic": [
+      "",
+      "TIM4_CH1/PB6"
+    ],
+    "pcb": "TIM4_CH1/PB6",
+    "match": true
+  },
+  {
+    "designator": "CN11",
+    "pin": "1",
+    "point": [
+      420.0,
+      -785.0
+    ],
+    "schematic": [
+      "12V"
+    ],
+    "pcb": "12V",
+    "match": true
+  },
+  {
+    "designator": "CN11",
+    "pin": "2",
+    "point": [
+      420.0,
+      -775.0
+    ],
+    "schematic": [
+      "PGND"
+    ],
+    "pcb": "PGND",
+    "match": true
+  },
+  {
+    "designator": "CN12",
+    "pin": "1",
+    "point": [
+      320.0,
+      -785.0
+    ],
+    "schematic": [
+      "12V"
+    ],
+    "pcb": "12V",
+    "match": true
+  },
+  {
+    "designator": "CN12",
+    "pin": "2",
+    "point": [
+      320.0,
+      -775.0
+    ],
+    "schematic": [
+      "PGND"
+    ],
+    "pcb": "PGND",
+    "match": true
+  },
+  {
+    "designator": "CN1",
+    "pin": "1",
+    "point": [
+      175.0,
+      -800.0
+    ],
+    "schematic": [
+      "",
+      "5V"
+    ],
+    "pcb": "5V",
+    "match": true
+  },
+  {
+    "designator": "CN1",
+    "pin": "2",
+    "point": [
+      175.0,
+      -790.0
+    ],
+    "schematic": [
+      "",
+      "GND"
+    ],
+    "pcb": "GND",
+    "match": true
+  },
+  {
+    "designator": "U12",
+    "pin": "1",
+    "point": [
+      1520.0,
+      -660.0
+    ],
+    "schematic": [
+      "",
+      "5V"
+    ],
+    "pcb": "5V",
+    "match": true
+  },
+  {
+    "designator": "U12",
+    "pin": "2",
+    "point": [
+      1520.0,
+      -650.0
+    ],
+    "schematic": [
+      "",
+      "USART2/PD6(RX)"
+    ],
+    "pcb": "USART2/PD6(RX)",
+    "match": true
+  },
+  {
+    "designator": "U12",
+    "pin": "3",
+    "point": [
+      1520.0,
+      -640.0
+    ],
+    "schematic": [
+      "",
+      "USART2/PD5(TX)"
+    ],
+    "pcb": "USART2/PD5(TX)",
+    "match": true
+  },
+  {
+    "designator": "U12",
+    "pin": "4",
+    "point": [
+      1520.0,
+      -630.0
+    ],
+    "schematic": [
+      "",
+      "GND"
+    ],
+    "pcb": "GND",
+    "match": true
+  },
+  {
+    "designator": "U12",
+    "pin": "5",
+    "point": [
+      1550.0,
+      -610.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "U12",
+    "pin": "6",
+    "point": [
+      1550.0,
+      -680.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "CN2",
+    "pin": "1",
+    "point": [
+      1540.0,
+      -885.0
+    ],
+    "schematic": [
+      "",
+      "GND"
+    ],
+    "pcb": "GND",
+    "match": true
+  },
+  {
+    "designator": "CN2",
+    "pin": "2",
+    "point": [
+      1540.0,
+      -875.0
+    ],
+    "schematic": [
+      "",
+      "5V"
+    ],
+    "pcb": "5V",
+    "match": true
+  },
+  {
+    "designator": "CN2",
+    "pin": "3",
+    "point": [
+      1540.0,
+      -865.0
+    ],
+    "schematic": [
+      "",
+      "B4"
+    ],
+    "pcb": "B4",
+    "match": true
+  },
+  {
+    "designator": "CN13",
+    "pin": "1",
+    "point": [
+      1540.0,
+      -805.0
+    ],
+    "schematic": [
+      "",
+      "GND"
+    ],
+    "pcb": "GND",
+    "match": true
+  },
+  {
+    "designator": "CN13",
+    "pin": "2",
+    "point": [
+      1540.0,
+      -795.0
+    ],
+    "schematic": [
+      "",
+      "5V"
+    ],
+    "pcb": "5V",
+    "match": true
+  },
+  {
+    "designator": "CN13",
+    "pin": "3",
+    "point": [
+      1540.0,
+      -785.0
+    ],
+    "schematic": [
+      "",
+      "B5"
+    ],
+    "pcb": "B5",
+    "match": true
+  },
+  {
+    "designator": "U11",
+    "pin": "2",
+    "point": [
+      725.0,
+      -815.0
+    ],
+    "schematic": [
+      "",
+      "GND"
+    ],
+    "pcb": "GND",
+    "match": true
+  },
+  {
+    "designator": "U11",
+    "pin": "1",
+    "point": [
+      725.0,
+      -805.0
+    ],
+    "schematic": [
+      "",
+      "12V"
+    ],
+    "pcb": "12V",
+    "match": true
+  },
+  {
+    "designator": "U11",
+    "pin": "4",
+    "point": [
+      865.0,
+      -815.0
+    ],
+    "schematic": [
+      "",
+      "GND"
+    ],
+    "pcb": "GND",
+    "match": true
+  },
+  {
+    "designator": "U11",
+    "pin": "3",
+    "point": [
+      865.0,
+      -805.0
+    ],
+    "schematic": [
+      "",
+      "5V"
+    ],
+    "pcb": "5V",
+    "match": true
+  },
+  {
+    "designator": "U10",
+    "pin": "1",
+    "point": [
+      1320.0,
+      -560.0
+    ],
+    "schematic": [
+      "",
+      "5V"
+    ],
+    "pcb": "5V",
+    "match": true
+  },
+  {
+    "designator": "U10",
+    "pin": "2",
+    "point": [
+      1320.0,
+      -550.0
+    ],
+    "schematic": [
+      "",
+      "USART5/PD2(RX)"
+    ],
+    "pcb": "USART5/PD2(RX)",
+    "match": true
+  },
+  {
+    "designator": "U10",
+    "pin": "3",
+    "point": [
+      1320.0,
+      -540.0
+    ],
+    "schematic": [
+      "",
+      "USART5/PC12(TX)"
+    ],
+    "pcb": "USART5/PC12(TX)",
+    "match": true
+  },
+  {
+    "designator": "U10",
+    "pin": "4",
+    "point": [
+      1320.0,
+      -530.0
+    ],
+    "schematic": [
+      "",
+      "GND"
+    ],
+    "pcb": "GND",
+    "match": true
+  },
+  {
+    "designator": "U10",
+    "pin": "5",
+    "point": [
+      1350.0,
+      -510.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "U10",
+    "pin": "6",
+    "point": [
+      1350.0,
+      -580.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "U14",
+    "pin": "1",
+    "point": [
+      1320.0,
+      -660.0
+    ],
+    "schematic": [
+      "",
+      "PGND"
+    ],
+    "pcb": "PGND",
+    "match": true
+  },
+  {
+    "designator": "U14",
+    "pin": "2",
+    "point": [
+      1320.0,
+      -650.0
+    ],
+    "schematic": [
+      "",
+      "USART4/PC10(TX)"
+    ],
+    "pcb": "USART4/PC10(TX)",
+    "match": true
+  },
+  {
+    "designator": "U14",
+    "pin": "3",
+    "point": [
+      1320.0,
+      -640.0
+    ],
+    "schematic": [
+      "",
+      "USART4/PC11(RX)"
+    ],
+    "pcb": "USART4/PC11(RX)",
+    "match": true
+  },
+  {
+    "designator": "U14",
+    "pin": "4",
+    "point": [
+      1320.0,
+      -630.0
+    ],
+    "schematic": [
+      "",
+      "5V"
+    ],
+    "pcb": "5V",
+    "match": true
+  },
+  {
+    "designator": "U14",
+    "pin": "5",
+    "point": [
+      1345.0,
+      -610.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "U14",
+    "pin": "6",
+    "point": [
+      1345.0,
+      -680.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "U15",
+    "pin": "1",
+    "point": [
+      1120.0,
+      -560.0
+    ],
+    "schematic": [
+      "",
+      "GND"
+    ],
+    "pcb": "GND",
+    "match": true
+  },
+  {
+    "designator": "U15",
+    "pin": "2",
+    "point": [
+      1120.0,
+      -550.0
+    ],
+    "schematic": [
+      "",
+      "USART1/PA10(RX)"
+    ],
+    "pcb": "USART1/PA10(RX)",
+    "match": true
+  },
+  {
+    "designator": "U15",
+    "pin": "3",
+    "point": [
+      1120.0,
+      -540.0
+    ],
+    "schematic": [
+      "",
+      "USART1/PA9(TX)"
+    ],
+    "pcb": "USART1/PA9(TX)",
+    "match": true
+  },
+  {
+    "designator": "U15",
+    "pin": "4",
+    "point": [
+      1120.0,
+      -530.0
+    ],
+    "schematic": [
+      "",
+      "5V"
+    ],
+    "pcb": "5V",
+    "match": true
+  },
+  {
+    "designator": "U15",
+    "pin": "5",
+    "point": [
+      1145.0,
+      -510.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "U15",
+    "pin": "6",
+    "point": [
+      1145.0,
+      -580.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "U17",
+    "pin": "1",
+    "point": [
+      1405.0,
+      -790.0
+    ],
+    "schematic": [
+      "",
+      "TIM4_CH2/PB7"
+    ],
+    "pcb": "TIM4_CH2/PB7",
+    "match": true
+  },
+  {
+    "designator": "U17",
+    "pin": "2",
+    "point": [
+      1405.0,
+      -780.0
+    ],
+    "schematic": [
+      "",
+      "5V"
+    ],
+    "pcb": "5V",
+    "match": true
+  },
+  {
+    "designator": "U17",
+    "pin": "3",
+    "point": [
+      1405.0,
+      -770.0
+    ],
+    "schematic": [
+      "",
+      "GND"
+    ],
+    "pcb": "GND",
+    "match": true
+  },
+  {
+    "designator": "CN4",
+    "pin": "1",
+    "point": [
+      990.0,
+      -870.0
+    ],
+    "schematic": [
+      "C13"
+    ],
+    "pcb": "C13",
+    "match": true
+  },
+  {
+    "designator": "CN4",
+    "pin": "2",
+    "point": [
+      990.0,
+      -860.0
+    ],
+    "schematic": [
+      "GND"
+    ],
+    "pcb": "GND",
+    "match": true
+  },
+  {
+    "designator": "CN5",
+    "pin": "1",
+    "point": [
+      990.0,
+      -805.0
+    ],
+    "schematic": [
+      "D13"
+    ],
+    "pcb": "D13",
+    "match": true
+  },
+  {
+    "designator": "CN5",
+    "pin": "2",
+    "point": [
+      990.0,
+      -795.0
+    ],
+    "schematic": [
+      "GND"
+    ],
+    "pcb": "GND",
+    "match": true
+  },
+  {
+    "designator": "H3",
+    "pin": "1",
+    "point": [
+      1235.0,
+      -890.0
+    ],
+    "schematic": [
+      "D11"
+    ],
+    "pcb": "D11",
+    "match": true
+  },
+  {
+    "designator": "H3",
+    "pin": "2",
+    "point": [
+      1235.0,
+      -880.0
+    ],
+    "schematic": [
+      "D10"
+    ],
+    "pcb": "D10",
+    "match": true
+  },
+  {
+    "designator": "H3",
+    "pin": "3",
+    "point": [
+      1235.0,
+      -870.0
+    ],
+    "schematic": [
+      "B15"
+    ],
+    "pcb": "B15",
+    "match": true
+  },
+  {
+    "designator": "H3",
+    "pin": "4",
+    "point": [
+      1235.0,
+      -860.0
+    ],
+    "schematic": [
+      "12V"
+    ],
+    "pcb": "12V",
+    "match": true
+  },
+  {
+    "designator": "H3",
+    "pin": "5",
+    "point": [
+      1235.0,
+      -850.0
+    ],
+    "schematic": [
+      "PGND"
+    ],
+    "pcb": "PGND",
+    "match": true
+  },
+  {
+    "designator": "H1",
+    "pin": "1",
+    "point": [
+      1090.0,
+      -875.0
+    ],
+    "schematic": [
+      "GND"
+    ],
+    "pcb": "GND",
+    "match": true
+  },
+  {
+    "designator": "H1",
+    "pin": "2",
+    "point": [
+      1150.0,
+      -875.0
+    ],
+    "schematic": [
+      "GND"
+    ],
+    "pcb": "GND",
+    "match": true
+  },
+  {
+    "designator": "H1",
+    "pin": "3",
+    "point": [
+      1090.0,
+      -865.0
+    ],
+    "schematic": [
+      "3V3"
+    ],
+    "pcb": "3V3",
+    "match": true
+  },
+  {
+    "designator": "H1",
+    "pin": "4",
+    "point": [
+      1150.0,
+      -865.0
+    ],
+    "schematic": [
+      "3V3"
+    ],
+    "pcb": "3V3",
+    "match": true
+  },
+  {
+    "designator": "H1",
+    "pin": "5",
+    "point": [
+      1090.0,
+      -855.0
+    ],
+    "schematic": [
+      "5V"
+    ],
+    "pcb": "5V",
+    "match": true
+  },
+  {
+    "designator": "H1",
+    "pin": "6",
+    "point": [
+      1150.0,
+      -855.0
+    ],
+    "schematic": [
+      "5V"
+    ],
+    "pcb": "5V",
+    "match": true
+  },
+  {
+    "designator": "P1",
+    "pin": "1",
+    "point": [
+      1235.0,
+      -810.0
+    ],
+    "schematic": [
+      "E3"
+    ],
+    "pcb": "E3",
+    "match": true
+  },
+  {
+    "designator": "P1",
+    "pin": "2",
+    "point": [
+      1235.0,
+      -800.0
+    ],
+    "schematic": [
+      "E4"
+    ],
+    "pcb": "E4",
+    "match": true
+  },
+  {
+    "designator": "P1",
+    "pin": "3",
+    "point": [
+      1235.0,
+      -790.0
+    ],
+    "schematic": [
+      "E5"
+    ],
+    "pcb": "E5",
+    "match": true
+  },
+  {
+    "designator": "P1",
+    "pin": "4",
+    "point": [
+      1235.0,
+      -780.0
+    ],
+    "schematic": [
+      "E6"
+    ],
+    "pcb": "E6",
+    "match": true
+  },
+  {
+    "designator": "P1",
+    "pin": "5",
+    "point": [
+      1235.0,
+      -770.0
+    ],
+    "schematic": [
+      "C0"
+    ],
+    "pcb": "C0",
+    "match": true
+  },
+  {
+    "designator": "U7",
+    "pin": "1",
+    "point": [
+      580.0,
+      -260.0
+    ],
+    "schematic": [
+      "",
+      "12V"
+    ],
+    "pcb": "12V",
+    "match": true
+  },
+  {
+    "designator": "U7",
+    "pin": "2",
+    "point": [
+      580.0,
+      -250.0
+    ],
+    "schematic": [
+      "",
+      "USART3/PD8(TX)"
+    ],
+    "pcb": "USART3/PD8(TX)",
+    "match": true
+  },
+  {
+    "designator": "U7",
+    "pin": "3",
+    "point": [
+      580.0,
+      -240.0
+    ],
+    "schematic": [
+      "",
+      "USART3/PD9(RX)"
+    ],
+    "pcb": "USART3/PD9(RX)",
+    "match": true
+  },
+  {
+    "designator": "U7",
+    "pin": "4",
+    "point": [
+      580.0,
+      -230.0
+    ],
+    "schematic": [
+      "",
+      "PGND"
+    ],
+    "pcb": "PGND",
+    "match": true
+  },
+  {
+    "designator": "U7",
+    "pin": "5",
+    "point": [
+      605.0,
+      -210.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "U7",
+    "pin": "6",
+    "point": [
+      605.0,
+      -280.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "U3",
+    "pin": "1",
+    "point": [
+      180.0,
+      -160.0
+    ],
+    "schematic": [
+      "",
+      "12V"
+    ],
+    "pcb": "12V",
+    "match": true
+  },
+  {
+    "designator": "U3",
+    "pin": "2",
+    "point": [
+      180.0,
+      -150.0
+    ],
+    "schematic": [
+      "",
+      "USART3/PD8(TX)"
+    ],
+    "pcb": "USART3/PD8(TX)",
+    "match": true
+  },
+  {
+    "designator": "U3",
+    "pin": "3",
+    "point": [
+      180.0,
+      -140.0
+    ],
+    "schematic": [
+      "",
+      "USART3/PD9(RX)"
+    ],
+    "pcb": "USART3/PD9(RX)",
+    "match": true
+  },
+  {
+    "designator": "U3",
+    "pin": "4",
+    "point": [
+      180.0,
+      -130.0
+    ],
+    "schematic": [
+      "",
+      "PGND"
+    ],
+    "pcb": "PGND",
+    "match": true
+  },
+  {
+    "designator": "U3",
+    "pin": "5",
+    "point": [
+      205.0,
+      -110.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "U3",
+    "pin": "6",
+    "point": [
+      205.0,
+      -180.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "U4",
+    "pin": "1",
+    "point": [
+      380.0,
+      -160.0
+    ],
+    "schematic": [
+      "",
+      "12V"
+    ],
+    "pcb": "12V",
+    "match": true
+  },
+  {
+    "designator": "U4",
+    "pin": "2",
+    "point": [
+      380.0,
+      -150.0
+    ],
+    "schematic": [
+      "",
+      "USART3/PD8(TX)"
+    ],
+    "pcb": "USART3/PD8(TX)",
+    "match": true
+  },
+  {
+    "designator": "U4",
+    "pin": "3",
+    "point": [
+      380.0,
+      -140.0
+    ],
+    "schematic": [
+      "",
+      "USART3/PD9(RX)"
+    ],
+    "pcb": "USART3/PD9(RX)",
+    "match": true
+  },
+  {
+    "designator": "U4",
+    "pin": "4",
+    "point": [
+      380.0,
+      -130.0
+    ],
+    "schematic": [
+      "",
+      "PGND"
+    ],
+    "pcb": "PGND",
+    "match": true
+  },
+  {
+    "designator": "U4",
+    "pin": "5",
+    "point": [
+      405.0,
+      -110.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "U4",
+    "pin": "6",
+    "point": [
+      405.0,
+      -180.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "U5",
+    "pin": "1",
+    "point": [
+      580.0,
+      -160.0
+    ],
+    "schematic": [
+      "",
+      "12V"
+    ],
+    "pcb": "12V",
+    "match": true
+  },
+  {
+    "designator": "U5",
+    "pin": "2",
+    "point": [
+      580.0,
+      -150.0
+    ],
+    "schematic": [
+      "",
+      "USART3/PD8(TX)"
+    ],
+    "pcb": "USART3/PD8(TX)",
+    "match": true
+  },
+  {
+    "designator": "U5",
+    "pin": "3",
+    "point": [
+      580.0,
+      -140.0
+    ],
+    "schematic": [
+      "",
+      "USART3/PD9(RX)"
+    ],
+    "pcb": "USART3/PD9(RX)",
+    "match": true
+  },
+  {
+    "designator": "U5",
+    "pin": "4",
+    "point": [
+      580.0,
+      -130.0
+    ],
+    "schematic": [
+      "",
+      "PGND"
+    ],
+    "pcb": "PGND",
+    "match": true
+  },
+  {
+    "designator": "U5",
+    "pin": "5",
+    "point": [
+      605.0,
+      -110.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "U5",
+    "pin": "6",
+    "point": [
+      605.0,
+      -180.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "U6",
+    "pin": "1",
+    "point": [
+      380.0,
+      -260.0
+    ],
+    "schematic": [
+      "",
+      "12V"
+    ],
+    "pcb": "12V",
+    "match": true
+  },
+  {
+    "designator": "U6",
+    "pin": "2",
+    "point": [
+      380.0,
+      -250.0
+    ],
+    "schematic": [
+      "",
+      "USART3/PD8(TX)"
+    ],
+    "pcb": "USART3/PD8(TX)",
+    "match": true
+  },
+  {
+    "designator": "U6",
+    "pin": "3",
+    "point": [
+      380.0,
+      -240.0
+    ],
+    "schematic": [
+      "",
+      "USART3/PD9(RX)"
+    ],
+    "pcb": "USART3/PD9(RX)",
+    "match": true
+  },
+  {
+    "designator": "U6",
+    "pin": "4",
+    "point": [
+      380.0,
+      -230.0
+    ],
+    "schematic": [
+      "",
+      "PGND"
+    ],
+    "pcb": "PGND",
+    "match": true
+  },
+  {
+    "designator": "U6",
+    "pin": "5",
+    "point": [
+      405.0,
+      -210.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "U6",
+    "pin": "6",
+    "point": [
+      405.0,
+      -280.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "U8",
+    "pin": "1",
+    "point": [
+      180.0,
+      -260.0
+    ],
+    "schematic": [
+      "",
+      "12V"
+    ],
+    "pcb": "12V",
+    "match": true
+  },
+  {
+    "designator": "U8",
+    "pin": "2",
+    "point": [
+      180.0,
+      -250.0
+    ],
+    "schematic": [
+      "",
+      "USART3/PD8(TX)"
+    ],
+    "pcb": "USART3/PD8(TX)",
+    "match": true
+  },
+  {
+    "designator": "U8",
+    "pin": "3",
+    "point": [
+      180.0,
+      -240.0
+    ],
+    "schematic": [
+      "",
+      "USART3/PD9(RX)"
+    ],
+    "pcb": "USART3/PD9(RX)",
+    "match": true
+  },
+  {
+    "designator": "U8",
+    "pin": "4",
+    "point": [
+      180.0,
+      -230.0
+    ],
+    "schematic": [
+      "",
+      "PGND"
+    ],
+    "pcb": "PGND",
+    "match": true
+  },
+  {
+    "designator": "U8",
+    "pin": "5",
+    "point": [
+      205.0,
+      -210.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "U8",
+    "pin": "6",
+    "point": [
+      205.0,
+      -280.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "U19",
+    "pin": "1",
+    "point": [
+      800.0,
+      -265.0
+    ],
+    "schematic": [
+      "",
+      "12V"
+    ],
+    "pcb": "12V",
+    "match": true
+  },
+  {
+    "designator": "U19",
+    "pin": "2",
+    "point": [
+      800.0,
+      -255.0
+    ],
+    "schematic": [
+      "",
+      "USART3/PD8(TX)"
+    ],
+    "pcb": "USART3/PD8(TX)",
+    "match": true
+  },
+  {
+    "designator": "U19",
+    "pin": "3",
+    "point": [
+      800.0,
+      -245.0
+    ],
+    "schematic": [
+      "",
+      "USART3/PD9(RX)"
+    ],
+    "pcb": "USART3/PD9(RX)",
+    "match": true
+  },
+  {
+    "designator": "U19",
+    "pin": "4",
+    "point": [
+      800.0,
+      -235.0
+    ],
+    "schematic": [
+      "",
+      "PGND"
+    ],
+    "pcb": "PGND",
+    "match": true
+  },
+  {
+    "designator": "U19",
+    "pin": "5",
+    "point": [
+      825.0,
+      -215.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "U19",
+    "pin": "6",
+    "point": [
+      825.0,
+      -285.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "U18",
+    "pin": "1",
+    "point": [
+      800.0,
+      -165.0
+    ],
+    "schematic": [
+      "",
+      "12V"
+    ],
+    "pcb": "12V",
+    "match": true
+  },
+  {
+    "designator": "U18",
+    "pin": "2",
+    "point": [
+      800.0,
+      -155.0
+    ],
+    "schematic": [
+      "",
+      "USART3/PD8(TX)"
+    ],
+    "pcb": "USART3/PD8(TX)",
+    "match": true
+  },
+  {
+    "designator": "U18",
+    "pin": "3",
+    "point": [
+      800.0,
+      -145.0
+    ],
+    "schematic": [
+      "",
+      "USART3/PD9(RX)"
+    ],
+    "pcb": "USART3/PD9(RX)",
+    "match": true
+  },
+  {
+    "designator": "U18",
+    "pin": "4",
+    "point": [
+      800.0,
+      -135.0
+    ],
+    "schematic": [
+      "",
+      "PGND"
+    ],
+    "pcb": "PGND",
+    "match": true
+  },
+  {
+    "designator": "U18",
+    "pin": "5",
+    "point": [
+      825.0,
+      -115.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  },
+  {
+    "designator": "U18",
+    "pin": "6",
+    "point": [
+      825.0,
+      -185.0
+    ],
+    "schematic": [],
+    "pcb": "",
+    "match": true
+  }
+]

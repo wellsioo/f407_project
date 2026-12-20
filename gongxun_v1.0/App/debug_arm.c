@@ -1,0 +1,90 @@
+#include "debug_arm.h"
+#include "console.h"
+#include "motor_bus.h"
+#include "robot_config.h"
+#include <stdio.h>
+#include <string.h>
+
+static const char *reason(ArmError error)
+{
+    static const char *const name[] = {
+        "ok","args","busy","offline","protocol","config","mode","response",
+        "fault","limit","moving","range","speed","unreferenced","unmarked",
+        "changed","timeout","lease","reversed","stalled","tx","uart","canceled","ack"
+    };
+    return (unsigned)error < sizeof(name)/sizeof(name[0]) ? name[error] : "unknown";
+}
+
+static bool parse(unsigned argc, char **v, ArmRequest *r)
+{
+    uint32_t id, rpm, steps;
+    if (argc < 3U || !Console_Number(v[1], 7U, &id) || id < 5U) return false;
+    r->id = (uint8_t)id;
+    if (argc == 3U) {
+        if (!strcmp(v[2],"read")) r->action = ARM_READ;
+        else if (!strcmp(v[2],"zero")) r->action = ARM_ZERO;
+        else if (!strcmp(v[2],"clear")) r->action = ARM_CLEAR;
+        else return false;
+        return true;
+    }
+    if (argc == 5U) {
+        if (!Console_Number(v[4], ARM_MAX_RPM, &rpm)) return false;
+        r->rpm = (uint16_t)rpm;
+    }
+    if (argc == 5U && !strcmp(v[2],"run")) {
+        if ((*v[3] != '+' && *v[3] != '-') || v[3][1] != '\0') return false;
+        r->action = ARM_RUN;
+        r->pulses = *v[3] == '-' ? -1 : 1;
+    } else if (argc == 5U && !strcmp(v[2],"jog")) {
+        if ((*v[3] != '+' && *v[3] != '-') ||
+            !Console_Number(v[3]+1, ARM_JOG_MAX_PULSES, &steps)) return false;
+        r->action = ARM_JOG;
+        r->pulses = *v[3] == '-' ? -(int16_t)steps : (int16_t)steps;
+    } else {
+        if (argc == 4U && !strcmp(v[2],"mark")) r->action = ARM_MARK;
+        else if (argc == 5U && !strcmp(v[2],"goto")) r->action = ARM_GOTO;
+        else return false;
+        if (!strcmp(v[3],"a")) r->point = 1U;
+        else if (!strcmp(v[3],"b")) r->point = 2U;
+        else if (strcmp(v[3],"0")) return false;
+    }
+    return Arm_Valid(r);
+}
+
+void DebugArm_Command(unsigned argc, char **v, uint32_t now)
+{
+    ArmRequest r = {.action = ARM_READ};
+    if (!parse(argc, v, &r))
+        Console_Print("ERR ARM id=%u reason=args\r\n", (unsigned)r.id);
+    else if (!MotorBus_Arm(&r, now))
+        Console_Print("ERR ARM id=%u reason=busy\r\n", (unsigned)r.id);
+}
+
+static void value(char *str, unsigned valid, int32_t n)
+{
+    if (valid) (void)snprintf(str, 13U, "%ld", (long)n);
+    else strcpy(str, "NA");
+}
+
+void DebugArm_Report(const ArmReport *r)
+{
+    static const char *const states[] = {"read","zero","mark","clear","done","done","done"};
+    const ArmSample *s = &r->sample;
+    char rel[13], a[13], b[13];
+    if (r->error != ARM_OK) {
+        Console_Print("ERR ARM id=%u reason=%s\r\n", (unsigned)r->id, reason(r->error));
+    } else if (r->action == ARM_CLEAR) {
+        Console_Print("ARM id=%u state=clear\r\n", (unsigned)r->id);
+    } else {
+        value(rel, r->valid & 1U, r->relative);
+        value(a, r->valid & 2U, r->a);
+        value(b, r->valid & 4U, r->b);
+        Console_Print("ARM id=%u state=%s pos=%ld rpm=%d flags=%u micro=%u ppr=%lu "
+                      "rel=%s a=%s b=%s response=%u options=%u pulse_mode=%u\r\n",
+                      (unsigned)r->id, r->moving ? "moving" : states[r->action],
+                      (long)s->position, (int)s->rpm, (unsigned)s->flags,
+                      (unsigned)s->microsteps, (unsigned long)s->ppr,
+                      rel, a, b, (unsigned)s->response, (unsigned)s->options,
+                      (unsigned)s->pulse_mode);
+    }
+}

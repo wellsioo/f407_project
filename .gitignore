@@ -1,15 +1,23 @@
-# Keil MDK build & user-local outputs
+# Keil MDK / GCC build & user-local outputs
+Build/
+build/
+**/DebugConfig/
+**/MDK-ARM/RTE/
+**/MDK-ARM/Objects/
+**/MDK-ARM/Listings/
 **/MDK-ARM/gongxun_v4/
-**/MDK-ARM/DebugConfig/
-**/MDK-ARM/*.uvguix.*
+**/MDK-ARM/GX407/
+*.uvguix.*
 **/MDK-ARM/*.uvoptx
 **/MDK-ARM/*.lst
 **/MDK-ARM/*.dep
 **/MDK-ARM/*.log
 *.o
+*.obj
 *.d
 *.crf
 *.axf
+*.elf
 *.hex
 *.bin
 *.htm
@@ -17,6 +25,12 @@
 *.map
 *.sct
 *.iex
+*.lst
+*.dep
+*.scvd
+*.bak
+*.log
+*.exe
 build.log
 
 # OS / Editor

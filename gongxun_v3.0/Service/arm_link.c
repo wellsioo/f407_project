@@ -1,0 +1,258 @@
+#include "arm_link.h"
+#include "axis_pack.h"
+#include "robot_config.h"
+#include <string.h>
+
+/* One outstanding request across all seven drivers. No command retries.
+ * Use pollable 3C/35/36 after the FD receipt, even for very short jogs. */
+typedef enum { OPTIONS, SETTINGS, FLAGS, SPEED, POSITION, MOVE, RECEIPT } Phase;
+static ArmTeaching history[AXIS_COUNT - WHEEL_COUNT];
+static struct {
+    ArmRequest request;
+    ArmReport report;
+    ArmTeaching *teach;
+    ArmMove move;
+    Phase phase;
+    ZdtBus reader;
+    uint32_t start, tx_ms, motion_ms, report_ms;
+    bool waiting, moving, confirming;
+    uint8_t raw[33], used, retries_left;
+} job;
+
+void ArmLink_Begin(const ArmRequest *r, uint32_t now)
+{
+    unsigned i;
+    memset(&job, 0, sizeof(job));
+    job.request = *r;
+    job.report.action = r->action;
+    job.report.id = r->id;
+    job.start = now;
+    job.retries_left = r->read_retries;
+    for (i = WHEEL_COUNT; i < AXIS_COUNT; ++i)
+        if (axis_id[i] == r->id) job.teach = &history[i-WHEEL_COUNT];
+}
+
+bool ArmLink_InMotion(void) { return job.moving; }
+const ArmReport *ArmLink_Report(void) { return &job.report; }
+
+void ArmLink_Fail(ArmError error)
+{
+    job.report.error = error;
+    job.report.moving = false;
+    if (job.teach && error == ARM_BRAKE) {
+        if (job.moving && job.teach->valid) job.teach->settle = true;
+        return;
+    }
+    if (job.teach && (job.moving || error == ARM_OFFLINE || error == ARM_UART ||
+                      error == ARM_CONFIG || error == ARM_MODE || error == ARM_PROTOCOL))
+        job.teach->valid = 0;
+}
+
+void ArmLink_EndRun(void)
+{
+    job.report.error = ARM_OK;
+    job.report.moving = false;
+    job.moving = false;
+    if (job.teach && job.teach->valid) job.teach->settle = true;
+}
+
+static ArmLinkStep fail(ArmError error)
+{
+    ArmLink_Fail(error);
+    return LINK_FAILED;
+}
+
+void ArmLink_Feed(uint8_t byte, uint32_t now)
+{
+    if (!job.waiting) {
+        /* Discard a previous job's trailing bytes before the first query.
+         * Additional traffic between the preflight and FD is ambiguous. */
+        if (job.phase != OPTIONS) ArmLink_Fail(ARM_PROTOCOL);
+    } else if (job.phase == SETTINGS || job.phase == RECEIPT) {
+        if (job.used == sizeof(job.raw)) ArmLink_Fail(ARM_PROTOCOL);
+        else job.raw[job.used++] = byte;
+    } else zdt_feed(&job.reader, byte, now);
+}
+
+static ArmLinkStep publish(bool moving, uint32_t now)
+{
+    job.report.moving = moving;
+    job.report_ms = now;
+    Arm_Describe(job.teach, &job.report);
+    return moving ? LINK_PROGRESS : LINK_COMPLETE;
+}
+
+static ArmLinkStep evaluate(uint32_t now)
+{
+    ArmSample *s = &job.report.sample;
+    ArmError error;
+    bool done;
+    if (!job.moving) {
+        error = Arm_Prepare(&job.request, s, job.teach, &job.move);
+        if (error != ARM_OK) return fail(error);
+        if (!job.move.pulses) {
+            /* At the requested point already. Confirm it on a second
+             * stationary sample without sending a zero-length FD. */
+            if ((job.request.action != ARM_GOTO && job.request.action != ARM_TARGET) || job.confirming)
+                return publish(false, now);
+            job.confirming = true;
+            job.phase = FLAGS;
+            return LINK_WAIT;
+        }
+        if (job.confirming) return fail(ARM_MOVING);
+        job.phase = MOVE;
+    } else if (job.request.action == ARM_RUN) {
+        error = Arm_Health(s);
+        if (error != ARM_OK) return fail(error);
+        error = Arm_CheckRun(&job.request, &job.move, s);
+        if (error != ARM_OK) return fail(error);
+        if (job.teach->valid) job.teach->last = s->position;
+        job.phase = FLAGS;
+        if (now - job.report_ms >= 100U) return publish(true, now);
+    } else {
+        error = Arm_Observe(&job.move, s, now - job.motion_ms, &done);
+        if (error != ARM_OK) return fail(error);
+        if (done) {
+            job.teach->last = s->position;
+            job.moving = false;
+            return publish(false, now);
+        }
+        job.phase = FLAGS;
+        if (now - job.report_ms >= 100U) return publish(true, now);
+    }
+    return LINK_WAIT;
+}
+
+static bool retry_read_query(void)
+{
+    if (job.phase == MOVE || job.phase == RECEIPT || !job.retries_left) return false;
+    --job.retries_left;
+    zdt_cancel(&job.reader);
+    job.waiting = false;
+    job.used = 0;
+    return true;
+}
+
+static ArmLinkStep receive(uint32_t now)
+{
+    ArmSample *s = &job.report.sample;
+    const ZdtReply *r = &job.reader.reply;
+    if (now - job.tx_ms >= 60U) {
+        if (retry_read_query()) return LINK_WAIT;
+        return fail(job.phase == RECEIPT ? ARM_ACK : ARM_OFFLINE);
+    }
+    if (job.phase == SETTINGS) {
+        ZdtEmmConfig cfg;
+        if (job.used < 33U) return LINK_WAIT;
+        if (job.raw[0] != job.request.id ||
+            !zdt_parse_emm_config(job.raw, job.used, &cfg)) {
+            if (retry_read_query()) return LINK_WAIT;
+            return fail(ARM_CONFIG);
+        }
+        if (job.raw[5] > 5U ||
+            job.raw[4] != ((s->options & 1U) ? 0x32U : 0x19U)) return fail(ARM_CONFIG);
+        s->microsteps = cfg.microsteps;
+        s->ppr = ((s->options & 1U) ? 400U : 200U) * s->microsteps;
+        s->response = cfg.response;
+        s->pulse_mode = job.raw[5];
+        job.retries_left = job.request.read_retries;
+        job.phase = FLAGS;
+    } else if (job.phase == RECEIPT) {
+        uint8_t cmd = job.request.action == ARM_RUN ? 0xF6U : 0xFDU;
+        if (job.used < 4U) return LINK_WAIT;
+        if (job.used != 4U || job.raw[0] != job.request.id || job.raw[1] != cmd ||
+            job.raw[2] != 2U || job.raw[3] != 0x6BU) return fail(ARM_ACK);
+        job.waiting = false;
+        job.retries_left = job.request.read_retries;
+        job.phase = FLAGS;
+        return publish(true, now);
+    } else {
+        zdt_poll(&job.reader, now);
+        if (job.reader.state == ZDT_WAITING) return LINK_WAIT;
+        if (job.reader.state == ZDT_TIMEOUT) {
+            if (retry_read_query()) return LINK_WAIT;
+            return fail(ARM_OFFLINE);
+        }
+        if (job.reader.state != ZDT_READY) {
+            if (retry_read_query()) return LINK_WAIT;
+            return fail(ARM_PROTOCOL);
+        }
+        job.waiting = false;
+        job.retries_left = job.request.read_retries;
+        switch (job.phase) {
+        case OPTIONS:
+            s->options = (uint16_t)r->magnitude;
+            if (!(s->options & 2U)) return fail(ARM_MODE);
+            job.phase = SETTINGS;
+            break;
+        case FLAGS:
+            s->flags = (uint16_t)r->magnitude;
+            if (job.moving) {
+                ArmError status = Arm_Health(s);
+                if (status != ARM_OK) return fail(status);
+            }
+            job.phase = SPEED;
+            break;
+        case SPEED:
+            if (r->magnitude > 5000U) return fail(ARM_PROTOCOL);
+            s->rpm = (int16_t)(r->negative ? -(int32_t)r->magnitude : (int32_t)r->magnitude);
+            job.phase = POSITION;
+            break;
+        case POSITION:
+            if (r->magnitude > INT32_MAX) return fail(ARM_RANGE);
+            s->position = r->negative ? -(int32_t)r->magnitude : (int32_t)r->magnitude;
+            return evaluate(now);
+        default: return fail(ARM_PROTOCOL);
+        }
+    }
+    job.waiting = false;
+    return LINK_WAIT;
+}
+
+ArmLinkStep ArmLink_Poll(uint32_t now, bool writable, ZdtFrame *frame)
+{
+    static const uint8_t codes[] = {ZDT_OPTIONS, 0x42U, ZDT_BOTH_FLAGS, ZDT_SPEED, ZDT_POSITION};
+    uint8_t id = job.request.id;
+    if (!job.teach) return fail(ARM_ARGS);
+    if (job.request.action == ARM_CLEAR) {
+        memset(job.teach, 0, sizeof(*job.teach));
+        return publish(false, now);
+    }
+    if (job.report.error != ARM_OK) return LINK_FAILED;
+    if (job.moving ? now - job.motion_ms >= job.move.timeout_ms : now - job.start >= 650U)
+        return fail(ARM_TIMEOUT);
+    if (job.waiting) return receive(now);
+    if (!writable) return LINK_WAIT;
+
+    job.tx_ms = now;
+    job.used = 0;
+    job.waiting = true;
+    if (job.phase == MOVE) {
+        uint8_t accel = job.request.accel ? job.request.accel : ARM_ACCEL;
+        if (job.request.action == ARM_RUN) {
+            if (!zdt_pack_emm_speed(frame, id, job.request.pulses < 0,
+                                    job.request.rpm, accel))
+                return fail(ARM_SPEED);
+        } else {
+            int32_t p = job.move.pulses;
+            if (!zdt_pack_emm_position(frame, id, p < 0, job.request.rpm, accel,
+                                       (uint32_t)(p < 0 ? -p : p), ZDT_RELATIVE_TO_CURRENT))
+                return fail(ARM_RANGE);
+        }
+        job.moving = true;
+        job.motion_ms = now;
+        job.phase = RECEIPT;
+    } else if (job.phase == SETTINGS) {
+        frame->length = 4U;
+        frame->data[0] = id;
+        frame->data[1] = 0x42U;
+        frame->data[2] = 0x6CU;
+        frame->data[3] = 0x6BU;
+    } else {
+        if (job.phase > POSITION ||
+            !zdt_begin(&job.reader, id, codes[job.phase], now, 50U, frame->data))
+            return fail(ARM_PROTOCOL);
+        frame->length = 3U;
+    }
+    return LINK_WRITE;
+}

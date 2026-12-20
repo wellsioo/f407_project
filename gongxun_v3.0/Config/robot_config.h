@@ -1,0 +1,34 @@
+#ifndef GX_ROBOT_CONFIG_H
+#define GX_ROBOT_CONFIG_H
+
+/* FL, FR, RL, RR, rotate, lift, reach. A zero address disables the axis. */
+#define ROBOT_AXIS_IDS {1, 2, 3, 4, 5, 6, 7}
+#define ROBOT_LOCK_GAINS {1.40f, 0.16f}
+#define ROBOT_TURN_GAINS {1.60f, 0.18f}
+#define MANUAL_LEASE_MS 300U
+#define MANUAL_MAX_REFRESH_MS 120U
+#define BENCH_POSITION_MAX_PULSES 256U
+#define BENCH_POSITION_DEFAULT_PULSES 256U
+#define BENCH_POSITION_TIMEOUT_MS 1200U
+#define BENCH_MANUAL_MAX_RPM 180U
+#define BENCH_TURN_MAX_RPM 180U
+#define BENCH_MOVE_MAX_MM 5000U
+#define CHASSIS_DIAMETER_MM 76.0f
+#define CHASSIS_TRACK_MM 213.134f
+#define CHASSIS_WHEELBASE_MM 216.0f
+#define CHASSIS_MOTOR_PER_WHEEL 1.0f
+#define ZDT_COUNTS_PER_TURN 65536.0f
+#define CHASSIS_RAMP_RPM_S 240.0f
+#define CHASSIS_BRAKE_RPM_S 160.0f
+
+/* Single-axis Emm commissioning, no physical travel assumed. */
+#define ARM_MICROSTEPS 16U
+#define ARM_JOG_MAX_PULSES 256
+#define ARM_MIN_RPM 5U
+#define ARM_MAX_RPM 30U
+#define ARM_ACCEL 100U
+#define ARM_MAX_RETURN_TURNS 2U
+#define ARM_MAX_TRAVEL_MS 9000U
+#define ARM_MAX_RUN_MS 60000U
+#define ARM_SETTLE_MS 1500U
+#endif

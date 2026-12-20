@@ -1,0 +1,291 @@
+#include "fp_app.h"
+#include "fp_session.h"
+#include "fp_drive.h"
+#include "fp_arm.h"
+#include "console.h"
+#include "runtime.h"
+#include "attitude.h"
+#include "motor_bus.h"
+#include "servo_pwm.h"
+#include "scoreboard.h"
+#include "board.h"
+#include <string.h>
+
+typedef enum { IDLE, LISTEN, WAIT, PREP, RUN, FOLD, DONE, FAULT } Stage;
+static const char *const stages[] = {"idle","listen","wait","prep","run","fold","done","fault"};
+
+/* debug 只提交请求、读取快照。mission 独占 UART5、运动命令和状态机。 */
+typedef struct {
+    Stage stage;
+    FpFrame frame;
+    FpDriveState pose;
+    uint32_t rx, tx, age;
+    uint8_t step, arm, picked, placed;
+    const char *error;
+} Snapshot;
+static struct {
+    bool active, pending, cancel, finish, listen, changed, can_finish;
+    uint16_t x,y,yaw;
+    RaceConfig cfg;
+    Snapshot latest;
+} request;
+static struct {
+    FpSession session;
+    FpParser parser;
+    Snapshot status;
+    uint32_t started, sent, received, reported, edge, last_idle;
+    bool pressed, released, down, idle_seen, initialized;
+} app;
+static uint16_t tx_seq;
+
+bool FpApp_Busy(void)
+{
+    bool active;
+    Runtime_Lock();
+    active = request.active;
+    Runtime_Unlock();
+    return active;
+}
+
+bool FpApp_Start(const RaceConfig *cfg, uint16_t x, uint16_t y, uint16_t yaw, bool listen)
+{
+    if (FpApp_Busy() || !MotorBus_Idle() || Servo_Busy()) return false;
+    request.cfg = *cfg;
+    request.x = x;
+    request.y = y;
+    request.yaw = yaw;
+    request.listen = listen;
+    Runtime_Lock();
+    request.active = request.pending = true;
+    request.cancel = request.finish = request.can_finish = false;
+    Runtime_Unlock();
+    return true;
+}
+
+bool FpApp_Abort(void)
+{
+    bool active;
+    Runtime_Lock();
+    active = request.active;
+    if (active) request.cancel = true;
+    Runtime_Unlock();
+    return active;
+}
+
+bool FpApp_Finish(void)
+{
+    bool ok;
+    Runtime_Lock();
+    ok = request.active && request.can_finish;
+    if (ok) request.finish = true;
+    Runtime_Unlock();
+    return ok;
+}
+
+void FpApp_Report(bool force)
+{
+    Snapshot s;
+    bool send;
+    Runtime_Lock();
+    send = request.changed || force;
+    s = request.latest;
+    request.changed = false;
+    Runtime_Unlock();
+    if (!send) return;
+    Console_Print("FP state=%s rx=%lu tx=%lu type=%u seq=%u permit=%u age=%lu "
+                  "x=%u y=%u yaw=%u valid=%u busy=%u step=%u arm=%u pick=%u put=%u "
+                  "a=%u b=%u c=%u error=%s\r\n",
+                  stages[s.stage], (unsigned long)s.rx, (unsigned long)s.tx,
+                  (unsigned)s.frame.type, (unsigned)s.frame.seq, (unsigned)s.frame.flags,
+                  (unsigned long)s.age, (unsigned)s.pose.x, (unsigned)s.pose.y, (unsigned)s.pose.yaw,
+                  (unsigned)s.pose.valid, (unsigned)s.pose.busy, (unsigned)s.step, (unsigned)s.arm,
+                  (unsigned)s.picked, (unsigned)s.placed, (unsigned)s.frame.a,
+                  (unsigned)s.frame.b, (unsigned)s.frame.c, s.error ? s.error : "-");
+}
+
+static bool transmit(uint32_t now)
+{
+    uint8_t data[FP_WIRE_SIZE * 2U];
+    FpDriveState p = app.status.pose;
+    FpFrame out;
+    FpSession_Pose(&out, tx_seq++, p.x, p.y, p.yaw, p.valid && app.status.stage == RUN);
+    FpWire_Encode(&out, data);
+    FpSession_Status(&app.session, &out, tx_seq++, p.busy);
+    FpWire_Encode(&out, data + FP_WIRE_SIZE);
+    if (!Serial_Write(PORT_PI, data, sizeof(data))) return false;
+    app.status.tx += 2;
+    app.sent = now;
+    return true;
+}
+
+static void stop(const char *reason)
+{
+    if (app.status.stage == PREP || app.status.stage == RUN || app.status.stage == FOLD) {
+        FpArm_Cancel();
+        MotorBus_Abort();
+        Servo_LockAll();
+        Screen_Cancel();
+    }
+    if (reason) FpSession_Fail(&app.session, reason);
+    app.session.enabled = false;
+    app.status.pose.valid = false;
+    app.status.stage = reason ? FAULT : IDLE;
+}
+
+static void begin(uint32_t now)
+{
+    uint8_t old;
+    memset(&app, 0, sizeof(app));
+    FpSession_Init(&app.session, now);
+    app.started = app.edge = now;
+    app.sent = now - 50U;
+    app.reported = now - 250U;
+    app.status.stage = request.listen ? LISTEN : WAIT;
+    if (!Serial_Open(PORT_PI, 115200)) { stop("ports"); return; }
+    (void)Serial_RxFault(PORT_PI);
+    while (Serial_Read(PORT_PI, &old)) {}
+    app.initialized = true;
+    if (!request.listen && !Attitude_Open((uint32_t)request.cfg.imu_baud)) stop("ports");
+}
+
+static void receive(uint32_t now)
+{
+    unsigned budget = 128;
+    uint8_t ch;
+    FpFrame frame;
+    if (Serial_RxFault(PORT_PI)) { stop("fp_uart"); return; }
+    while (budget-- && Serial_Read(PORT_PI, &ch)) {
+        FpEvent event;
+        if (!FpWire_Feed(&app.parser, ch, &frame) || frame.type < 2 || frame.type > 4) continue;
+        app.status.frame = frame;
+        app.received = now;
+        ++app.status.rx;
+        event = FpSession_Input(&app.session, &frame, now, app.status.pose.busy);
+        if (event == FP_ABORT) { stop(app.session.error); return; }
+        if (app.status.stage == WAIT || app.status.stage == PREP) {
+            if (frame.type == 3 && frame.flags == 0 && app.session.last_seq == frame.seq) {
+                app.last_idle = app.session.last_ms;
+                app.idle_seen = true;
+            }
+            if (frame.type != 2 && frame.flags) { stop("fp_peer_active"); return; }
+        }
+        if (app.status.stage != RUN) continue;
+        if (event == FP_STOP) FpDrive_Stop();
+        if (event == FP_DRIVE) {
+            if (frame.a < 252 || frame.a > 2148 || frame.b < 252 || frame.b > 2148 ||
+                !FpDrive_Target(frame.a,frame.b,frame.c,now)) { stop("fp_target"); return; }
+        }
+        if (event == FP_ARM && !FpArm_Start(frame.c & 255U, frame.c >> 8,
+                                           frame.b & 255U, frame.b >> 8, now)) {
+            stop("fp_arm");
+            return;
+        }
+    }
+}
+
+/* KEY 须先释放，再按下并松开。待机只认新鲜的 FP3 禁止帧，不能靠 FP2 建议开车。 */
+static void wait_key(uint32_t now, bool down)
+{
+    HeadingSample h = Attitude_Heading();
+    bool ready = app.idle_seen && now - app.last_idle < 240U && Heading_Fresh(&h, now);
+    if (down != app.pressed) { app.pressed = down; app.edge = now; }
+    if (!ready) { app.released = app.down = false; return; }
+    if (now - app.edge < 60U) return;
+    if (down && app.released) app.down = true;
+    if (down) return;
+    app.released = true;
+    if (!app.down) return;
+    app.started = now;
+    app.status.stage = PREP;
+    if (!FpArm_Prepare(&request.cfg, now)) { stop("arm_config"); return; }
+    /* FP 不带任务码，屏幕只显示占位符与真实已完成计数。 */
+    Screen_BlindWrite(&request.cfg, NULL, 0, 0);
+}
+
+static bool may_finish(uint32_t now)
+{
+    return app.status.stage == RUN && app.session.action.a == 36 && app.session.arm_state == 2 &&
+           !app.status.pose.busy && app.status.frame.type == 3 && !app.status.frame.flags &&
+           now - app.session.last_ms < 240U && MotorBus_Idle();
+}
+
+static void work(uint32_t now, bool finish)
+{
+    Stage phase = app.status.stage;
+    if (phase == PREP && now - app.last_idle >= 300U) { stop("fp_lost"); return; }
+    if (phase == RUN) {
+        FpSession_Tick(&app.session, now);
+        if (app.session.error) { stop(app.session.error); return; }
+        FpDrive_Poll(now);
+        app.status.pose = FpDrive_Read();
+        if (!app.status.pose.valid) { stop(app.status.pose.error ? app.status.pose.error : "imu_stale"); return; }
+        if (finish && may_finish(now)) {
+            app.session.enabled = false;
+            app.status.stage = FOLD;
+            if (!FpArm_RetractRadar(now)) stop("fp_arm");
+            return;
+        }
+    }
+    FpArm_Poll(now);
+    if (FpArm_Error()) { stop(FpArm_Error()); return; }
+    if (FpArm_Busy()) return;
+    if (phase == PREP) {
+        if (!FpDrive_Begin(&request.cfg, request.x, request.y, request.yaw, now)) {
+            stop("imu_stale");
+            return;
+        }
+        app.status.pose = FpDrive_Read();
+        FpSession_Enable(&app.session, now);
+        app.status.stage = RUN;
+    } else if (phase == FOLD) {
+        FpArm_Cancel();
+        app.status.stage = DONE;
+        app.status.pose.valid = false;
+    } else if (app.session.arm_state == 1) {
+        FpSession_ArmDone(&app.session, true);
+        Screen_BlindWrite(&request.cfg, NULL, app.session.picked, app.session.placed);
+    }
+}
+
+void FpApp_Poll(uint32_t now)
+{
+    bool pending, cancel, finish, terminal, down;
+    Stage before;
+    Runtime_Lock();
+    if (!request.active) { Runtime_Unlock(); return; }
+    pending = request.pending;
+    cancel = request.cancel;
+    finish = request.finish;
+    request.pending = request.finish = false;
+    Runtime_Unlock();
+    if (pending) begin(now);
+    before = app.status.stage;
+    down = Board_ReadKeys() != 0;
+    if (cancel || (before == LISTEN && now - app.started >= 60000U)) stop(NULL);
+    else if (before == PREP || before == RUN || before == FOLD) {
+        if (down) stop("canceled");
+        else if (now - app.started >= (uint32_t)request.cfg.round_ms) stop("round_timeout");
+    }
+    if (app.status.stage >= LISTEN && app.status.stage <= FOLD) receive(now);
+    if (app.status.stage == WAIT) wait_key(now, down);
+    else if (app.status.stage >= PREP && app.status.stage <= FOLD) work(now, finish);
+    if (app.initialized && (before != app.status.stage || now - app.sent >= 50U)) {
+        if (!transmit(now)) stop("fp_tx");
+    }
+    terminal = app.status.stage == IDLE || app.status.stage == DONE || app.status.stage == FAULT;
+    if (terminal || before != app.status.stage || now - app.reported >= 250U) {
+        app.status.age = !app.status.rx || now - app.received > 65535U ? 65535U : now - app.received;
+        app.status.step = (uint8_t)app.session.action.a;
+        app.status.arm = app.session.arm_state;
+        app.status.picked = app.session.picked;
+        app.status.placed = app.session.placed;
+        app.status.error = app.session.error;
+        app.reported = now;
+        Runtime_Lock();
+        request.latest = app.status;
+        request.changed = true;
+        request.can_finish = may_finish(now);
+        if (terminal) request.active = false;
+        Runtime_Unlock();
+    }
+}

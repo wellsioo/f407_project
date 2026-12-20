@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<package format="3">
+ <name>gongxun_tests</name><version>0.1.0</version>
+ <description>Offline hardware regression, ROS 2 replay and live sensor checks</description>
+ <maintainer email="luffy@example.com">Luffy</maintainer><license>Proprietary</license>
+ <buildtool_depend>ament_cmake</buildtool_depend>
+ <depend>gongxun</depend><depend>rclcpp</depend><depend>sensor_msgs</depend>
+ <depend>std_msgs</depend><depend>nav_msgs</depend><depend>ament_index_cpp</depend>
+ <test_depend>ament_cmake_test</test_depend>
+ <export><build_type>ament_cmake</build_type></export>
+</package>

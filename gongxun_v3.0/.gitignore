@@ -1,0 +1,13 @@
+/Build/
+/MDK-ARM/Objects/
+/MDK-ARM/Listings/
+/MDK-ARM/DebugConfig/
+/MDK-ARM/RTE/
+*.uvguix.*
+*.scvd
+*.bak
+*.log
+*.exe
+*.o
+*.obj
+__pycache__/

@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<package format="3">
+ <name>gongxun</name><version>0.1.0</version>
+ <description>Pi 5 field telemetry, perception and advisory planner</description>
+ <maintainer email="luffy@example.com">Luffy</maintainer><license>Proprietary</license>
+ <buildtool_depend>ament_cmake</buildtool_depend>
+ <depend>rclcpp</depend><depend>ament_index_cpp</depend>
+ <depend>sensor_msgs</depend><depend>geometry_msgs</depend><depend>nav_msgs</depend><depend>std_msgs</depend>
+ <exec_depend>ros2launch</exec_depend><exec_depend>launch_ros</exec_depend><exec_depend>launch_xml</exec_depend>
+ <export><build_type>ament_cmake</build_type></export>
+</package>

@@ -1,0 +1,23 @@
+gx_control:
+  ros__parameters:
+    radar: "/dev/not-configured-radar"
+    mcu: "disabled"
+    zone: 1
+    execute: false
+    calibrated: false
+    advisory: false
+    ref_deg: 0.0
+    dx_mm: 0.0
+    dy_mm: 0.0
+    clearance_mm: 260.0
+    cx: -1
+    cy: -1
+    raw: [-1, -1, -1]
+    process: [-1, -1, -1]
+    storage: [-1, -1, -1]
+    finish: [-1, -1, -1]
+mission_camera:
+  ros__parameters:
+    device: ""
+    process_order: ""
+    storage_order: ""

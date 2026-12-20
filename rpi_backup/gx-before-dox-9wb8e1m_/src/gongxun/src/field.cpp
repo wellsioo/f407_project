@@ -1,0 +1,235 @@
+#include "io.hpp"
+#include <rclcpp/rclcpp.hpp>
+#include <ament_index_cpp/get_package_share_directory.hpp>
+#include <sensor_msgs/msg/point_cloud2.hpp>
+#include <sensor_msgs/point_cloud2_iterator.hpp>
+#include <geometry_msgs/msg/pose_stamped.hpp>
+#include <nav_msgs/msg/path.hpp>
+#include <std_msgs/msg/string.hpp>
+#include <fstream>
+#include <sstream>
+#include <regex>
+#include <optional>
+#include <iomanip>
+using namespace gx;
+using namespace std::chrono_literals;
+using CloudMsg=sensor_msgs::msg::PointCloud2;
+using Pose=geometry_msgs::msg::PoseStamped;
+using Path=nav_msgs::msg::Path;
+using Text=std_msgs::msg::String;
+constexpr double rad=3.141592653589793/180.;
+std::string quote(std::string s){std::ostringstream o;o<<std::quoted(s);return o.str();}
+struct Field: rclcpp::Node {
+ Http web;Serial lidar,mcu;Decoder decoder;Cloud cloud;FP fp;
+ std::string port,adapter,html,status="等待连接",firmware,link="未连接";
+ int zone,rounds=0,loss=0,pending=0;unsigned txid=0,fpseq=0;
+ double angle,dx,dy,radius,started=0,beat=0,hello=0,wait=0,latest=0,poseTime=0,
+  lastAdvice=0,lastConnect=-10,startedScan=0,rate=0,finish=0;
+ bool calibrated,advisory,once=false,ack=false,evt=false,located=false,mapped=false;
+ P origin,car,scanner;std::optional<P> goal;
+ std::vector<P> points,line;std::string targets="[]";
+ std::map<uint32_t,B> grids,results;
+ rclcpp::Publisher<CloudMsg>::SharedPtr pc;
+ rclcpp::Publisher<Pose>::SharedPtr posePub;
+ rclcpp::Publisher<Path>::SharedPtr pathPub;
+ rclcpp::Publisher<Text>::SharedPtr statePub;
+ rclcpp::Subscription<Pose>::SharedPtr goalSub;
+ rclcpp::TimerBase::SharedPtr ioTimer,navTimer;
+ Field():Node("gongxun_field"){
+  port=declare_parameter<std::string>("radar","/dev/ttyUSB0");
+  adapter=declare_parameter<std::string>("mcu","disabled");
+  zone=declare_parameter<int>("zone",1);
+  calibrated=declare_parameter<bool>("calibrated",false);
+  advisory=declare_parameter<bool>("advisory",false);
+  angle=declare_parameter<double>("ref_deg",0.)*rad;
+  dx=declare_parameter<double>("dx_mm",0.);dy=declare_parameter<double>("dy_mm",0.);
+  radius=declare_parameter<double>("clearance_mm",220.);
+  if((zone!=1&&zone!=2)||radius<50||radius>600||port==adapter||port.find("/dev/")!=0)throw std::runtime_error("invalid parameters");
+  std::ifstream f(ament_index_cpp::get_package_share_directory("gongxun")+"/web/index.html");
+  if(!f)throw std::runtime_error("missing web/index.html");
+  std::ostringstream ss;ss<<f.rdbuf();html=ss.str();
+  pc=create_publisher<CloudMsg>("radar/points",rclcpp::SensorDataQoS());
+  posePub=create_publisher<Pose>("chassis/pose",5);
+  pathPub=create_publisher<Path>("plan",1);statePub=create_publisher<Text>("field/state",1);
+  goalSub=create_subscription<Pose>("goal_pose",1,[this](Pose::ConstSharedPtr p){
+   auto v=p->pose.position;
+   if(p->header.frame_id=="map"&&v.x>=0&&v.x<=2.4&&v.y<=0&&v.y>=-2.4){
+    goal=P{1000*v.x,-1000*v.y};line.clear();
+   }
+  });
+  ioTimer=create_wall_timer(5ms,[this]{poll();});
+  navTimer=create_wall_timer(100ms,[this]{navigate();});
+  RCLCPP_INFO(get_logger(),"Field ready: 127.0.0.1:8788, radar %s",port.c_str());
+ }
+ ~Field(){stop("已停止");}
+ bool valid()const{return located&&tick()-poseTime<.30;}
+ bool fresh()const{return lidar.fd>=0&&latest>0&&tick()-latest<.55;}
+ void tx(int op,B p={}){lidar.send(wire(op,txid++,p));}
+ void stop(std::string msg){
+  if(lidar.fd>=0){try{tx(4);tx(25,{0});}catch(...){}lidar.reset();}
+  pending=0;line.clear();status=msg;finish=0;
+ }
+ void ask(int op,B p={}){
+  wait=tick();pending=op;ack=evt=false;tx(op,p);
+ }
+ void begin(bool single,int z){
+  stop("已停止");decoder={};cloud={};rounds=loss=0;latest=0;points.clear();targets="[]";
+  mapped=false;rate=0;results.clear();grids.clear();firmware.clear();zone=z;once=single;
+  lidar.start(port);started=beat=hello=tick();status="握手中";ask(1);
+ }
+ Pose pose(P v){
+  Pose p;p.header.frame_id="map";p.header.stamp=now();
+  p.pose.position.x=v.x*.001;p.pose.position.y=-v.y*.001;
+  p.pose.orientation.z=sin(-v.q*rad/200);p.pose.orientation.w=cos(-v.q*rad/200);return p;
+ }
+ void publishCloud(){
+  points=cloud.p;rate=cloud.hz;rounds++;latest=tick();
+  mapped=calibrated&&valid();scanner=origin;
+  if(mapped){
+   auto shift=rotate({dx,dy},car.q*.01*rad);scanner={car.x+shift.x,car.y+shift.y};
+   for(auto&v:points){
+    auto p=rotate({v.x-origin.x,v.y-origin.y},car.q*.01*rad-angle);
+    v.x=p.x+scanner.x;v.y=p.y+scanner.y;
+   }
+  }
+  CloudMsg m;m.header.frame_id=mapped?"map":"radar_reference";m.header.stamp=now();
+  sensor_msgs::PointCloud2Modifier mod(m);mod.setPointCloud2FieldsByString(1,"xyz");mod.resize(points.size());
+  if(!points.empty()){
+   sensor_msgs::PointCloud2Iterator<float> x(m,"x"),y(m,"y"),z(m,"z");
+   for(auto v:points){*x=v.x*.001;*y=-v.y*.001;*z=0;++x;++y;++z;}
+  }
+  pc->publish(m);
+ }
+ void event(int t,const B&b){
+  if(t==140)throw std::runtime_error("雷达错误 "+std::to_string(b.at(0)));
+  if(t==129&&b.size()==13){
+   if(b[2]!=6)throw std::runtime_error("协议不匹配");
+   firmware=std::to_string(b[0])+"."+std::to_string(b[1]);
+   origin={double(si(b,4)),double(si(b,6))};
+   if(pending==1||pending==5)evt=b[3]==zone||pending==1;
+   if(pending==1){activeZone=b[3];running=b[10];}
+   if(!pending&&b[3]!=zone)throw std::runtime_error("区域已改变");
+  }
+  if(t==142&&pending==19)evt=true;
+  if(t==130&&b.size()==2&&b[0]==pending){
+   if(b[1])throw std::runtime_error("设备拒绝命令 "+std::to_string(pending));
+   ack=true;
+  }
+  if(ack&&pending){
+   if(pending==1&&evt)ask(running?4:19);
+   else if(pending==4)ask(19);
+   else if(pending==19&&evt){if(activeZone!=zone)ask(5,{uint8_t(zone)});else ask(25,{1});}
+   else if(pending==5&&evt)ask(25,{1});
+   else if(pending==25)ask(once?7:3);
+   else if(pending==7||pending==3){pending=0;status="正在扫描";startedScan=tick();}
+  }
+  if(pending)return;
+  if(t>=132&&t<=134){
+   if(t==132&&cloud.open)loss++;
+   if(cloud.add(t,b))publishCloud();else if(t==134)loss++;
+  }
+  if((t==135||t==141)&&b.size()>=5){
+   auto id=seq(b);
+   if(t==141&&b.size()==5u+b[4])grids[id]=b;
+   if(t==135&&b.size()>=8&&b.size()==8u+b[7]*8u&&!b[6]&&(!once||b[4]==14))results[id]=b;
+   if(grids.count(id)&&results.count(id)){
+    auto &g=grids[id],&r=results[id];
+    if(g[4]!=r[7])throw std::runtime_error("结果未配对");
+    std::ostringstream ss;ss<<"[";
+    for(int i=0;i<r[7];i++){
+     int j=8+8*i;
+     ss<<(i?",[":"[")<<si(r,j)<<","<<si(r,j+2)<<","<<int(r[j+4])<<","<<int(r[j+5])<<","<<u(r,j+6)<<","<<int(g[5+i])<<"]";
+    }
+    targets=ss.str()+"]";results.clear();grids.clear();if(once)finish=tick()+.12;
+   }
+   if(results.size()+grids.size()>64)throw std::runtime_error("结果超时");
+  }
+ }
+ int activeZone=0,running=0;
+ void poll(){
+  if(lidar.fd>=0)try{
+   lidar.read_some([this](uint8_t x){decoder.feed(x,[this](int t,const B&b){event(t,b);});});
+   double t=tick();
+   if(t-beat>.47){tx(2);beat=t;}
+   if(pending&&t-wait>1.55)throw std::runtime_error("命令超时 "+std::to_string(pending));
+   if(pending==1&&t-hello>.2){tx(1);hello=t;}
+   if(!pending&&t-hello>1.85){tx(1);hello=t;}
+   if(finish&&t>=finish)stop(rounds==14&&!loss?"14 圈扫描完成":"结果已收，点云缺圈");
+   else if(!pending&&(t-std::max(startedScan,latest)>3||(once&&t-startedScan>9)))stop("扫描超时");
+  }catch(const std::exception&e){stop(e.what());}
+  if(adapter!="disabled")try{
+   if(mcu.fd<0&&tick()-lastConnect>2){lastConnect=tick();mcu.start(adapter);fp={};}
+   if(mcu.fd>=0)mcu.read_some([this](uint8_t v){
+    fp.feed(v,[this](P p,bool ok){
+     car=p;located=ok;poseTime=tick();if(ok)posePub->publish(pose(p));
+    });
+   });
+   if(mcu.fd>=0)link=valid()?"位姿在线":"等定位";
+  }catch(const std::exception&e){link=e.what();located=false;mcu.reset();}
+  web.poll([this](const std::string&h,const std::string&body){return handle(h,body);});
+ }
+ std::string why;
+ void navigate(){
+  line.clear();why="等待新点云";
+  if(fresh()&&!points.empty()){
+   if(!valid())why="等待有效车位";
+   else if(!calibrated||!mapped)why="等待雷达安装标定";
+   else if(!goal)why="点击设置目标";
+   else{line=plan(car,*goal,points,radius);why=line.empty()?"净空不足":"路径建议";}
+  }
+  Path m;m.header.frame_id="map";m.header.stamp=now();
+  for(auto v:line){v.q=0;m.poses.push_back(pose(v));}pathPub->publish(m);
+  if(advisory&&mcu.fd>=0){
+   bool ok=fresh()&&valid()&&mapped&&line.size()>1&&dist(car,*goal)>40;
+   try{mcu.send(reply(fpseq++,ok?line[1]:P{},ok));}
+   catch(...){mcu.reset();located=false;}
+  }
+  Text t;t.data=json(false);statePub->publish(t);
+ }
+ std::string json(bool full){
+  std::ostringstream o;
+  auto xy=[&](P v){o<<'['<<lround(v.x)<<','<<lround(v.y)<<']';};
+  o<<"{\"msg\":"<<quote(status)<<",\"ports\":["<<quote(port)<<"],\"port\":"<<quote(port)
+   <<",\"link\":"<<quote(link)<<",\"why\":"<<quote(why)<<",\"fw\":"<<quote(firmware)
+   <<",\"fresh\":"<<(fresh()?"true":"false")<<",\"rounds\":"<<rounds<<",\"bad\":"<<loss+decoder.bad
+   <<",\"hz\":"<<rate<<",\"radius\":"<<radius<<",\"zone\":"<<zone<<",\"mobile\":"<<(mapped?"true":"false")
+   <<",\"targets\":"<<(mapped?"[]":targets)<<",\"car\":";
+  if(valid()&&mapped)o<<"["<<car.x<<","<<car.y<<","<<car.q<<"]";else o<<"null";
+  o<<",\"pos\":";if(rounds)xy(scanner);else o<<"null";
+  o<<",\"goal\":";if(goal)xy(*goal);else o<<"null";
+  o<<",\"path\":[";bool comma=false;
+  if(fresh()&&valid())for(auto v:line){if(comma)o<<',';xy(v);comma=true;}
+  o<<"],\"points\":[";comma=false;
+  if(full)for(auto v:points){if(comma)o<<',';o<<"["<<lround(v.x)<<","<<lround(v.y)<<","<<v.q<<"]";comma=true;}
+  o<<"]}";return o.str();
+ }
+ std::string handle(const std::string&h,const std::string&b){
+  if(h.find("get / ")==0)return html;
+  if(h.find("get /state ")==0)return json(true);
+  if(h.find("\r\norigin: http://127.0.0.1:8788\r\n")==std::string::npos||h.find("\r\nx-pi: scan\r\n")==std::string::npos)return {};
+  if(h.find("post /goal ")==0){
+   if(b=="[]")goal.reset();
+   else{
+    std::smatch v;if(!std::regex_match(b,v,std::regex("\\[([0-9]{1,4}),([0-9]{1,4})\\]")))return {};
+    double x=stod(v[1].str()),y=stod(v[2].str());if(x>2400||y>2400)return {};goal=P{x,y};
+   }
+   line.clear();return "{}";
+  }
+  if(h.find("post /run ")==0){
+   for(int z:{1,2})for(std::string mode:{"stop","live","once"}){
+    if(b!="["+quote(port)+","+std::to_string(z)+","+quote(mode)+"]")continue;
+    if(mode=="stop")stop("已停止");
+    else if(lidar.fd>=0||(calibrated&&z!=zone))return {};
+    else try{begin(mode=="once",z);}catch(const std::exception&e){stop(e.what());}
+    return "{}";
+   }
+  }return {};
+ }
+};
+int main(int argc,char**argv){
+ rclcpp::init(argc,argv);
+ try{rclcpp::spin(std::make_shared<Field>());}
+ catch(const std::exception&e){fprintf(stderr,"%s\n",e.what());return 1;}
+ if(rclcpp::ok())rclcpp::shutdown();
+ return 0;
+}

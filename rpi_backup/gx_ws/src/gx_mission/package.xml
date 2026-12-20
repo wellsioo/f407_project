@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>gx_mission</name>
+  <version>0.1.0</version>
+  <description>Two-pass sorting mission supervisor and isolated replay</description>
+  <maintainer email="luffy@example.com">Luffy</maintainer>
+  <license>Proprietary</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>std_msgs</depend>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>python3-opencv</exec_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

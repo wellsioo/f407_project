@@ -1,0 +1,504 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Diagnostics;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Markup;
+using System.Windows.Media;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+using System.Collections.Generic;
+
+namespace Gongxun.Host
+{
+    // At most one session is active. A disconnected worker can only publish to
+    // its original inbox. No queued commands or samples carry over to a new link.
+    internal sealed class Inbox
+    {
+        internal sealed class Line
+        {
+            public DateTime Time=DateTime.Now;
+            public string Kind,Text;
+        }
+        private readonly Queue<Line> pending=new Queue<Line>();
+        private int dropped;
+        private string failure;
+        public void Put(string kind,string text)
+        {
+            lock(pending)
+            {
+                if(pending.Count>=4096) {pending.Dequeue(); dropped++;}
+                pending.Enqueue(new Line{Kind=kind,Text=text});
+            }
+        }
+        public void Fail(string message) {lock(pending) failure=message;}
+        public List<Line> Take(out string error)
+        {
+            lock(pending)
+            {
+                var result=new List<Line>();
+                if(dropped>0) result.Add(new Line {Kind="ERR",Text="显示队列过载，已丢弃 "+dropped+" 行"});
+                dropped=0;
+                while(result.Count<250 && pending.Count>0) result.Add(pending.Dequeue());
+                error=pending.Count==0?failure:null;
+                return result;
+            }
+        }
+    }
+
+    internal sealed class Desk
+    {
+        internal readonly Window Window;
+        internal readonly Terminal Console;
+        internal readonly Module[] Pages;
+        private readonly List<Button> buttons=new List<Button>();
+        private readonly Stopwatch clock=Stopwatch.StartNew();
+        private readonly DispatcherTimer ticker=new DispatcherTimer();
+        private readonly ComboBox ports,baud;
+        private readonly Button connect,demo;
+        private readonly RowDefinition row;
+        private readonly Func<string[]> listPorts;
+        private readonly Func<SerialLink> createLink;
+        private readonly string[] baudRates={"9600","19200","38400","57600","115200","230400","460800","921600"};
+        private int active;
+        private string source="本机";
+        private string currentPort;
+        private bool busy,closing;
+        private SerialLink link;
+        private readonly ChassisPage chassis;
+        private readonly ArmPage arm;
+        private readonly ServoPage servo;
+        private readonly StepperPage stepper;
+        private readonly RacePage race;
+        private readonly CalibrationPage calibration;
+        private readonly RaceProfile profile;
+        private readonly ScoreboardPage scoreboard;
+        private readonly PiPage pi;
+        private readonly FpPage fp;
+        private Inbox inbox;
+        private BenchDemo simulator;
+        private long nextScan;
+        internal bool Connected { get { return !busy && (link!=null || simulator!=null); } }
+
+        public T Find<T>(string key) where T:class
+        {
+            return (T)Window.FindName(key);
+        }
+
+        public Desk() : this(SerialLink.GetPortNames,()=>new SerialLink()) {}
+
+        internal Desk(Func<string[]> enumerate,Func<SerialLink> factory)
+        {
+            listPorts=enumerate;
+            createLink=factory;
+            using(Stream layout=Assembly.GetExecutingAssembly().GetManifestResourceStream("Shell.xaml"))
+                Window=(Window)XamlReader.Load(layout);
+            var work=SystemParameters.WorkArea;
+            Window.MinHeight=Math.Min(work.Height,Window.MinHeight);
+            Window.MinWidth=Math.Min(work.Width,Window.MinWidth);
+            Window.Height=Math.Min(work.Height,Window.Height);
+            Window.Width=Math.Min(work.Width,Window.Width);
+            ports=Find<ComboBox>("Ports");
+            baud=Find<ComboBox>("Baud"); baud.ItemsSource=baudRates; baud.SelectedItem="115200";
+            connect=Find<Button>("Connect");
+            demo=Find<Button>("Demo");
+            row=Find<RowDefinition>("PanelRow");
+            Console=new Terminal(this);
+            arm = new ArmPage(Send, () => Connected && link != null);
+            profile = new RaceProfile();
+            Func<bool> live = () => Connected && link != null;
+            calibration = new CalibrationPage(line => SendCore(line, true), live, profile);
+            arm.BindTeaching(profile, calibration.Sync);
+            calibration.Reported += delegate(string message, bool error) {
+                if (Pages != null && Pages[active] == arm) arm.TeachingResult(message, error);
+            };
+            chassis = new ChassisPage(Send, live, profile, calibration.Sync);
+            servo = new ServoPage(Send, profile, () => clock.ElapsedMilliseconds);
+            stepper = new StepperPage(Send, live, chassis.SetWheelSign);
+            scoreboard = new ScoreboardPage(Send, live, profile);
+            fp = new FpPage(Send, live, () => clock.ElapsedMilliseconds, profile, calibration.Sync.Board);
+            pi = new PiPage(Send, live, () => clock.ElapsedMilliseconds);
+            race = new RacePage(Send, live, profile, text =>
+                Console.Add(DateTime.Now, "电脑演练", "SIM", text));
+            Pages=new Module[] {
+                new MonitorPage(Send), new PortPage(Send), new ImuPage(Send),
+                stepper, servo, new TaskPage(Send), chassis, arm, fp, race, calibration, scoreboard, pi
+            };
+            for (int i=0;i<Pages.Length;i++) Register(i);
+            Window.SizeChanged+=delegate {FitPanel();};
+            ShowPage(0);
+            connect.Click+=delegate {if(link==null) Open(); else Disconnect("串口已关闭");};
+            demo.Click+=delegate {if(simulator==null) StartDemo(); else Disconnect("演示已结束");};
+            Find<Button>("Refresh").Click+=delegate {Refresh(true);};
+            Window.Deactivated += delegate { chassis.Stop(); arm.Leave(); };
+            Window.PreviewKeyDown += delegate(object sender,System.Windows.Input.KeyEventArgs e) {
+                if (e.Key == System.Windows.Input.Key.Escape && Pages[active] == fp) {
+                    e.Handled = true;
+                    if (!e.IsRepeat) fp.RequestStop();
+                } else if (e.Key == System.Windows.Input.Key.Escape && Pages[active] == race) {
+                    e.Handled = true;
+                    if (!e.IsRepeat) race.Stop();
+                } else if (e.Key==System.Windows.Input.Key.Escape && Pages[active]==arm) {
+                    e.Handled=true;
+                    if (!e.IsRepeat) arm.RequestStop();
+                }
+            };
+            Window.Closing+=delegate {
+                chassis.Stop(); arm.Leave();
+                closing=true; ticker.Stop();
+                if (link!=null) link.Dispose();
+            };
+            Refresh(true);
+            Paint();
+            ticker.Interval=TimeSpan.FromMilliseconds(60);
+            ticker.Tick+=delegate {Tick();};
+            ticker.Start();
+        }
+
+        private void Register(int index)
+        {
+            var nav=Find<StackPanel>("Navigation");
+            if(index==0 || Pages[index-1].Group!=Pages[index].Group)
+            {
+                var header=UI.Text(Pages[index].Group,11,UI.Muted);
+                header.Margin=new Thickness(11,14,0,7);
+                nav.Children.Add(header);
+            }
+            var page=Pages[index];
+            var icon=UI.Text(page.Icon,16); icon.FontFamily=new FontFamily("Segoe MDL2 Assets");
+            icon.Margin=new Thickness(0,0,11,0);
+            var label=UI.Text(page.Title,14);
+            var button=UI.Button("",()=>ShowPage(index));
+            button.Content=UI.Row(icon,label);
+            button.HorizontalContentAlignment=HorizontalAlignment.Left;
+            button.MinHeight=40; button.Margin=new Thickness(0,2,0,2);
+            button.Padding=new Thickness(11,5,4,5);
+            button.BorderBrush=Brushes.Transparent;
+            buttons.Add(button);
+            nav.Children.Add(button);
+        }
+
+        internal void ShowPage(int page)
+        {
+            if (page != active) { chassis.Stop(); if (Pages[active]==arm) arm.Leave(); }
+            if (page != active && Pages[active] == stepper) stepper.Disarm();
+            if (page != active && Pages[active] == servo) servo.ClearTrial();
+            if (page != active && Pages[active] == pi && pi.Active) pi.Cancel(true);
+            active=page;
+            if (Pages[active] == calibration) calibration.RefreshDraft();
+            if (Pages[active] is ServoPage) ((ServoPage)Pages[active]).LoadEndpoint();
+            for(int i=0;i<buttons.Count;i++)
+            {
+                var item=buttons[i];
+                item.Background=i==page?UI.Current:Brushes.Transparent;
+                foreach(TextBlock label in ((StackPanel)item.Content).Children)
+                    label.Foreground=i==page?UI.Mint:UI.Light;
+            }
+            buttons[page].BringIntoView();
+            var host=Find<StackPanel>("PageHost");
+            host.Children.Clear();
+            host.Children.Add(Pages[page].View);
+            EnablePage();
+            Find<ScrollViewer>("PageScroll").ScrollToTop();
+            FitPanel();
+            row.Height=new GridLength(Math.Min(row.MaxHeight,Pages[page].Height));
+        }
+
+        private void EnablePage()
+        {
+            bool offline = Pages[active] == race || Pages[active] == calibration || Pages[active] == scoreboard || Pages[active] == pi || Pages[active] == fp;
+            Find<StackPanel>("PageHost").IsEnabled = !busy && (Connected || offline);
+            calibration.EnableControls();
+            if (Pages[active] == chassis) chassis.RefreshCalibration();
+            scoreboard.EnableControls();
+            pi.EnableControls();
+            fp.EnableControls();
+            race.EnableControls();
+        }
+
+        private void FitPanel()
+        {
+            double available=Window.ActualHeight>0?Window.ActualHeight:Window.Height;
+            row.MaxHeight=Math.Max(row.MinHeight,available-350);
+            bool shortWindow=available<870;
+            foreach(var button in buttons) {
+                button.MinHeight = available < 690 ? 28 : shortWindow ? 33 : 40;
+                button.Padding = new Thickness(11, shortWindow ? 2 : 5, 4, shortWindow ? 2 : 5);
+                button.Margin = new Thickness(0, shortWindow ? 1 : 2, 0, shortWindow ? 1 : 2);
+            }
+            foreach(var label in Find<StackPanel>("Navigation").Children.OfType<TextBlock>())
+                label.Margin=new Thickness(11,shortWindow?7:14,0,shortWindow?3:7);
+        }
+
+        public void Notify(string text,bool error=false)
+        {
+            var line=Find<TextBlock>("Notice");
+            line.Text=text; line.ToolTip=text;
+            line.Foreground=error?UI.Red:UI.Muted;
+        }
+
+        private void Refresh(bool explicitRefresh)
+        {
+            if(link!=null || busy || simulator!=null) return;
+            nextScan=clock.ElapsedMilliseconds+1800;
+            try
+            {
+                var found=listPorts();
+                string previous=ports.SelectedItem as string;
+                var names=found.Length==0?new[]{"未发现串口"}:found;
+                if (!explicitRefresh && names.SequenceEqual(ports.Items.Cast<string>())) return;
+                ports.ItemsSource=names;
+                ports.SelectedItem=names.Contains(previous)?previous:names[0];
+                ports.IsEnabled=connect.IsEnabled=found.Length>0;
+                Notify(found.Length==0?"未检测到串口   ·   接入设备后自动刷新":"检测到 "+found.Length+" 个串口   ·   请选择无线 DAP 对应的 COM 口");
+            }
+            catch(Exception ex) {Notify("枚举串口失败  "+ex.Message,true);}
+        }
+
+        private void Paint()
+        {
+            bool live=simulator!=null,connected=Connected;
+            ports.IsEnabled=!connected && !busy && ports.SelectedItem!=null && ports.SelectedItem.ToString()!="未发现串口";
+            baud.IsEnabled=Find<Button>("Refresh").IsEnabled=!connected && !busy;
+            connect.IsEnabled=!busy && !live && (link!=null || ports.IsEnabled);
+            connect.Content=busy?"正在连接":link==null?"打开串口":"关闭串口";
+            demo.IsEnabled=!busy && link==null;
+            demo.Content=live?"退出演示":"▷   离线演示";
+            demo.Foreground=live?UI.Gold:UI.Light;
+            string state=busy?"连接中":live?"演示模式 · 模拟数据":connected?"已打开  "+currentPort:"未连接";
+            Brush color=busy || live?UI.Gold:connected?UI.Mint:UI.Muted;
+            Find<TextBlock>("Connection").Text=state;
+            Find<TextBlock>("Connection").Foreground=color;
+            Find<Ellipse>("StateDot").Fill=color;
+            Find<Button>("Send").IsEnabled=connected;
+            EnablePage();
+            Console.Update(true);
+        }
+
+        private async void Open()
+        {
+            if (busy || Connected || !ports.IsEnabled) return;
+            string name=(string)ports.SelectedItem;
+            int rate=int.Parse((string)baud.SelectedItem);
+            var current=createLink();
+            var queue=new Inbox();
+            current.Received+=text=>queue.Put("RX",text);
+            current.Sent+=text=>queue.Put("TX",text);
+            current.Failed+=queue.Fail;
+            currentPort=name;
+            link=current; busy=true;
+            Paint();
+            try
+            {
+                await Task.Run(()=>current.Open(name,rate));
+                if(closing || current!=link) return;
+                inbox=queue;
+                source=name+"@"+rate;
+                ResetPages();
+                Message("串口已打开  "+source+"  8N1    ·    可发送 ping 验证主控");
+            }
+            catch(Exception ex)
+            {
+                current.Dispose(); link=null;
+                if(!closing) Message("无法打开 "+name+"，请检查占用或连接。"+ex.Message,true);
+            }
+            finally
+            {
+                busy=false;
+                if(!closing) Paint();
+            }
+        }
+
+        private void ResetPages()
+        {
+            foreach(var page in Pages) page.Reset();
+        }
+
+        internal void StartDemo()
+        {
+            if(busy || Connected) return;
+            source="演示";
+            ResetPages();
+            simulator=new BenchDemo(text=>Accept(DateTime.Now,"RX",text));
+            Paint();
+            Message("离线演示已开启    ·    全部回包为模拟数据，不访问真实串口");
+            simulator.Start();
+            Console.Update();
+        }
+
+        internal void Disconnect(string reason,bool error=false)
+        {
+            chassis.Stop(); arm.Leave();
+            var old=link;
+            link=null; inbox=null; simulator=null;
+            if(old!=null) Task.Run(()=>old.Dispose());
+            Message(reason,error);
+            source="本机";
+            ResetPages();
+            Paint();
+            nextScan=clock.ElapsedMilliseconds+1000;
+        }
+
+        private void Message(string text,bool error=false)
+        {
+            Console.Add(DateTime.Now,source,error?"ERR":"SYS",text);
+            Notify(text,error);
+        }
+
+        internal bool Send(string line)
+        {
+            return SendCore(line, false);
+        }
+
+        private bool SendCore(string line, bool calibrationRequest)
+        {
+            if (!Connected) {Notify("请先打开串口或进入离线演示。",true); return false;}
+            if (!Protocol.IsCommand(line))
+            { Notify("指令须为 1 至 79 个可打印 ASCII 字符，末尾自动添加 CRLF。",true);return false; }
+            var request=new Frame(line);
+            bool isArm=request.Type=="arm";
+            bool fpStop=request.Type=="fp" && request.Words.Length==2 && request.Word(1)=="stop";
+            if (request.Type=="fp") {
+                string problem=fp.Problem(request);
+                if (problem!=null) { Notify(problem,true); return false; }
+                if (fpStop) line="fp stop";
+            }
+            if (stepper.Scanning && (line.Trim()=="pwm off" || line.Trim()=="race stop")) stepper.Disarm();
+            if (!fpStop && stepper.Scanning && request.Type != "zdt" && request.Type != "stop") {
+                Notify("请先取消七轴巡检，或等巡检结束。",true);
+                return false;
+            }
+            if (line.Trim()=="stop") {
+                if (pi.Active) pi.Cancel(false);
+                stepper.Disarm();
+                servo.ClearTrial();
+                if (Pages[active]==arm || arm.Moving) arm.Disarm();
+                calibration.Sync.Cancel(false);
+            }
+            else if (!fpStop && profile.Busy && !calibrationRequest && line.Trim()!="keep") {
+                Notify("正在传输参数或读取三轴，请等待完成。停止指令仍然有效。",true);
+                return false;
+            }
+            else if (!fpStop && arm.Moving && line.Trim()!="keep") {
+                Notify("机械臂正在运动，请先停止或等候到位。",true);
+                return false;
+            } else if (isArm && !(calibrationRequest && request.Word(2) == "read")) {
+                if (Pages[active]==arm && request.Word(1)==arm.Id) {
+                    if (!arm.Begin(request,clock.ElapsedMilliseconds)) {
+                        Notify("请核对所选轴和参数。实机运动须先读取状态、解锁，等当前指令完成。",true);
+                        return false;
+                    }
+                } else if (request.Word(2)!="read") {
+                    Notify("请在机械臂调试页选择相应轴，再发送此指令。",true);
+                    return false;
+                }
+            }
+            if (request.Type=="fp") {
+                string prompt=fp.Confirmation(request);
+                if (prompt!=null) {
+                    var original=link;
+                    var answer=MessageBox.Show(Window,prompt,"确认 FP 实车操作",MessageBoxButton.OKCancel,
+                        MessageBoxImage.Warning, MessageBoxResult.Cancel);
+                    if (answer!=MessageBoxResult.OK || !Connected || link!=original) return false;
+                    string problem=fp.Problem(request);
+                    if (problem!=null) { Notify(problem,true); return false; }
+                }
+            }
+            if (simulator == null && request.Type == "race" &&
+                (request.Word(1) == "ready" || request.Word(1) == "trial" || request.Word(1) == "blind"))
+            {
+                bool single = request.Word(1) == "trial" || request.Word(1) == "blind";
+                bool blind = request.Word(1) == "blind";
+                int n = 0;
+                if (request.Words.Length != (single ? 5 : 3) ||
+                    (single && (!int.TryParse(request.Word(2), out n) || n < 1 || n > 24)) ||
+                    request.Word(single ? 4 : 2) != profile.Hash.ToString())
+                {
+                    Notify("请核对实车准备指令及当前档案校验值。",true);
+                    return false;
+                }
+                string problem = profile.StartProblem(n, blind);
+                if (problem == null && calibration.Sync.Board.VerifiedInput != profile["key_input"].Value)
+                    problem = RaceMessages.Text("key_unverified");
+                if (problem != null) { Notify(problem,true); return false; }
+            }
+            if (simulator == null && request.Type == "cfg" &&
+                (request.Word(1) == "pulse" || request.Word(1) == "hold") && !profile.CanSendServo(request))
+            {
+                Notify("请先下发示教范围或整表，确认舵机插座和脉宽未超限。",true);
+                return false;
+            }
+            if(simulator==null && Protocol.IsPulse(line))
+            {
+                int port, us;
+                bool repeat = Pages[active] == servo && request.Type == "cfg" && request.Word(1) == "pulse" &&
+                    int.TryParse(request.Word(2), out port) && int.TryParse(request.Word(3), out us) && servo.CanRepeat(port, us);
+                if (!repeat) {
+                    var original=link;
+                    bool shortSession = Pages[active] == servo && servo.WantsFine;
+                    string prompt = "将发送 "+line+" 。舵机可能立即动作。请先确认线序、行程和机构状态。";
+                    if (shortSession) prompt += "\n本目标 45 秒内可逐次点击测试，单次变化不超过 50 µs 时不再弹窗。";
+                    var answer=MessageBox.Show(Window,prompt, "确认舵机测试",MessageBoxButton.OKCancel,
+                        MessageBoxImage.Warning,MessageBoxResult.Cancel);
+                    if(answer!=MessageBoxResult.OK || !Connected || link!=original) return false;
+                    if (request.Type == "cfg" && !profile.CanSendServo(request)) return false;
+                    if (shortSession) servo.ConfirmFine();
+                    else servo.ClearTrial();
+                }
+            }
+            try
+            {
+                if(simulator!=null) {Accept(DateTime.Now,"TX",line); simulator.Send(line);}
+                else {
+                    link.Send(line);
+                    if (request.Type=="fp") fp.Sent(request);
+                }
+                return true;
+            }
+            catch(Exception ex) {
+                if (isArm) arm.Fail("机械臂指令未发出。请检查串口连接。");
+                Message("发送失败  "+ex.Message,true); return false;
+            }
+        }
+
+        internal void Accept(DateTime when,string kind,string text)
+        {
+            Console.Add(when,source,kind,text);
+            if(kind=="ERR") {Notify(text,true);return;}
+            if(kind!="RX") return;
+            var f=new Frame(text);
+            if(f.Type=="BOOT") { arm.Leave(); ResetPages(); }
+            if(f.Type=="ERR") Notify("主控返回错误    "+text,true);
+            if(f.Type!="ERR" && f.Type!="ALIVE" && Find<TextBlock>("Notice").Foreground==UI.Red)
+                Notify(source+"    ·    已收到 "+f.Type+" 回包");
+            if(f.Type=="PONG") Notify("PONG    ·    "+source+" 收发正常");
+            if(f.Type=="GONGXUN") Notify(source+"    ·    "+f.Word(1)+"    ·    "+f.Get("clock")+"    ·    复位标志 "+f.Get("reset_csr"));
+            long now=clock.ElapsedMilliseconds;
+            // 排队后才绘制的状态保留原接收时间，防止过期回包短暂解锁结束动作。
+            long fpAt = f.Type=="FP" ? now-Math.Max(0L,(long)(DateTime.Now-when).TotalMilliseconds) : now;
+            foreach(var page in Pages) page.Receive(f,page==fp ? fpAt : now);
+        }
+
+        internal void Tick()
+        {
+            if(closing) return;
+            if(inbox!=null)
+            {
+                string error;
+                var batch=inbox.Take(out error);
+                foreach(var line in batch) Accept(line.Time,line.Kind,line.Text);
+                if(error!=null) Disconnect("串口已断开  "+error,true);
+            }
+            if(simulator!=null) simulator.Tick();
+            calibration.Sync.Tick();
+            if (Pages[active] == scoreboard) scoreboard.EnableControls();
+            if (Connected || Pages[active] == race) Pages[active].Tick(clock.ElapsedMilliseconds);
+            if (Connected && Pages[active]!=fp) fp.Tick(clock.ElapsedMilliseconds);
+            if (!Connected && !busy && !ports.IsDropDownOpen && clock.ElapsedMilliseconds>=nextScan) Refresh(false);
+            Console.Update();
+        }
+    }
+}
