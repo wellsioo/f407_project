@@ -262,6 +262,13 @@ static void check_integral(void)
 
 int main(void)
 {
+    /* A 90 degree CCW pivot moves the sensor from (60,-20) to (20,60). */
+    ChassisVector centre = Chassis_CenterDisplacement(-40,80,1,0,90);
+    close_to(centre.x,0);
+    close_to(centre.y,0);
+    centre = Chassis_CenterDisplacement(60,80,1,90,90);
+    close_to(centre.x,0);
+    close_to(centre.y,100);
     check_x_layout();
     check_world_and_odometry();
     check_heading();

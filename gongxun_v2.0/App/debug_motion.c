@@ -1,4 +1,5 @@
 #include "debug_motion.h"
+#include "process_test.h"
 #include "race_io.h"
 #include "debug_arm.h"
 #include "console.h"
@@ -31,7 +32,7 @@ void DebugMotion_Apply(const RaceConfig *cfg)
 
 static const char *source_name(PositionMode mode)
 {
-    return mode == LOC_IMU ? "imu" : mode == LOC_FUSED ? "fuse" : "enc";
+    return mode == LOC_IMU ? "imu" : mode == LOC_KALMAN ? "kf" : "enc";
 }
 
 static const char *event_text(MotorEventKind kind)
@@ -81,6 +82,7 @@ static const char *event_text(MotorEventKind kind)
     case MOTOR_XY_DISAGREE: return "ERR LOC disagree";
     case MOTOR_XY_LIMIT: return "ERR LOC limit";
     case MOTOR_STOP_TIMEOUT: return "ERR MOVE stop_verify_timeout";
+    case MOTOR_POSE_LOST: return "ERR MOVE pose_lost";
     case MOTOR_NAV_DEVIATION: return "ERR NAV heading deviation";
     case MOTOR_TURN_REVERSED: return "ERR TURN wrong direction";
     case MOTOR_TURN_TIMEOUT: return "ERR TURN timeout";
@@ -98,6 +100,7 @@ void DebugMotion_Report(void)
         if (!MotorBus_Next(&e, &dropped)) return;
         if (dropped) Console_Print("ERR motor events lost=%lu\r\n", (unsigned long)dropped);
         if (e.kind == MOTOR_ARM) {
+            ProcessTest_ArmProgress(&e.arm);
             DebugArm_Report(&e.arm);
         } else if (e.kind == MOTOR_SPIN_BEGIN || e.kind == MOTOR_SPIN_END) {
             Console_Print("SPIN %s id=%u dir=%c turns=%u rpm=%u ppr=%u pos=%s%lu\r\n",
@@ -108,7 +111,8 @@ void DebugMotion_Report(void)
         } else if (e.kind == MOTOR_TURN_DONE) {
             Console_Print("TURN done delta=%ld err=%ld\r\n",(long)e.delta_md,(long)e.error_md);
         } else if (e.kind == MOTOR_MOVE_DONE) {
-            XYResult xy = Attitude_EndMoveXY();
+            XYResult xy = {.status="off"};
+            if (e.source.mode != LOC_KALMAN) xy = Attitude_EndMoveXY();
             Console_Print("MOVE done goal=%u delta=%ld err=%ld dir=%c diameter=%ld scale=%u "
                           "ratio=%ld cross=%ld peak=%ld xy=%s ix=%ld iy=%ld rawx=%ld rawy=%ld ms=%lu maxcross=%ld "
                           "loc=%s mount=%u rpm=%u wheel=%ld wcross=%ld line=%u auto=%u\r\n",
@@ -177,6 +181,12 @@ static void report_nav(void)
                   (long)nav.report.along_mm,(long)nav.report.trim_mrpm,
                   nav.mode==NAV_IDLE ? "-" : source_name(nav.source.mode),(unsigned)nav.lateral,
                   (long)nav.report.wheel_delta_mm);
+    if (nav.report.kf_frames) {
+        const DriveReport *r = &nav.report;
+        Console_Print("KF frames=%lu x=%ld y=%ld yaw_md=%ld imu_md=%ld wheel_md=%ld\r\n",
+                      (unsigned long)r->kf_frames,(long)r->kf_x_mm,(long)r->kf_y_mm,
+                      (long)r->kf_yaw_md,(long)r->imu_yaw_md,(long)r->wheel_yaw_md);
+    }
     if (nav.observer_mount && nav.distance_valid) {
         const char *state = nav.observer_status ? "last" : "live";
         XYResult imu = {.status=nav.observer_status, .x=nav.observer_x, .y=nav.observer_y};
@@ -267,9 +277,9 @@ static bool parse_drive(unsigned argc, char **v, DriveGoal *goal)
             !Console_Number(v[index-1U],BENCH_MANUAL_MAX_RPM,&rpm) || !rpm ||
             !Console_Number(v[index+1U],4U,&mount)) return false;
         if (!strcmp(v[index],"imu")) goal->source.mode=LOC_IMU;
-        else if (!strcmp(v[index],"fuse")) goal->source.mode=LOC_FUSED;
+        else if (!strcmp(v[index],"kf")) goal->source.mode=LOC_KALMAN;
         else if (strcmp(v[index],"enc")) return false;
-        if (goal->source.mode!=LOC_ENCODER && !mount) return false;
+        if (goal->source.mode==LOC_IMU && !mount) return false;
         goal->source.mount=(uint8_t)mount;
         goal->mode=loc_move ? DRIVE_MOVE : DRIVE_LOCK;
         goal->lock=goal->telemetry=goal->line_xy=true;
@@ -384,11 +394,11 @@ bool DebugMotion_Command(unsigned argc, char **v, uint32_t now)
     }
 
     if (!parse_drive(argc, v, &goal)) return false;
-    if (goal.mode == DRIVE_MOVE || goal.source.mode != LOC_ENCODER) {
+    if (goal.source.mode == LOC_IMU || (goal.mode == DRIVE_MOVE && goal.source.mode == LOC_ENCODER)) {
         const char *error;
         if (!MotorBus_Idle()) return false;
         error = Attitude_BeginMoveXY();
-        if (error && goal.source.mode != LOC_ENCODER) {
+        if (error && goal.source.mode == LOC_IMU) {
             Console_Print("ERR LOC %s\r\n",error);
             return true;
         }

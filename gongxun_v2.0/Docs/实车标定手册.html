@@ -233,7 +233,7 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
     <a href="#table">查 133 项参数 ↓</a>
   </div>
   <div class="roadmap" aria-label="标定路线图">
-    <a href="#first"><b>01–02</b>接线 &amp; KEY 极性</a>
+    <a href="#first"><b>01–02</b>接线与上位机启停</a>
     <a href="#drive"><b>03–04</b>轮向 · 轮径 · 横移</a>
     <a href="#arm"><b>05</b>三轴标线 &amp; 软限位</a>
     <a href="#servo"><b>06–07</b>舵机脉宽 &amp; 13 点</a>
@@ -345,42 +345,16 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
 <!-- 02 -->
 <section id="key">
   <div class="sec-head">
-    <h2 data-n="02">启动键 KEY 极性</h2>
-    <span class="goal">产出：确认 <code>key_input</code>（0 PC1低 / 1 PC1高 / 2 PC13低）</span>
+    <h2 data-n="02">上位机启停</h2>
+    <span class="goal">准备就绪后点击上位机启动</span>
   </div>
-  <div class="g-fig">
-    <figure class="fig">
-      <svg viewBox="0 0 500 132" role="img" aria-label="KEY 按键持续时间与动作对应时间轴">
-        <text x="12" y="20" font-size="12" font-weight="700" fill="#14252f">按住 KEY 时长 → 对应动作（去抖 35 ms）</text>
-        <!-- Bar track -->
-        <rect x="12" y="38" width="90" height="36" rx="6" fill="#0c7266"/>
-        <text x="57" y="54" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">短按发车</text>
-        <text x="57" y="68" font-size="10" fill="#d3f7ef" text-anchor="middle" class="mono">0.035–0.8s</text>
-
-        <rect x="108" y="38" width="84" height="36" rx="6" fill="#cfdbe0"/>
-        <text x="150" y="54" font-size="11.5" font-weight="700" fill="#415864" text-anchor="middle">忽略</text>
-        <text x="150" y="68" font-size="10" fill="#546b77" text-anchor="middle" class="mono">0.8–1.5s</text>
-
-        <rect x="198" y="38" width="150" height="36" rx="6" fill="#1c568c"/>
-        <text x="273" y="54" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">切换 1 / 2 区（不发车）</text>
-        <text x="273" y="68" font-size="10" fill="#dcecfb" text-anchor="middle" class="mono">1.5–4.0s</text>
-
-        <rect x="354" y="38" width="134" height="36" rx="6" fill="#a62f1a"/>
-        <text x="421" y="54" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">退出待赛 / 取消</text>
-        <text x="421" y="68" font-size="10" fill="#fbe2dc" text-anchor="middle" class="mono">≥ 4.0s</text>
-
-        <text x="12" y="100" font-size="11.5" fill="#526875">· 建议节奏：发车按 <b style="color:#0c7266">0.2s</b> · 切区按 <b style="color:#1c568c">2s</b> · 运行中再按一下立即请求停机</text>
-        <text x="12" y="119" font-size="11.5" fill="#8a4a00">⚠ 勿按住 KEY 上电/复位；RST 只是复位键，不能代替启动或急停</text>
-      </svg>
-    </figure>
-    <ol class="steps">
-      <li>松开两个键正常上电，在 <kbd>参数与示教 → 启动输入</kbd> 先选 <b>PC1 低有效</b>，点 <kbd>KEY 自检</kbd>。</li>
-      <li>按提示按下并松开；12 秒内通过即可。若提示未检测到按下或未松手，改试 <b>PC1 高有效</b>。</li>
-      <li>两种都失败再查原理图是否连到 BOOT0，或改接外接 <b>PC13 对 GND</b> 常开键。通过后在键旁贴“启动”标签。</li>
-    </ol>
-  </div>
+  <ol class="steps">
+    <li>选择并下发启停区，在整场、单件、空场或树莓派 FP 页面提交准备。</li>
+    <li>确认主控就绪和现场安全后，点击 <kbd>上位机启动</kbd>。</li>
+    <li>保持当前运行页和串口。点 <kbd>停止</kbd> 或按 <kbd>Esc</kbd> 中止。RST 只负责复位。</li>
+  </ol>
   <div class="verify">
-    <label class="check"><input type="checkbox" id="c-key">已测通 KEY 有效电平，按下/松开识别稳定</label>
+    <label class="check"><input type="checkbox" id="c-key">已验证准备、上位机启动与停止</label>
   </div>
 </section>
 
@@ -1007,21 +981,21 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
       <p style="margin:0;font-size:13px">上电自动读 5–7 号静止编码器建坐标，不自动进待赛。</p>
     </div>
     <div class="mode-card rec">
-      <b class="mtitle">认标记并整场待赛 <span class="badge">赛场</span></b>
-      <p class="sub" style="margin:0 0 6px">13 组确认 + KEY 通过</p>
-      <p style="margin:0;font-size:13px">脱离电脑，摆齐三轴上电即进入待发状态，等短按 KEY。</p>
+      <b class="mtitle">认标记并等待上位机启动 <span class="badge">赛场</span></b>
+      <p class="sub" style="margin:0 0 6px">确认 13 组实测</p>
+      <p style="margin:0;font-size:13px">摆齐三轴上电即进入待发状态，由上位机启动。</p>
     </div>
   </div>
   <ol class="steps" style="margin-top:12px">
     <li>车停稳、关 PWM，先 <kbd>另存档案</kbd> 存电脑 <code>.gx2</code>，再选上电模式点 <kbd>下发并保存</kbd>，等提示“校验通过”。</li>
     <li><b>真正断电</b>（确保无 DAP 反供电）→ 摆齐三处标线 → 重新上电 → 读回确认版本与校验值一致（重复 3 次，<b>只按 RST 不算冷启动</b>）。</li>
-    <li>上赛场前确认 <code>chassis_only=0</code>（纯底盘关闭），且保存为<b>认标记并整场待赛</b>。</li>
+    <li>上赛场前确认 <code>chassis_only=0</code>（纯底盘关闭），且保存为<b>认标记并等待上位机启动</b>。</li>
   </ol>
   <div class="warn-box"><b>注意：</b>只改 RAM 或断线不会覆盖旧的 Flash 存档；回台架长期调试前，请显式保存一次“只恢复参数”。板上不保存实时编码器计数、临时 A/B 和当轮切区。</div>
   <div class="verify">
     <label class="check"><input type="checkbox" id="c-backup">已存 .gx2 备份，断电后读回版本一致</label>
     <label class="check"><input type="checkbox" id="c-datum">3 次冷启动认标记位置均准确</label>
-    <label class="check"><input type="checkbox" id="c-standby">脱离电脑可正常进入待赛并响应切区/取消</label>
+    <label class="check"><input type="checkbox" id="c-standby">上位机能确认就绪并启动或取消</label>
   </div>
 </section>
 
@@ -1029,14 +1003,14 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
 <section id="match">
   <div class="sec-head">
     <h2 data-n="13">比赛当天 30 秒速查</h2>
-    <span class="goal">赛前：摆标线 → 松 KEY 上电 → 看 PC0 灯 → 切区 → 发令短按</span>
+    <span class="goal">摆好车辆，核对启停区和就绪状态，再按现场指令启动</span>
   </div>
   <figure class="fig">
     <svg viewBox="0 0 640 162" role="img" aria-label="PC0 指示灯节奏波形对照图">
       <!-- Row 1: Fast blink -->
       <text x="12" y="29" font-size="12" font-weight="700" fill="#102937">快闪 (240ms)</text>
       <path d="M128 34 L128 16 L142 16 L142 34 L156 34 L156 16 L170 16 L170 34 L184 34 L184 16 L198 16 L198 34 L212 34 L212 16 L226 16 L226 34 L240 34" fill="none" stroke="#1c568c" stroke-width="2.5"/>
-      <text x="260" y="29" font-size="12" fill="#355e82">正在认标记 / 等外设，<b>先别按发车键</b></text>
+      <text x="260" y="29" font-size="12" fill="#355e82">正在认标记 / 等外设，<b>等待主控就绪</b></text>
 
       <!-- Row 2: 1 flash / 2s -->
       <text x="12" y="67" font-size="12" font-weight="700" fill="#0c7266">每 2 秒 1 下</text>
@@ -1055,12 +1029,12 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
     </svg>
   </figure>
   <div class="g2" style="margin-top:10px">
-    <div class="card"><b>发令前换区</b>：整场待赛时按住 KEY <b>约 2 秒</b>松手（切一次，不发车）。断电后仍恢复存档默认区。</div>
-    <div class="card"><b>裁判发令</b>：短按 KEY <b>约 0.2 秒</b>松手 → 立即手离车与电脑。调试中再按一次立即请求停机。</div>
+    <div class="card"><b>发令前换区</b>：先停止准备，在上位机选区并下发，再重新准备。</div>
+    <div class="card"><b>裁判发令</b>：按现场要求点击上位机启动。调试中可点停止或按 Esc。</div>
   </div>
-  <details><summary>常见问题快查（KEY / 存档 / 认标记 / 走偏）</summary>
+  <details><summary>常见问题快查（启动 / 存档 / 认标记 / 走偏）</summary>
     <ul>
-      <li><b>一直快闪</b>：点 <kbd>整场与单件 → 查询状态</kbd>，查树莓派、IMU、屏和 KEY。</li>
+      <li><b>一直快闪</b>：点 <kbd>整场与单件 → 查询状态</kbd>，查树莓派、IMU 和屏。</li>
       <li><b>认标记失败</b>：查驱动电源、地址、使能、应答、PPR 和漂移；三轴必须全通过。</li>
       <li><b>架空正常落地走偏</b>：查联轴器、麦轮 X 型、滚子卡滞、轮压与带载电流，不要只提速度。</li>
       <li><b>无存档 / 校验不符</b>：区分草稿 / RAM / Flash；读回确认后再重存。</li>
@@ -1264,7 +1238,7 @@ FIELD(tolerant_mode, 0, 0, 1)                     /* 容错与联调 | 比赛容
 FIELD(fault_screen, 1, 0, 2)                      /* 容错与联调 | 屏幕显错 | 0 关，1 保码显错，2 大字 */
 FIELD(endgame_ms, 15000, 0, 45000)                /* 容错与联调 | 容错收尾保底回家余量 | ms，0 关闭 */
 FIELD(chassis_only, 0, 0, 1)                      /* 容错与联调 | 纯底盘巡航联调 | 1 跳过臂与舵机 */
-FIELD(key_input, 0, 0, 2)                         /* 容错与联调 | 实车启动键 | 0 PC1低 / 1 PC1高 / 2 外接PC13低 */
+FIELD(key_input, 0, 0, 2)                         /* 容错与联调 | 旧档保留 | 不参与启动 */
 
 /* 追加到旧表末尾，保持已有 129 项的存档顺序。 */
 FIELD(ki100, 0, 0, 500)                           /* 底盘与保向 | 保向 I | × 100 */

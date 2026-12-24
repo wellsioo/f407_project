@@ -62,7 +62,7 @@ namespace Gongxun.Host
             string yaw = int.TryParse(f.Get("peak"),out peak) && peak>=0 ?
                 "    最大偏航 " + f.Scaled("peak",1000,"°") : "";
             string source=f.Get("loc");
-            string info=source=="imu" ? "    控制取实时积分" : source=="fuse" ? "    控制取 70% 轮算 + 30% 实时积分" : "";
+            string info=source=="imu" ? "    控制取实时积分" : source=="kf" ? "    控制取编码器 + IMU 航向卡尔曼估计" : "";
             return "轮算 " + wheels + " mm    " + Estimate(f,orientation) + yaw + info;
         }
     }
@@ -81,7 +81,7 @@ namespace Gongxun.Host
 
         private void BuildComparison()
         {
-            mounting.ToolTip = "模块水平正面向上。按 +X 箭头选择方向，纯 IMU 和融合控制都使用此方向。";
+            mounting.ToolTip = "模块水平正面向上。按 +X 箭头选择方向，用于纯 IMU 控制和独立位移对照。";
             mounting.SelectionChanged += delegate { ShowComparison(lastComparison); ShowManualXY(); };
             var row = new WrapPanel { Margin = new Thickness(0,0,0,4) };
             measureXY = UI.Button("IMU 测 X/Y",delegate {

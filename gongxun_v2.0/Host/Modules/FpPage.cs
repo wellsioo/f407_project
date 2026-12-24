@@ -11,7 +11,7 @@ namespace Gongxun.Host
         private readonly BoardProfile board;
         private readonly Func<bool> live;
         private readonly Func<long> clock;
-        private readonly Button listen, query, stop, ready, finish, driveCheck;
+        private readonly Button listen, query, stop, ready, go, finish, driveCheck;
         private readonly TextBox x = UI.Entry("",69), y = UI.Entry("",69), yaw = UI.Entry("",76);
         private readonly Slider speed = new Slider {
             Minimum=FpGuard.MinDriveCheckRpm, Maximum=FpGuard.MaxChassisRpm, Value=60,
@@ -22,12 +22,14 @@ namespace Gongxun.Host
             pose = UI.Text("",13), arm = UI.Text("",13), prompt = UI.Text("",13,UI.Accent);
         private FpStatus status;
         private string pending, message;
-        private long deadline, refresh;
+        private long deadline, refresh, beatAt;
+        private uint runTicket, runHash;
+        internal bool SendingRemote { get; private set; }
 
         internal FpPage(Func<string,bool> send, Func<bool> live, Func<long> clock,
                         RaceProfile profile, BoardProfile board)
             : base(send, "树莓派 FP", "\uE9F9", 470,
-                "FP 由树莓派安排动作。雷达点云、二维码原文和色环识别结果需在树莓派端核实。切页或关串口不会中止实车。")
+                "FP 由树莓派安排动作。雷达点云、二维码原文和色环识别结果需在树莓派端核实。实车运行期间保持本页和串口连接。")
         {
             this.live = live;
             this.clock = clock;
@@ -67,9 +69,10 @@ namespace Gongxun.Host
                 string command=DriveCheckLine();
                 if (command!=null) Send(command);
             });
+            go=UI.Button("上位机启动",StartRemote,true);
             var inputs = new WrapPanel { Margin=new Thickness(0,0,0,6) };
             foreach (var element in new UIElement[] { UI.Label("起点 X 向右 mm"),x, UI.Label("Y 向下 mm"),y,
-                UI.Label("顺时针 °"), yaw, ready }) inputs.Children.Add(element);
+                UI.Label("顺时针 °"), yaw, ready, go }) inputs.Children.Add(element);
             View.Children.Add(inputs);
             var rpm = UI.Label((int)speed.Value+" RPM");
             rpm.MinWidth=64;
@@ -115,9 +118,32 @@ namespace Gongxun.Host
         {
             if (profile.Busy || !profile.Synced || profile["pi_baud"].Value!=115200)
                 return "先读回或下发含实测轮组、IMU 的整表。U10 固定 115200。";
-            if (board.VerifiedInput!=profile["key_input"].Value)
-                return "请在参数与示教里完成 KEY 自检。";
             return DriveCheckLine()==null ? "请输入开阔测试区内的实测起点和朝向。" : null;
+        }
+
+        private bool CanGo(long now)
+        {
+            return live() && pending==null && runTicket==0 && profile.Synced && status!=null &&
+                   status.State=="wait" && status.HostReady && status.Hash==profile.Hash &&
+                   status.PiFresh(now) && status.Type==3 && status.Permit==0;
+        }
+
+        private bool Remote(string command)
+        {
+            SendingRemote=true;
+            try { return Send(command); }
+            finally { SendingRemote=false; }
+        }
+
+        private void StartRemote()
+        {
+            if (CanGo(clock())) Remote("fp go "+status.Hash+" "+status.Ticket);
+        }
+
+        internal void LeaveRun()
+        {
+            if (runTicket!=0 || pending=="ready" || pending=="drivecheck" ||
+                (status!=null && status.Active && status.State!="listen")) RequestStop();
         }
 
         // 页面按钮、终端、历史重发共用此校验。确认框关闭后还会重新核对。
@@ -125,6 +151,12 @@ namespace Gongxun.Host
         {
             if (!live()) return "请先连接实车 DAP 串口。";
             if (command.Words.Length==2 && command.Word(1)=="stop") return null;
+            if (command.Word(1)=="beat")
+                return SendingRemote && runTicket!=0 ? null : "尚未通过上位机启动实车。";
+            if (command.Word(1)=="go")
+                return SendingRemote && CanGo(clock()) &&
+                    String.Join(" ",command.Words)=="fp go "+status.Hash+" "+status.Ticket
+                    ? null : "请等待新的就绪回包，再点击“上位机启动”。";
             if (pending!=null) return "正在等待主控确认。";
             if (command.Words.Length==2 && command.Word(1)=="status") return null;
             if (command.Words.Length==2 && command.Word(1)=="finish")
@@ -142,17 +174,24 @@ namespace Gongxun.Host
         {
             if (command.Word(1)=="drivecheck")
                 return "仅用于有足够净空的测试区。请先可靠收拢机械臂、固定雷达在标定挡位并核对起点与轮组。\n"+
-                       "本次限速 "+command.Word(6)+" 电机 RPM，保持初始朝向。按下并松开 KEY 后，在雷达网页点选目标才会移动。";
+                       "本次限速 "+command.Word(6)+" 电机 RPM，保持初始朝向。上位机启动后，可在雷达网页点选目标。";
             if (command.Word(1)=="finish")
                 return "请确认车辆已回到指定启停区，底盘停稳，雷达周围无干涉。\n提交后，雷达将收回并结束本轮。";
             if (command.Word(1)!="ready") return null;
             return "车中心 X "+x.Text+" mm、Y "+y.Text+" mm，顺时针 "+yaw.Text+"°。\n"+
                    "请确认起点满足树莓派净空要求、三轴已认标记、运动区域已清空。\n"+
-                   "提交后等待实体 KEY。按下并松开 KEY 后雷达会伸出，底盘和机械臂可按树莓派指令运动。";
+                   "提交后等待就绪，再点“上位机启动”。启动后会检查四轮与三轴并伸出雷达。";
         }
 
         internal void Sent(Frame command)
         {
+            if (command.Word(1)=="beat") return;
+            if (command.Word(1)=="go") {
+                runTicket=status.Ticket;
+                runHash=status.Hash;
+                beatAt=clock();
+            }
+            if (command.Word(1)=="stop") runTicket=0;
             message=null;
             pending=command.Word(1);
             deadline=clock()+2400;
@@ -170,7 +209,7 @@ namespace Gongxun.Host
             bool active=status!=null && status.Active;
             bool stale=active && !status.Fresh(now);
             bool available=online && !active && pending==null && !profile.Busy;
-            string issue=!online ? "先打开实车 DAP 串口。只读监听无需参数或 KEY，不会授权执行。" :
+            string issue=!online ? "先打开实车 DAP 串口。只读监听无需下发参数。" :
                          FpGuard.ReadyProblem(profile,board);
             if (issue==null && ReadyLine()==null) issue="请填实测 X、Y（252–2148 mm）和航向（0–359.99°）。";
             listen.IsEnabled=available;
@@ -182,7 +221,8 @@ namespace Gongxun.Host
             var driveIssue=DriveCheckProblem();
             driveCheck.IsEnabled=available && driveIssue==null;
             driveCheck.ToolTip=driveIssue ?? "只跑底盘。请按实车手册在树莓派启用 drive_check。";
-            ready.ToolTip=issue ?? "准备后仍须按下并松开实体 KEY。";
+            ready.ToolTip=issue ?? "准备就绪后，点击“上位机启动”。";
+            go.IsEnabled=CanGo(now);
             finish.IsEnabled=online && pending==null && status!=null && status.CanFinish(now);
 
             if (status==null || stale) {
@@ -221,9 +261,11 @@ namespace Gongxun.Host
                 prompt.Foreground=UI.Red;
             }
             else if (!active) prompt.Text=issue ?? "已核对主控档案，请确认起点和航向后再准备。";
-            else if (status.State=="wait") prompt.Text=status.Type==3 && status.Permit==0 && status.PiFresh(now) ?
-                "已收到 FP3 停帧。请确认 IMU 正常、现场安全，先松开 KEY，再按下并松开启动。" :
-                "等待树莓派连续发送 FP3 停帧。仅收到 FP2 时无法启动。";
+            else if (status.State=="wait") prompt.Text=go.IsEnabled ?
+                "已收到 FP3 停帧，IMU 就绪。确认车道清空后点“上位机启动”。" :
+                status.PiFresh(now) && status.Type==3 && status.Permit==0 ?
+                "等待主控就绪或档案同步。若已就绪仍没有启动编号，请更新固件。" :
+                "等待树莓派连续发送 FP3 停帧。";
             else if (status.State=="prep") prompt.Text=status.DriveCheck ?
                 "主控正在检查四轮停稳。" : "主控正在检查轴状态并准备雷达，请保持距离。";
             else if (status.State=="listen") prompt.Text="监听期间不执行树莓派指令。仅收到 FP2 时，树莓派处于建议模式。";
@@ -239,6 +281,7 @@ namespace Gongxun.Host
         {
             base.Reset();
             status=null;
+            runTicket=0;
             pending=message=null;
             x.Clear(); y.Clear(); yaw.Clear();
             EnableControls();
@@ -249,6 +292,7 @@ namespace Gongxun.Host
             if (!live()) return;
             if (f.Type=="ERR" && (f.Word(1)=="FP" || (pending!=null && f.Word(1).StartsWith("command/")))) {
                 message=f.Word(1)=="FP" ? FpStatus.Explain(f.Get("reason")) : "主控不支持 FP，请核对固件版本。";
+                if (pending=="go") runTicket=0;
                 pending=null;
             } else if (f.Type=="FP") {
                 status=FpStatus.Parse(f,now);
@@ -256,7 +300,9 @@ namespace Gongxun.Host
                 else {
                     Sample(now);
                     message=null;
-                    if ((pending!="stop" && pending!="finish") || !status.Active ||
+                    if (!status.Active) runTicket=0;
+                    if ((pending!="stop" && pending!="finish" && pending!="go") || !status.Active ||
+                        (pending=="go" && status.State!="wait") ||
                         (pending=="finish" && status.State=="fold")) pending=null;
                 }
             } else return;
@@ -266,7 +312,18 @@ namespace Gongxun.Host
         public override void Tick(long now)
         {
             base.Tick(now);
+            if (runTicket!=0 && now>=beatAt) {
+                beatAt=now+180;
+                if (status==null || !status.Fresh(now) || !Remote("fp beat "+runHash+" "+runTicket)) {
+                    RequestStop();
+                    runTicket=0;
+                }
+            }
             if (pending!=null && now>=deadline) {
+                if (pending=="go") {
+                    runTicket=0;
+                    RequestStop();
+                }
                 message="主控尚未确认，请检查固件版本和 DAP，现场核实当前状态。";
                 pending=null;
             }

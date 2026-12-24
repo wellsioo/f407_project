@@ -51,7 +51,7 @@ typedef struct {
     int32_t fault_screen;              /* 0 关 / 1 保码显错 / 2 强制大字 */
     int32_t endgame_ms;                /* 容错收尾保底回家余量，ms */
     int32_t chassis_only;              /* 1 纯底盘巡航联调（跳过臂与舵机） */
-    int32_t key_input;                 /* PC1 低/高，或外接 PC13 低有效 */
+    int32_t key_input;                 /* 旧档保留字段，不参与启动 */
     int32_t ki100, turn_kp100, turn_ki100, turn_kd100;
 } RaceConfig;
 

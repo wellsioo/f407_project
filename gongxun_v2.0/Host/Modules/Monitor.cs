@@ -13,7 +13,7 @@ namespace Gongxun.Host
         {
             Add(Cmd("连通测试","ping"),Cmd("读取状态","status"),Cmd("开启心跳","alive on"),
                 Cmd("关闭心跳","alive off"),Cmd("命令列表","help"));
-            Cards("系统主频  /  MHz","运行时间  /  h:m:s","最近心跳","启动键  /  KEY");
+            Cards("系统主频  /  MHz","运行时间  /  h:m:s","最近心跳","复位标志");
         }
         public override void Reset() { base.Reset(); heart=-1; }
         public override void Tick(long now)
@@ -34,8 +34,7 @@ namespace Gongxun.Host
             Sample(now);
             Values[0]=f.Scaled("sys",1000000,"  "+f.Get("clock"));
             Values[1]=Frame.RunTime(f.Get("tick_ms"));
-            uint keys;
-            Values[3]=uint.TryParse(f.Get("keys"),out keys)?((keys&1)==1?"按下":"松开"):"—";
+            Values[3]=f.Get("reset_csr");
         }
     }
 

@@ -22,6 +22,25 @@ float Chassis_Wrap(float angle)
     return angle;
 }
 
+/* Remove the sensor's arc R(initial) * (R(delta)-I) * r after rotating
+ * the integrated module displacement into the starting body frame. */
+ChassisVector Chassis_CenterDisplacement(float x, float y, uint8_t mount,
+                                        float initial_deg, float delta_deg)
+{
+    ChassisVector v = {0,0,0};
+    float a = initial_deg*PI_F/180.0f, b = delta_deg*PI_F/180.0f;
+    float c = cosf(a), s = sinf(a), dc = cosf(b)-1.0f, ds = sinf(b);
+    float u = x, w = y;
+    if (mount == 2U) { u = -y; w = x; }
+    if (mount == 3U) { u = -x; w = -y; }
+    if (mount == 4U) { u = y; w = -x; }
+    u -= dc*IMU_FORWARD_MM - ds*IMU_LEFT_MM;
+    w -= ds*IMU_FORWARD_MM + dc*IMU_LEFT_MM;
+    v.x = c*u - s*w;
+    v.y = s*u + c*w;
+    return v;
+}
+
 float Chassis_Hold(float target, float actual, float kp, float limit)
 {
     float correction;
@@ -77,26 +96,37 @@ bool Chassis_Integrate(const ChassisGeometry *g, const float t[4],
 bool Chassis_IntegrateScaled(const ChassisGeometry *g, const float t[4],
                              const float *yaw, float strafe_scale, ChassisVector *pose)
 {
-    float k, dx, dy, da, mid, c, s;
+    ChassisVector body, next;
+    float mid, c, s, da;
+    if (!pose || (yaw && !valid(*yaw)) || !valid(pose->x) || !valid(pose->y) ||
+        !valid(pose->yaw) || !Chassis_BodyDelta(g,t,strafe_scale,&body)) return false;
+    da = yaw ? Chassis_Wrap(*yaw-pose->yaw) : body.yaw;
+    mid = (pose->yaw+da*0.5f)*PI_F/180.0f;
+    c = cosf(mid);
+    s = sinf(mid);
+    next.x = pose->x + c*body.x-s*body.y;
+    next.y = pose->y + s*body.x+c*body.y;
+    next.yaw = Chassis_Wrap(pose->yaw+da);
+    if (!valid(next.x) || !valid(next.y)) return false;
+    *pose = next;
+    return true;
+}
+
+bool Chassis_BodyDelta(const ChassisGeometry *g, const float t[4],
+                       float strafe_scale, ChassisVector *delta)
+{
+    float k, dx, dy, da;
     unsigned i;
-    ChassisVector next;
-    if (!geometry(g) || !t || !pose || !positive(strafe_scale) || (yaw && !valid(*yaw)) ||
-        !valid(pose->x) || !valid(pose->y) || !valid(pose->yaw)) return false;
+    if (!geometry(g) || !t || !delta || !positive(strafe_scale)) return false;
     for (i=0;i<4;++i) if (!valid(t[i])) return false;
     k = PI_F*g->diameter_mm/(4.0f*g->motor_per_wheel);
     dx = ( t[FL]+t[FR]+t[RL]+t[RR])*k;
     dy = (-t[FL]+t[FR]+t[RL]-t[RR])*k / strafe_scale;
-    da = yaw ? Chassis_Wrap(*yaw-pose->yaw) :
-              (-t[FL]+t[FR]-t[RL]+t[RR])*k*360.0f/(PI_F*(g->track_mm+g->wheelbase_mm));
-    if (!valid(da)) return false;
-    mid = (pose->yaw+da*0.5f)*PI_F/180.0f;
-    c = cosf(mid);
-    s = sinf(mid);
-    next.x = pose->x + c*dx-s*dy;
-    next.y = pose->y + s*dx+c*dy;
-    next.yaw = Chassis_Wrap(pose->yaw+da);
-    if (!valid(next.x) || !valid(next.y)) return false;
-    *pose = next;
+    da = (-t[FL]+t[FR]-t[RL]+t[RR])*k*360.0f/(PI_F*(g->track_mm+g->wheelbase_mm));
+    if (!valid(dx) || !valid(dy) || !valid(da)) return false;
+    delta->x = dx;
+    delta->y = dy;
+    delta->yaw = da;
     return true;
 }
 

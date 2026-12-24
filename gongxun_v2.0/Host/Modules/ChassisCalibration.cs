@@ -106,7 +106,7 @@ namespace Gongxun.Host
             record.IsEnabled = tape.IsEnabled = idle && sample != null && fit.Current;
             undo.IsEnabled = applyFit.IsEnabled = idle && sample == null && fit.Count > 0 && fit.Current;
             push.IsEnabled = idle && hasSerial();
-            fitStatus.Text = Experimental ? "惯性和融合数据只进三模式对比。切回编码器定位后可标定轮径和补偿。" : note ?? (sample != null ?
+            fitStatus.Text = Experimental ? "纯 IMU 和航向卡尔曼数据用于定位对比。切回编码器定位后可标定轮径和补偿。" : note ?? (sample != null ?
                 "向" + sample.Direction + "  " + sample.Goal + " mm    编码器 " + sample.Encoder + " mm    横偏 " +
                 sample.Cross + " mm    " + (sample.Peak < 0 ? "无连续航向" : "最大偏角 " +
                 (sample.Peak/1000m).ToString("0.00") + "°") + "    填入卷尺读数后按回车。" :

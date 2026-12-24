@@ -53,7 +53,7 @@ typedef enum {
     MOTOR_SPIN_END,
     MOTOR_SPIN_CONFIG,
     MOTOR_SPIN_FAULT,
-    MOTOR_XY_INVALID, MOTOR_XY_DISAGREE, MOTOR_XY_LIMIT, MOTOR_STOP_TIMEOUT
+    MOTOR_XY_INVALID, MOTOR_XY_DISAGREE, MOTOR_XY_LIMIT, MOTOR_STOP_TIMEOUT, MOTOR_POSE_LOST
 } MotorEventKind;
 
 typedef struct {
@@ -81,6 +81,7 @@ typedef struct {
     PositionSource source;
     bool distance_valid; /* 本次定距已有有效的沿程与横偏，停车后保留 */
     int32_t distance_along_mm, distance_cross_mm;
+    int32_t selected_along_mm, selected_cross_mm; /* 同一有效采样的所选定位结果 */
     bool distance_reverse;
     uint8_t observer_mount;
     const char *observer_status; /* NULL 表示观测还在进行 */
@@ -106,6 +107,8 @@ bool MotorBus_ConfirmDistanceStop(uint32_t now);
 #define WAYPOINT_LEASE_MS 240U
 typedef struct {
     uint32_t counts[WHEEL_COUNT];
+    float ahead_counts[WHEEL_COUNT];
+    WheelReference aligned;
     uint32_t frame;
 } WheelOdometry;
 bool MotorBus_TrackBegin(const DriveSettings *settings, uint16_t rpm, ChassisVector demand,

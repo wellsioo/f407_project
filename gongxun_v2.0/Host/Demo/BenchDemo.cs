@@ -48,7 +48,7 @@ namespace Gongxun.Host
         private void Status(long now)
         {
             Output("GONGXUN v2.0 BENCH tick_ms={0} clock=PLL sys=168000000 hclk=168000000 " +
-                   "pclk1=42000000 pclk2=84000000 reset_csr=0C000000 keys=0", (uint)now);
+                   "pclk1=42000000 pclk2=84000000 reset_csr=0C000000", (uint)now);
         }
 
         public void Tick()

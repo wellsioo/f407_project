@@ -1,14 +1,12 @@
-/* 不开串口。用真实按键状态机、寄存器模拟器和 Flash 字数组跑冷启动。 */
+/* 不开串口。用真实上位机启动状态机、寄存器模拟器和 Flash 字数组跑冷启动。 */
 #include "mock_flash.h"
 #include "profile_store.h"
 #include "debug_race.h"
 #include "fixed_start.h"
-#include "key_check.h"
 
-static void boot_as(bool power, uint8_t key)
+static void boot_as(bool power)
 {
     cold_boot = power;
-    keys = key;
     assert(MotorBus_Idle() && !RaceApp_Locked() && !FixedStart_Busy());
     assert(MotorBus_References(NULL));
     DebugRace_Init();
@@ -16,10 +14,9 @@ static void boot_as(bool power, uint8_t key)
     drain(PORT_DEBUG);
 }
 
-static void idle_for(unsigned milliseconds, uint8_t press)
+static void idle_for(unsigned milliseconds)
 {
     unsigned before = motor_moves, i;
-    keys = press;
     while (milliseconds--) {
         vehicle_tick();
         assert(before == motor_moves && !Servo_Busy());
@@ -37,7 +34,7 @@ static void check_teach_boot(void)
     char line[80];
 
     MockFlash_Reset();
-    boot_as(true, 0);
+    boot_as(true);
     RaceConfig_Default(&c);
     c.axis[ARM_ROTATE].min = -464; /* 实测限位内仍留着尚未示教的默认任务点。 */
     assert(!RaceConfig_CheckBench(&c) && !strcmp(RaceConfig_Check(&c), "pose_range"));
@@ -51,11 +48,11 @@ static void check_teach_boot(void)
     sprintf(line, "cfg save %lu 4 3\n", hash);
     command(line, "boot=3");
     for (i = 0; i < ARM_AXES; ++i) encoder[5+i] = positions[i];
-    boot_as(false, 0);
+    boot_as(false);
     assert(!FixedStart_Busy() && !RaceApp_Locked());
-    boot_as(true, 0);
+    boot_as(true);
     assert(FixedStart_Busy());
-    idle_for(2500, 0);
+    idle_for(2500);
     assert(!FixedStart_Busy() && !RaceApp_Locked() && !strcmp(FixedStart_Last(), "ready"));
     command("cfg info\n", "teach=1");
     command("cfg get axis[0].min\n", "value=-464");
@@ -66,12 +63,12 @@ static void check_teach_boot(void)
     for (i = 0; i < ARM_AXES; ++i) {
         sprintf(line, "arm %u read\n", 5+i);
         command(line, "");
-        idle_for(500, 0);
+        idle_for(500);
         assert(MotorBus_Result(&out) && out.ok && out.arm.id == 5+i &&
                out.arm.sample.position == positions[i] && (out.arm.valid & 1U) && out.arm.relative == 0);
     }
     MockFlash_Reset();
-    boot_as(true, 0);
+    boot_as(true);
     for (i = 0; i < ARM_AXES; ++i) encoder[5+i] = 0;
     puts("PASS saved teaching range: cold boot establishes three zero references without movement or race");
 }
@@ -102,7 +99,7 @@ static void check_old_display_profile(void)
     assert(FlashStore_Program(PROFILE_SECTOR_A, 0, record, tail+1));
     writes = MockFlash_Writes();
     drain(PORT_PI);
-    boot_as(true, 0);
+    boot_as(true);
     command("cfg info\n", "applied=0");
     command("cfg get screen_port\n", "value=5");
     command("cfg get diameter_um\n", "value=77888");
@@ -126,13 +123,13 @@ static void check_boot_modes(void)
     check_old_display_profile();
     /* 模拟旧版待赛存档，仍可读回，但不能自动准备、试动或重新下发。 */
     MockFlash_Reset();
-    boot_as(true, 0);
+    boot_as(true);
     RaceConfig_Default(&c);
     c.servo[CLAW].port = 1;
     c.servo[TRAY].port = 3;
     c.servo[SCANNER].port = 2;
     assert(!Profile_Save(&c, 8191, BOOT_MATCH));
-    boot_as(true, 0);
+    boot_as(true);
     assert(!FixedStart_Busy() && !RaceApp_Locked());
     command("cfg info\n", "applied=0");
     command("cfg get servo[0].port\n", "value=1");
@@ -151,7 +148,7 @@ static void check_boot_modes(void)
     puts("PASS legacy servo wiring: kept readable, no auto start, pulse, teaching or apply");
 
     MockFlash_Reset();
-    boot_as(true, 0);
+    boot_as(true);
     assert(!FixedStart_Busy() && !RaceApp_Locked());
     command("cfg info\n", "applied=0 saved=0 gen=0");
     RaceConfig_Default(&c);
@@ -170,35 +167,11 @@ static void check_boot_modes(void)
     command(line,"state=applied");
     command("cfg save 0 8191 2\n","ERR PARAM");
     sprintf(line,"cfg save %lu 8191 2\n",hash);
-    command(line,"reason=key_unverified");
-    command("cfg key 0\n","KEY state=idle");
-    command("manual l 10\n","ERR KEY reason=busy");
-    idle_for(12100, 0); /* 始终松开 */
-    assert(!KeyCheck_Busy() && KeyCheck_Verified() == -1);
-    command("cfg key 1\n","KEY state=idle");
-    assert(active_input == 1U);
-    idle_for(12100, 1); /* 始终按住或极性错误 */
-    assert(!KeyCheck_Busy() && KeyCheck_Verified() == -1);
-    idle_for(100, 0);
-    assert(active_input == 0U);
-    command("cfg key 2\n","KEY state=idle");
-    assert(active_input == 2U);
-    command("stop\n","ERR KEY reason=canceled");
-    assert(active_input == 0U);
-    assert(!KeyCheck_Busy() && KeyCheck_Verified() == -1);
-    command("cfg key 0\n","KEY state=idle");
-    idle_for(260, 0);
-    idle_for(20, 1);
-    idle_for(180, 0);
-    assert(KeyCheck_Busy());
-    idle_for(130, 1);
-    idle_for(120, 0);
-    assert(!KeyCheck_Busy() && KeyCheck_Verified() == 0);
     sprintf(line,"cfg save %lu 0 2\n",hash);
     command(line,"reason=profile_unmeasured");
     sprintf(line,"cfg save %lu 0 0\n",hash);
     command(line,"state=saved");
-    boot_as(true,0);
+    boot_as(true);
     command("cfg get folded_rotate\n", "value=55");
     command("cfg info\n","applied=1");
     assert(!FixedStart_Busy() && !RaceApp_Locked());
@@ -210,78 +183,56 @@ static void check_boot_modes(void)
     encoder[5] = 71025;
     encoder[6] = -11234;
     encoder[7] = 634;
-    boot_as(true,0);
+    boot_as(true);
     command("manual f 10\n","ERR DATUM reason=busy");
-    idle_for(2600,0);
+    idle_for(2600);
     assert(!FixedStart_Busy() && !RaceApp_Locked());
     /* 只认标记，不进入比赛。确认三轴定位功能也可由上位机单独触发。 */
     sprintf(line,"cfg datum %lu\n",hash);
     command(line,"state=checking");
-    idle_for(600,0);
+    idle_for(600);
     assert(!FixedStart_Busy() && !RaceApp_Locked());
     sprintf(line,"cfg save %lu 8191 2\n",hash);
-    command(line,"reason=key_unverified");
-    command("cfg key 0\n","KEY state=idle");
-    idle_for(260, 0);
-    idle_for(120, 1);
-    idle_for(120, 0);
     command(line,"boot=2");
     before = MockFlash_Writes();
-    boot_as(false,0);
-    idle_for(2100,0);
-    assert(!FixedStart_Busy() && !RaceApp_Locked());
-    boot_as(true,1);
-    idle_for(2300,0);
-    assert(!FixedStart_Busy() && !RaceApp_Locked());
-    boot_as(true,0);
-    idle_for(300,0);
-    idle_for(100,1);
+    boot_as(false);
+    idle_for(2100);
     assert(!FixedStart_Busy() && !RaceApp_Locked());
     /* 读两遍时 6 轴漂移，不可部分生效。 */
-    boot_as(true,0);
-    idle_for(1640,0);
+    boot_as(true);
+    idle_for(1640);
     encoder[6] += 4096;
-    idle_for(1200,0);
+    idle_for(1200);
     assert(!FixedStart_Busy() && !RaceApp_Locked());
     command("cfg info\n", "lastdatum=axis_moving lastaxis=6");
-    boot_as(true,0);
-    idle_for(3400,0);
+    boot_as(true);
+    idle_for(3400);
     assert(RaceApp_Locked() && RaceApp_Standby()==1U);
     command("race status\n","zone=1 boot=1");
     command("cfg save 0 0 0\n","ERR PARAM");
-    idle_for(4100,1);
+    command("stop\n","RACE stopping");
+    idle_for(50);
     assert(!RaceApp_Locked() && !RaceApp_Standby());
-    /* 正常开机后等待屏就绪。在未就绪时点按不会记住一个待发的启动请求。 */
-    simulated_zone = 2;
+    /* 屏不就绪时拒绝同一个启动编号。屏恢复后仍须重新点击。 */
     bad_screen = true;
-    boot_as(true,0);
-    idle_for(3000,0);
+    boot_as(true);
+    idle_for(3000);
     assert(RaceApp_Locked() && RaceApp_Standby()==3U);
-    idle_for(150,1);
-    idle_for(50,0);
+    command("race status\n","state=armed stage=check ready=0");
+    const char *ticket = strstr((char *)bytes,"ticket=");
+    assert(ticket);
+    sprintf(line,"race go %lu %lu\n",hash,strtoul(ticket+7,NULL,10));
+    command(line,"reason=host_not_ready");
     bad_screen = false;
-    idle_for(2700,0);
+    idle_for(2700);
     assert(RaceApp_Locked() && RaceApp_Standby()==1U);
-    /* 抖动与 0.8~1.5 s 之间的误按都不能发车。 */
-    idle_for(10,1);
-    idle_for(100,0);
-    idle_for(950,1);
-    idle_for(60,0);
-    assert(RaceApp_Standby()==1U);
-    idle_for(1840,1);
-    idle_for(100,0);
-    assert(RaceApp_Standby()==2U);
-    command("race status\n","zone=2 boot=1");
-    idle_for(110,1);
-    keys = 0;
-    for (i=0; i<60; ++i) vehicle_tick();
-    assert(RaceApp_Locked() && !RaceApp_Standby());
+    start_race_host(hash);
     for (i=0; i<180100 && RaceApp_Locked(); ++i) vehicle_tick();
     assert(!RaceApp_Locked());
     command("race status\n","state=done");
-    assert(strstr((char *)bytes,"pick=12 put=12") && strstr((char *)bytes,"x=2250 y=150"));
+    assert(strstr((char *)bytes,"pick=12 put=12") && strstr((char *)bytes,"x=2250 y=2250"));
     command("cfg get zone\n","value=1");
     assert(before == MockFlash_Writes());
     wire_delay = false;
-    puts("PASS cold boot: restore, datum, nonzero folded offset, KEY cancel/soft reset, drift, delayed display, single KEY, zone 2, 12+12");
+    puts("PASS cold boot: restore, datum, nonzero folded offset, host cancel, soft reset, drift, delayed display, explicit host start, 12+12");
 }

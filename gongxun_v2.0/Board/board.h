@@ -20,7 +20,4 @@ void Board_SetLed(bool on);
 void Board_FaultSave(const uint32_t words[4]);
 bool Board_FaultLoad(uint32_t words[4]);
 void Board_FaultClear(void);
-/* KEY 单键。返回 1 为按下。RST 只复位，绝不作为输入。 */
-void Board_KeyInput(unsigned input);
-uint8_t Board_ReadKeys(void);
 #endif

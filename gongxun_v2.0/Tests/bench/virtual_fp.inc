@@ -1,4 +1,4 @@
-/* 运行实际的命令、串口 IRQ、控制器、机械轴、按键和 FP 应答，外设使用原台架。 */
+/* 运行实际的命令、串口 IRQ、控制器、机械轴、上位机命令和 FP 应答，外设使用原台架。 */
 #include "fp_app.h"
 #include "fp_wire.h"
 static FpFrame location, feedback;
@@ -26,14 +26,27 @@ static void send_fp(unsigned type, unsigned a, unsigned b, unsigned c, unsigned 
     inject(PORT_PI, frame, sizeof(frame));
 }
 
-static void peer_wait(unsigned ms, uint8_t pressed)
+static void peer_wait(unsigned ms)
 {
     unsigned i;
-    keys = pressed;
     for (i=0; i<ms; ++i) {
         if (!(i%100)) send_fp(3,0,0,0,0);
         vehicle_tick();
     }
+}
+
+static void start_fp_host(unsigned long hash)
+{
+    char cmd[80];
+    command("fp status\n","ready=1");
+    const char *field=strstr((char *)bytes,"ticket=");
+    assert(field);
+    fp_host_ticket=strtoul(field+7,NULL,10);
+    fp_host_hash=hash;
+    sprintf(cmd,"fp go %lu %lu\n",hash,fp_host_ticket+1);
+    command(cmd,"reason=host_not_ready");
+    sprintf(cmd,"fp go %lu %lu\n",hash,fp_host_ticket);
+    command(cmd,"");
 }
 
 static void check_fp_vehicle(void)
@@ -46,13 +59,13 @@ static void check_fp_vehicle(void)
     MockFlash_Reset();
     wire_delay = full_timing = true;
     display_port = PORT_SCREEN;
-    boot_as(false,0);
+    boot_as(false);
     RaceConfig_Default(&cfg);
     cfg.travel_rpm=100;
     for (i=0;i<3;++i) cfg.axis[i].rpm=200;
     hash=(unsigned long)RaceConfig_Hash(&cfg);
     assert(!Profile_Save(&cfg,8191,BOOT_MATCH));
-    boot_as(false,0);
+    boot_as(false);
     drain(PORT_PI);
     binary_peer=read_fp_vehicle;
     command("fp listen\n","");
@@ -76,15 +89,15 @@ static void check_fp_vehicle(void)
     command("fp ready 2250 150 0 0\n","ERR FP reason=args");
     sprintf(cmd,"cfg datum %lu\n",hash);
     command(cmd,"state=checking");
-    idle_for(800,0);
+    idle_for(800);
     assert(!FixedStart_Busy() && !FixedStart_Failed());
     sprintf(cmd,"fp ready 500 600 0 %lu\n",hash);
     command(cmd,"");
     vehicle_tick();
-    peer_wait(390,0);
+    peer_wait(390);
     assert(!location.flags && !feedback.flags && !Servo_Busy());
-    peer_wait(120,1);
-    peer_wait(1400,0);
+    start_fp_host(hash);
+    peer_wait(1400);
     if (feedback.flags!=3) { command("fp status\n","FP "); fprintf(stderr,"%s",bytes); }
     assert(feedback.flags==3 && location.flags==1 && location.a==500 && location.b==600);
     initial=tick;
@@ -102,7 +115,7 @@ static void check_fp_vehicle(void)
     assert(drove && reached && feedback.flags==3 && location.a>=688 && location.a<=712);
     printf("PASS FP3 real bus, virtual encoders: x=%u y=%u in %lu ms\n",
            location.a,location.b,(unsigned long)(tick-initial));
-    peer_wait(550,0);
+    peer_wait(550);
     for (i=0;i<30000;++i) {
         if (!(i%100)) send_fp(4,2,1,257,1);
         vehicle_tick();
@@ -114,15 +127,16 @@ static void check_fp_vehicle(void)
     send_fp(4,2,1,257,1);
     for(i=0;i<80;++i) vehicle_tick();
     assert(motor_moves==initial);
-    peer_wait(300,0);
+    peer_wait(300);
     command("fp finish\n","reason=not_finished");
     for(i=0;i<400;++i) vehicle_tick();
     assert(!FpApp_Busy() && (feedback.flags&4) && !location.flags);
     command("fp status\n","error=fp_lost");
     command("pwm off\n","PWM off");
+    fp_host_ticket=0;
     binary_peer=NULL;
     wire_delay=false;
-    puts("PASS FP monitor no motion, KEY, initial pose, actual arm driver, step replay and dropout");
+    puts("PASS FP monitor no motion, host start, initial pose, actual arm driver, step replay and dropout");
 }
 
 static void check_fp_drive_only(void)
@@ -137,7 +151,7 @@ static void check_fp_drive_only(void)
     RaceConfig_Default(&cfg);
     cfg.travel_rpm = 100;
     assert(!Profile_Save(&cfg,8191,BOOT_MATCH));
-    boot_as(false,0);
+    boot_as(false);
     drain(PORT_PI);
     binary_peer=read_fp_vehicle;
     hash=(unsigned long)RaceConfig_Hash(&cfg);
@@ -151,7 +165,7 @@ static void check_fp_drive_only(void)
     assert(Servo_Hold(PWM_CN2,1500));
     sprintf(cmd,"fp drivecheck 500 600 0 %lu 5\n",hash);
     command(cmd,"");
-    peer_wait(200,0);
+    peer_wait(200);
     command("fp status\n","test_rpm=5");
     command("fp stop\n","");
     vehicle_tick();
@@ -159,10 +173,10 @@ static void check_fp_drive_only(void)
     command("pwm off\n","PWM off");
     sprintf(cmd,"fp drivecheck 500 600 0 %lu 200\n",hash);
     command(cmd,"");
-    peer_wait(300,0);
+    peer_wait(300);
     assert(FpApp_Busy() && feedback.flags==16 && !location.flags);
-    peer_wait(120,1);
-    peer_wait(1100,0);
+    start_fp_host(hash);
+    peer_wait(1100);
     assert(feedback.flags==19 && location.flags==1);
     assert(!Servo_Busy() && motor_moves==arm_moves);
     for (i=0;i<1900;++i) {
@@ -178,7 +192,16 @@ static void check_fp_drive_only(void)
     assert(!FpApp_Busy() && (feedback.flags&4) && !location.flags && !Servo_Busy());
     assert(motor_moves==arm_moves);
     command("fp status\n","error=fp_test_arm");
+    command(cmd,"");
+    peer_wait(350);
+    start_fp_host(hash);
+    peer_wait(500);
+    assert(FpApp_Busy() && location.flags==1);
+    fp_host_ticket=0;
+    peer_wait(1100);
+    assert(!FpApp_Busy() && !location.flags && MotorBus_Idle());
+    command("fp status\n","error=host_lost");
     binary_peer=NULL;
     wire_delay=false;
-    puts("PASS independent FP drive check: KEY, 5–200 RPM, radar hold, no arm, reject FP4");
+    puts("PASS independent FP drive check: host start, 5–200 RPM, radar hold, no arm, reject FP4");
 }

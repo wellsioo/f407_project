@@ -8,24 +8,20 @@ namespace Gongxun.Host
         public bool Known, Recovered;
         public uint Generation, Hash;
         public int Mode, Mask;
-        public int VerifiedInput = -1;
         internal const int TeachMarks = 3;
         internal static readonly string[] Modes = { "只恢复参数", "恢复参数并认标记",
-            "认标记并整场待赛", "示教范围并认标记" };
+            "认标记并等待上位机启动", "示教范围并认标记" };
 
         public void Reset()
         {
             Known = Recovered = false;
             Generation = Hash = 0;
             Mode = Mask = 0;
-            VerifiedInput = -1;
         }
 
         public void Read(Frame header)
         {
-            int key;
             Reset();
-            if (int.TryParse(header.Get("keyok"), out key) && key >= 0 && key <= 2) VerifiedInput = key;
             Known = uint.TryParse(header.Get("gen"), out Generation) &&
                     uint.TryParse(header.Get("saved"), out Hash) &&
                     int.TryParse(header.Get("mask"), out Mask) && Mask >= 0 && Mask < 16384 &&

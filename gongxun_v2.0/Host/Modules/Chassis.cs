@@ -236,11 +236,11 @@ namespace Gongxun.Host
             bool lockMove = lockHeading.IsChecked == true && direction!="ccw" && direction!="cw";
             bool path = lockMove && lineXY.IsChecked==true;
             string feedback = lockMove ? " lock" : " live";
-            if (direction!="ccw" && direction!="cw" && Experimental && (!path || mounting.SelectedIndex<1)) {
+            if (direction!="ccw" && direction!="cw" && positionMode.SelectedIndex==PositionModes.Inertial && mounting.SelectedIndex<1) {
                 Note.Text = "请先按 JY901S 上的 +X 箭头选择安装方向。";
                 return null;
             }
-            if (path) feedback = " "+ModeCodes[positionMode.SelectedIndex]+" "+mounting.SelectedIndex;
+            if (path) feedback = " "+PositionModes.Codes[positionMode.SelectedIndex]+" "+mounting.SelectedIndex;
             if (fixedAngle || lockMove) {
                 monitor.IsChecked = true;
                 if (!navReady || lastNav<0) {
@@ -353,6 +353,7 @@ namespace Gongxun.Host
             trialKey = freePeak = lockedPeak = null;
             monitor.IsChecked = lockHeading.IsChecked = false;
             lastNav = -1;
+            nav.ToolTip = null;
             nav.Text = "待接收航向与角速度";
             ShowComparison(null);
             xyStatus.Text = "";
@@ -371,6 +372,7 @@ namespace Gongxun.Host
                 lastNav = -1;
                 navReady = false;
                 nav.Foreground = UI.Gold;
+                nav.ToolTip = null;
                 nav.Text = "航向显示已过期";
                 xyStatus.Text = "";
             }
@@ -423,7 +425,7 @@ namespace Gongxun.Host
                 if (frame.Get("maxcross")=="-1") return "    XY 等待四轮位置";
                 bool lateral = frame.Get("lateral")!="0";
                 string axis = lateral ? "X" : "Y";
-                return "    "+SourceName(frame)+" X "+frame.Get(lateral?"cross":"along")+" / Y "+
+                return "    "+(frame.Get("loc")=="enc" || frame.Get("loc")=="—" ? "轮算" : PositionModes.Label(frame.Get("loc")))+" X "+frame.Get(lateral?"cross":"along")+" / Y "+
                     frame.Get(lateral?"along":"cross")+" mm    最大 |"+axis+"| "+
                     frame.Get("maxcross")+" mm    "+axis+" 修正 "+frame.Scaled("trim",1000," RPM");
             }
@@ -451,7 +453,14 @@ namespace Gongxun.Host
                 Note.Text = "主控中止动作    "+result.Text;
                 return;
             }
+            if (frame.Type=="KF") {
+                nav.ToolTip = "本段 EKF    X "+frame.Get("x")+" mm    Y "+frame.Get("y")+" mm    航向 "+
+                    frame.Scaled("yaw_md",1000,"°")+"    IMU "+frame.Scaled("imu_md",1000,"°")+
+                    "\n四轮整帧 "+frame.Get("frames");
+                return;
+            }
             if (frame.Type=="NAV") {
+                nav.ToolTip = null;
                 lastNav = now;
                 navReady = frame.Get("ok")=="1";
                 xyStatus.Text = frame.Word(1)=="idle" && held==null && frame.Get("xy")!="—"
@@ -496,7 +505,7 @@ namespace Gongxun.Host
                         fitInfo.BringIntoView();
                     }
                 }
-                result.Text = (frame.Get("loc")=="—" ? "" : SourceName(frame))+"定距完成    目标 "+frame.Get("goal")+" mm    已走 "+frame.Get("delta")+
+                result.Text = (frame.Get("loc")=="—" ? "" : PositionModes.Label(frame.Get("loc")))+"定距完成    目标 "+frame.Get("goal")+" mm    已走 "+frame.Get("delta")+
                     " mm    到位误差 "+frame.Get("err")+" mm"+CrossTrack(frame);
                 Note.Text = "定距已到达目标并停车。";
             } else if (frame.Type=="STOP" && frame.Word(1)=="frames" && !Note.Text.StartsWith("主控中止")) {

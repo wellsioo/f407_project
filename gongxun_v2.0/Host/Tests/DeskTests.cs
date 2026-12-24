@@ -111,6 +111,10 @@ namespace Gongxun.Host
             page.Receive(new Frame("NAV move ok=1 goal=500 delta=120 err=380 out=0 line=1 cross=-20 maxcross=25 along=-120 trim=4200 i_mrpm=500"),1700);
             Check(Child<TextBlock>(page.View,b=>b.Text.Contains("轮算 X -20 / Y -120") && b.Text.Contains("X 修正 4.2 RPM"))!=null,"signed wheel estimate");
             Check(Child<TextBlock>(page.View,b=>b.Text.Contains("积分修正 0.5 RPM"))!=null,"integral telemetry");
+            page.Receive(new Frame("KF frames=6 x=-20 y=-120 yaw_md=-350 imu_md=-340 wheel_md=-500"),1701);
+            Check(Child<TextBlock>(page.View,b=>b.ToolTip is string &&
+                  ((string)b.ToolTip).Contains("X -20 mm") && ((string)b.ToolTip).Contains("四轮整帧 6"))!=null,
+                  "EKF diagnostic frame");
             var mode=Child<ComboBox>(page.View,b=>b.Items.Contains("纯 IMU 定位"));
             var mount=Child<ComboBox>(page.View,b=>b.Items.Contains("朝车右"));
             sent.Clear();
@@ -119,7 +123,7 @@ namespace Gongxun.Host
             mount.SelectedIndex=2;
             Check(page.MotionCommand("l",false,true)=="locmove l 1000 60 imu 2","IMU distance command");
             mode.SelectedIndex=2;
-            Check(page.MotionCommand("f",false,false)=="locmanual f 20 fuse 2","fusion manual command");
+            Check(page.MotionCommand("f",false,false)=="locmanual f 20 kf 2","Kalman manual command");
             Check(page.MotionCommand("ccw",true,false)=="turn ccw 30 25","turn unaffected");
             mode.SelectedIndex=0;
             Check(page.MotionCommand("r",false,true)=="locmove r 1000 60 enc 2" && sent.Count==0,"encoder switch does not start motors");
@@ -131,14 +135,14 @@ namespace Gongxun.Host
             Check(HasReadout(page.View,"相对本次起点    编码器 X 4 mm    Y -1430 mm\nIMU    X 364 mm    Y -1420 mm"),"live independent displacement");
             page.Receive(new Frame("DXY last ex=5 ey=-3001 xy=gap"),1722);
             Check(HasReadout(page.View,"末次相对位移    编码器 X 5 mm    Y -3001 mm\nIMU    采样中断或校验错误"),"encoder position survives IMU loss");
-            page.Receive(new Frame("NAV move ok=1 line=1 lateral=0 along=300 cross=7 maxcross=8 trim=-1000 loc=fuse"),1720);
-            Check(Child<TextBlock>(page.View,b=>b.Text.Contains("融合 X 300 / Y 7") && b.Text.Contains("Y 修正 -1 RPM"))!=null,"front travel corrects Y");
+            page.Receive(new Frame("NAV move ok=1 line=1 lateral=0 along=300 cross=7 maxcross=8 trim=-1000 loc=kf"),1720);
+            Check(Child<TextBlock>(page.View,b=>b.Text.Contains("航向卡尔曼 X 300 / Y 7") && b.Text.Contains("Y 修正 -1 RPM"))!=null,"front travel corrects Y");
             string done="MOVE done goal=500 rpm=60 line=1 maxcross=23 delta=501 wheel=480 wcross=12 loc=";
             page.Receive(new Frame(done+"imu dir=l"),1800);
             Check(Child<TextBlock>(page.View,b=>b.Text.Contains("轮算 (12, 480)"))!=null,"independent wheel reference");
             gain("along_imu").Text="470";
             gain("cross_imu").Text="-40";
-            page.Receive(new Frame(done+"fuse dir=l"),1900);
+            page.Receive(new Frame(done+"kf dir=l"),1900);
             Check(Child<TextBlock>(page.View,b=>b.Text=="终点误差 50 mm")!=null,"compare ground truth across modes");
             page.Receive(new Frame(done+"enc dir=r"),2000);
             Check(!gain("along_imu").IsEnabled && gain("along_imu").Text=="" && gain("along_enc").IsEnabled,"reset on direction change");
@@ -537,12 +541,6 @@ namespace Gongxun.Host
             var pose = Child<ComboBox>(page.View,b=>b.Items.Contains("加工 1"));
             pose.SelectedIndex = 6;
             Check(group.Text == "粗加工工位","selected point changes displayed group");
-            Click(Child<Button>(d.Pages[10].View,b=>(string)b.Content=="KEY 自检"));
-            WaitUntil(d,()=>fake.Writes.Contains("cfg key 0\r\n"));
-            fake.Input.Enqueue("KEY state=idle input=0\r\nKEY state=press input=0\r\n");
-            WaitUntil(d,()=>HasReadout(page.View,"现在按下 KEY 并保持，看到松开提示再放手。"));
-            fake.Input.Enqueue("KEY state=release input=0\r\nKEY state=passed input=0\r\n");
-            WaitUntil(d,()=>HasReadout(page.View,"KEY 自检通过。当前输入可用于待赛，未发出运动指令。"));
             ActionButton(d,"下发整表");
             WaitUntil(d,()=>fake.Writes.Contains("cfg begin\r\n"));
             Check(!d.Send("manual f 20") && !d.Send("cfg set zone 2"),"sync blocks other commands");
@@ -582,20 +580,23 @@ namespace Gongxun.Host
             fake.Input.Enqueue(sample.Replace("state=running","state=done"));
             WaitUntil(d,()=>Child<Button>(d.Pages[9].View,b=>(string)b.Content=="整场准备").IsEnabled);
             var chassis = Child<Button>(d.Pages[9].View,b=>(string)b.Content=="空场底盘准备");
-            var go = Child<Button>(d.Pages[9].View,b=>(string)b.Content=="上位机发车");
+            var go = Child<Button>(d.Pages[9].View,b=>(string)b.Content=="上位机启动");
             Check(chassis.IsEnabled,"real chassis test entry");
-            Check(!d.Send("race chassis "+profile.Hash),"reject legacy KEY preparation");
+            Check(!d.Send("race chassis "+profile.Hash),"reject legacy preparation");
             Check(!go.IsEnabled && !d.Send("race go "+profile.Hash+" 2"),"no unarmed start");
             fake.Input.Enqueue("RACE mode=chassis state=armed stage=check ready=1 pi=0 imu=1 release=1 screen=off error=- zone=2 boot=0\r\n");
-            WaitUntil(d,()=>!chassis.IsEnabled && !go.IsEnabled && HasReadout(d.Pages[9].View,"本轮 2 区    请更新主控固件，当前版本不支持上位机发车"));
+            WaitUntil(d,()=>!chassis.IsEnabled && !go.IsEnabled && HasReadout(d.Pages[9].View,"本轮 2 区    请更新主控固件，当前版本不支持上位机启动"));
             string armed="RACE mode=chassis state=armed stage=check ready=1 pi=0 imu=1 screen=off error=- zone=1 hash="+profile.Hash+" ticket=17\r\n";
             fake.Input.Enqueue(armed);
             WaitUntil(d,()=>!go.IsEnabled && HasReadout(d.Pages[9].View,"本轮 1 区    请更新主控固件，当前版本不支持左侧对站"));
             armed=armed.Replace("ticket=17","face=left ticket=17");
+            fake.Input.Enqueue(armed);
+            WaitUntil(d,()=>!go.IsEnabled && HasReadout(d.Pages[9].View,"本轮 1 区    请更新主控固件，当前版本不支持切换控制方式"));
+            armed=armed.Replace("ticket=17","setup=pose-60-30-3-0 ticket=17");
             fake.Input.Enqueue(armed.Replace("ready=1","ready=0").Replace("imu=1","imu=0"));
             WaitUntil(d,()=>!go.IsEnabled && HasReadout(d.Pages[9].View,"本轮 1 区    等待 IMU 在线"));
             fake.Input.Enqueue(armed);
-            WaitUntil(d,()=>go.IsEnabled && HasReadout(d.Pages[9].View,"本轮 1 区    IMU 在线，清空车道后点“上位机发车”"));
+            WaitUntil(d,()=>go.IsEnabled && HasReadout(d.Pages[9].View,"本轮 1 区    IMU 在线，清空车道后点“上位机启动”"));
             Check(!fake.Writes.Any(x=>x.StartsWith("race go ")),"prepare cannot launch");
             Click(go);
             Check(!go.IsEnabled,"no repeated launch");
@@ -621,13 +622,27 @@ namespace Gongxun.Host
             profile.BenchHash=profile.Hash;
             var routePage=new RacePage(s=>{requests.Add(s);return true;},()=>true,profile,s=>{},()=>100L);
             var prepareLeg=Child<Button>(routePage.View,b=>(string)b.Content=="分段准备");
-            var launchLeg=Child<Button>(routePage.View,b=>(string)b.Content=="上位机发车");
-            Child<ComboBox>(routePage.View,b=>(string)b.Tag=="segmentMode").SelectedIndex=1;
+            var launchLeg=Child<Button>(routePage.View,b=>(string)b.Content=="上位机启动");
+            var segmentMode=Child<ComboBox>(routePage.View,b=>(string)b.Tag=="segmentMode");
+            Check(segmentMode.SelectedIndex==PositionModes.Kalman && !segmentMode.Items.Contains("融合定位"),"Kalman segment default");
+            Click(prepareLeg);
+            Check(requests.Single()=="race segment "+profile.Hash+" 1 3 60 3 0 0 pose 30","Kalman segment without IMU XY mount");
+            routePage.Receive(new Frame(armed.Trim().Replace("pose-60-30-3-0","pose-60-30-2-0")+" leg=1-3-60-2-0-0"),100);
+            Check(!launchLeg.IsEnabled,"old fused firmware cannot launch the Kalman selection");
+            routePage.Receive(new Frame(armed.Trim()+" leg=1-3-60-3-0-0"),100);
+            Check(launchLeg.IsEnabled,"matched Kalman segment arms");
+            routePage.Receive(new Frame("RACE mode=chassis state=done stage=finish ctl=pose src=3 px=2125 py=1200 gx=2125 gy=1200"),100);
+            Check(Child<TextBlock>(routePage.View,b=>b.Text.Contains("坐标闭环 · 航向卡尔曼"))!=null,"Kalman control readout");
+            requests.Clear();
+            segmentMode.SelectedIndex=PositionModes.Inertial;
             Click(prepareLeg);
             Check(requests.Count==0,"require IMU mounting");
             Child<ComboBox>(routePage.View,b=>(string)b.Tag=="segmentMount").SelectedIndex=1;
             Click(prepareLeg);
-            Check(requests.Single()=="race segment "+profile.Hash+" 1 3 60 1 1 0","segment preparation");
+            Check(requests.Single()=="race segment "+profile.Hash+" 1 3 60 1 1 0 pose 30","segment preparation");
+            armed=armed.Replace("pose-60-30-3-0","pose-60-30-1-1");
+            routePage.Receive(new Frame(armed.Trim().Replace("pose-60","line-60")+" leg=1-3-60-1-1-0"),100);
+            Check(!launchLeg.IsEnabled,"reject wrong controller");
             routePage.Receive(new Frame(armed.Trim()+" leg=1-3-60-2-1-0"),100);
             Check(!launchLeg.IsEnabled,"reject stale route");
             routePage.Receive(new Frame(armed.Trim()+" leg=1-3-60-1-1-0"),100);
@@ -646,6 +661,21 @@ namespace Gongxun.Host
             Child<ComboBox>(routePage.View,b=>(string)b.Tag=="segmentFrom").SelectedIndex=4;
             Child<ComboBox>(routePage.View,b=>(string)b.Tag=="segmentTo").SelectedIndex=5;
             Check(routePage.SegmentLabel().Contains("车头← −X") && routePage.SegmentLabel().Contains("车头↑ +Y"),"dock orientation prompt");
+            routePage.Receive(new Frame("RACE mode=chassis state=done stage=finish ex=2140 ey=1197 ctl=pose src=1 px=2122 py=1201 gx=2125 gy=1200"),105);
+            Check(Child<TextBlock>(routePage.View,b=>b.Text.Contains("误差 ΔX 3 / ΔY -1 mm"))!=null,"field pose residual");
+            Child<ComboBox>(routePage.View,b=>(string)b.Tag=="chassisControl").SelectedIndex=1;
+            Child<TextBox>(routePage.View,b=>(string)b.Tag=="turnRpm").Text="45";
+            Click(Child<Button>(routePage.View,b=>(string)b.Content=="空场底盘准备"));
+            Check(requests.Last()=="race chassis "+profile.Hash+" pc 60 1 1 line 45","full route control selection");
+            profile.BoardHash=profile.Hash;
+            routePage.Receive(new Frame("RACE mode=trial state=armed stage=check ready=1 pi=1 imu=1 screen=ok zone=1 hash="+profile.Hash+" ticket=25"),108);
+            Check(launchLeg.IsEnabled,"Q/R single starts from host");
+            Click(launchLeg);
+            Check(requests.Last()=="race go "+profile.Hash+" 25","Q/R single host go");
+            routePage.Receive(new Frame("RACE mode=trial state=running stage=put_process x=1200 y=350"),109);
+            routePage.Tick(350);
+            Check(requests.Contains("race beat 25"),"Q/R single host beat");
+            routePage.Stop();
             System.Console.WriteLine("PASS WPF segment mode, IMU mount, ticket, motion and arrival feedback");
             Click(Child<Button>(d.Pages[9].View,b=>(string)b.Content=="整场准备"));
             Check(!d.Send("race ready "+profile.Hash) && !d.Send("race trial 22 "+code+" "+profile.Hash),
@@ -664,6 +694,49 @@ namespace Gongxun.Host
             fake.Input.Enqueue("BOOT GONGXUN v2.0\r\n");
             WaitUntil(d,()=>!test.IsEnabled);
             System.Console.WriteLine("PASS WPF mock serial: profile, screen, rehearsal, interlocks and reboot");
+        }
+
+        private static void TestProcessDropUi(Desk d)
+        {
+            var profile=new RaceProfile();
+            profile["axis[0].max"].Value=6400;
+            profile["axis[1].min"].Value=-12000;
+            profile["pose[1].rotate"].Value=50;
+            profile["pose[1].lift"].Value=-1000;
+            profile["pose[1].reach"].Value=3662;
+            profile["pose[5].rotate"].Value=5014;
+            profile["pose[5].lift"].Value=-11300;
+            profile["pose[5].reach"].Value=1140;
+            profile.BenchHash=profile.Hash;
+            var requests=new List<string>();
+            var page=new ProcessDropPage(s=>{requests.Add(s);return true;},()=>true,profile);
+            var begin=Child<Button>(page.View,b=>(string)b.Content=="核对起始姿态");
+            var view=Child<Button>(page.View,b=>(string)b.Content=="1 空爪到环上方");
+            var align=Child<Button>(page.View,b=>(string)b.Content=="2 看环纠偏");
+            Check(!begin.IsEnabled && !view.IsEnabled,"before fold confirmation");
+            Child<CheckBox>(page.View,b=>true).IsChecked=true;
+            Click(begin);
+            Check(requests.Single()=="drop begin "+profile.Hash+" 1 2 1 10 50 -1000 3662 5014 -11300 1140",
+                "slot 1 to ring 2 and both calibrated poses");
+            page.Receive(new Frame("DROP state=working id=91 step=0 next=0 phase=wheels"),10);
+            page.Receive(new Frame("DROP state=ready id=91 step=0 next=1"),30);
+            Check(view.IsEnabled && !align.IsEnabled,"only next stage enabled");
+            Click(view);
+            Check(requests.Last()=="drop step 91 1","single explicit step");
+            page.Receive(new Frame("DROP state=ready id=91 step=0 next=1"),32);
+            Check(!view.IsEnabled && !align.IsEnabled,"stale ready cannot advance");
+            page.Receive(new Frame("DROP state=ready id=91 step=1 next=2 mask=7 t5=5014 p5=5013 t6=0 p6=0 t7=1140 p7=1140"),40);
+            Check(align.IsEnabled && !view.IsEnabled,"waiting for align click");
+            Check(Child<TextBlock>(page.View,b=>b.Text.Contains("5轴 5014 / 5013"))!=null,"target and encoder feedback");
+            page.Tick(50);
+            Check(requests.Contains("drop beat 91") && !requests.Contains("drop step 91 2"),"heartbeat cannot advance");
+            page.Stop();
+            Check(requests.Last()=="drop stop" && !align.IsEnabled,"explicit stop");
+            d.ShowPage(14);
+            Check(!d.Send("drop step 91 2"),"block raw movement entry");
+            Click(Child<Button>(d.Pages[14].View,b=>(string)b.Content=="载入标定值"));
+            Render(d,"process-drop");
+            System.Console.WriteLine("PASS WPF process drop: calibrated points, explicit sequence, feedback and stop");
         }
 
         private static void TestPiUi(Desk d, LinkTests.Fake fake)
@@ -742,6 +815,31 @@ namespace Gongxun.Host
             Check(!finish.IsEnabled && HasReadout(page.View,"回报过期"),"queued stale packet");
             d.Accept(DateTime.Now,"RX",FpTests.Terminal);
             Check(fake.Writes.Count==before+1,"never auto-finish");
+            var profile=new RaceProfile();
+            profile.BoardHash=profile.Hash;
+            var board=new BoardProfile();
+            var writes=new List<string>();
+            FpPage remote=null;
+            long now=1000;
+            remote=new FpPage(line=>{
+                var f=new Frame(line);
+                Check(remote.Problem(f)==null,"FP remote command guard");
+                writes.Add(line);
+                remote.Sent(f);
+                return true;
+            },()=>true,()=>now,profile,board);
+            var go=Child<Button>(remote.View,b=>(string)b.Content=="上位机启动");
+            string wait=FpTests.Listen.Replace("state=listen","state=wait").Replace("permit=1","permit=0");
+            remote.Receive(new Frame(wait),now);
+            Check(!go.IsEnabled,"old FP status has no host ticket");
+            remote.Receive(new Frame(wait+" ready=1 hash="+profile.Hash+" ticket=91"),now);
+            Check(go.IsEnabled,"FP waits for host go when ready");
+            Click(go);
+            Check(writes.Single()=="fp go "+profile.Hash+" 91","FP uses current ticket");
+            remote.Tick(now+=150);
+            Check(writes.Last()=="fp beat "+profile.Hash+" 91","FP renews host lease");
+            remote.LeaveRun();
+            Check(writes.Last()=="fp stop","FP requests stop on page exit");
             System.Console.WriteLine("PASS FP WPF mock: listen, waypoint, arm, page switch, stop, stale and terminal guard");
         }
 
@@ -818,7 +916,7 @@ namespace Gongxun.Host
         private static void TestSerialUi()
         {
             var fake=new LinkTests.Fake();
-            fake.Input.Enqueue("GONGXUN v2.0 BENCH tick_ms=1314 clock=PLL sys=168000000 keys=1\r\nAL");
+            fake.Input.Enqueue("GONGXUN v2.0 BENCH tick_ms=1314 clock=PLL sys=168000000 reset_csr=0C000000\r\nAL");
             fake.Input.Enqueue("IVE 1421\r\n");
             string portName=null;
             int rate=0;
@@ -873,7 +971,7 @@ namespace Gongxun.Host
             fake.Input.Enqueue("SIGNS FL FR RL RR +-+- RAM only\r\n");
             WaitUntil(d,()=>Has(d,"SIGNS FL FR RL RR +-+- RAM only"));
             Check(!fake.Writes.Any(s=>s.StartsWith("manual ")), "applying polarity must not move motors");
-            Check(!d.Send("locmove l 500 60 imu 2") && !d.Send("locmanual f 60 fuse 1"),"location tests require hold");
+            Check(!d.Send("locmove l 500 60 imu 2") && !d.Send("locmanual f 60 kf 0"),"location tests require hold");
             fake.Input.Enqueue("WHEEL id=3 rpm=-24\r\nWHEEL id=4 pos=-123\r\n");
             WaitUntil(d,()=>HasReadout(d.Pages[6].View,"转速 -24 RPM") &&
                             HasReadout(d.Pages[6].View,"位置 -123"));
@@ -926,6 +1024,7 @@ namespace Gongxun.Host
             WaitUntil(d,()=>HasReadout(d.Pages[2].View,"5 秒漂移 0.06°    峰峰值 0.12°    角速度峰值 1.05°/s    角度 / 角速度 100 / 100 Hz    校验错误 0"));
             TestArm(d,fake);
             TestRaceUi(d,fake);
+            TestProcessDropUi(d);
             TestPiUi(d,fake);
             TestFpUi(d,fake);
             fake.Removed=true;
@@ -943,6 +1042,15 @@ namespace Gongxun.Host
             {
                 capture=args.Contains("snapshots");
                 TestProtocol();
+                if (args.Contains("chassis")) {
+                    var hardware = new Application {ShutdownMode=ShutdownMode.OnExplicitShutdown};
+                    SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(hardware.Dispatcher));
+                    TestWheelEncoder();
+                    TestChassisPidXY();
+                    FieldMapTests.Run();
+                    hardware.Shutdown();
+                    return 0;
+                }
                 PiTests.Run();
                 FpTests.Run();
                 RaceTests.Run(Folder);
@@ -953,6 +1061,7 @@ namespace Gongxun.Host
                 TestServoTuning();
                 TestWheelEncoder();
                 TestChassisPidXY();
+                FieldMapTests.Run();
                 TestSurvey();
                 TestSerialUi();
                 System.Console.WriteLine("PASS mock COM42 -> SerialLink -> WPF open, split frame, command and unplug");

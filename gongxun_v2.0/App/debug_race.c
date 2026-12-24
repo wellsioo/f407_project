@@ -1,11 +1,11 @@
 #include "debug_race.h"
 #include "arm_fold.h"
+#include "process_test.h"
 #include "pi_diag.h"
 #include "fp_app.h"
 #include "race_app.h"
 #include "debug_motion.h"
 #include "fixed_start.h"
-#include "key_check.h"
 #include "profile_store.h"
 #include "board.h"
 #include "fault_log.h"
@@ -46,10 +46,6 @@ void DebugRace_Init(void)
     loaded = Profile_Load(&current) && !wiring_mismatch(&current);
     teaching = loaded && Profile_Saved()->mode == BOOT_TEACH_MARKS;
     applied = loaded && !teaching;
-    Board_KeyInput((unsigned)current.key_input);
-    KeyCheck_Init(applied && !Profile_Saved()->recovered && Profile_Saved()->mode == BOOT_MATCH ?
-                  (int)current.key_input : -1);
-    if (loaded) DebugMotion_Apply(&current);
 }
 
 static void header(const char *state);
@@ -65,8 +61,8 @@ void DebugRace_Boot(uint32_t now)
     if (!applied && !teaching && !saved->recovered) return;
     header("info");
     if ((!applied && !teaching) || saved->recovered || !saved->mode) return;
-    if (!Board_PowerOn() || Board_ReadKeys()) {
-        Console_Print("DATUM state=skipped reason=reset_or_key\r\n");
+    if (!Board_PowerOn()) {
+        Console_Print("DATUM state=skipped reason=reset\r\n");
         return;
     }
     if (!FixedStart_Begin(&current, true, saved->mode == BOOT_MATCH, now))
@@ -106,11 +102,11 @@ static void header(const char *state)
 {
     const SavedProfile *s = Profile_Saved();
     Console_Print("PARAM state=%s count=%u hash=%lu applied=%u saved=%lu gen=%lu "
-                  "mask=%u boot=%u recovered=%u datum=%u keyok=%d teach=%u lastdatum=%s lastaxis=%u\r\n",
+                  "mask=%u boot=%u recovered=%u datum=%u teach=%u lastdatum=%s lastaxis=%u\r\n",
                   state, race_field_count, (unsigned long)RaceConfig_Hash(&current),
                   (unsigned)applied, (unsigned long)s->hash, (unsigned long)s->generation,
                   s->measured, (unsigned)s->mode, (unsigned)s->recovered, (unsigned)FixedStart_Busy(),
-                  KeyCheck_Verified(), (unsigned)teaching, FixedStart_Last(), FixedStart_Axis());
+                  (unsigned)teaching, FixedStart_Last(), FixedStart_Axis());
 }
 
 static void field_value(const RaceConfig *c, const RaceField *field, const char *state)
@@ -127,7 +123,6 @@ static bool apply_draft(const char *hash, bool bench)
     else if (!hash_matches(&draft, hash)) Console_Print("ERR PARAM reason=hash\r\n");
     else {
         current = draft;
-        Board_KeyInput((unsigned)current.key_input);
         DebugMotion_Apply(&current);
         teaching = bench;
         applied = !bench;
@@ -177,12 +172,6 @@ static bool config_command(unsigned n, char **v, uint32_t now)
     if (RaceApp_Locked() || !MotorBus_Idle() || Servo_TimedBusy() || screen_test) return false;
     if (n == 4 && !strcmp(v[1], "hold")) return pulse_or_hold(v[2], v[3], true, now);
     if (Servo_Busy()) return false;
-    if (n == 3 && !strcmp(v[1], "key")) {
-        uint32_t input;
-        if (editing || !Console_Number(v[2], 2, &input)) return false;
-        KeyCheck_Begin((unsigned)input, (unsigned)current.key_input, now);
-        return true;
-    }
     if (n == 5 && !strcmp(v[1], "save")) {
         uint32_t mask, mode;
         const char *error;
@@ -190,9 +179,7 @@ static bool config_command(unsigned n, char **v, uint32_t now)
             !Console_Number(v[3], 16383, &mask) ||
             !Console_Number(v[4], BOOT_TEACH_MARKS, &mode) ||
             !(mode == BOOT_TEACH_MARKS ? teaching : applied)) return false;
-        if (mode == BOOT_MATCH && current.key_input != KeyCheck_Verified())
-            error = "key_unverified";
-        else error = Profile_Save(&current, (unsigned)mask, (BootMode)mode);
+        error = Profile_Save(&current, (unsigned)mask, (BootMode)mode);
         if (error) Console_Print("ERR PARAM reason=%s\r\n", error);
         else header("saved");
         return true;
@@ -225,6 +212,17 @@ static bool config_command(unsigned n, char **v, uint32_t now)
     return false;
 }
 
+/* 新版分段和整圈共用尾部参数。旧指令不带控制方式，保持原定距语义。 */
+static bool test_control(SegmentTest *test, const char *kind, const char *turn)
+{
+    uint32_t rpm;
+    if (strcmp(kind,"pose") && strcmp(kind,"line")) return false;
+    if (!Console_Number(turn,BENCH_TURN_MAX_RPM,&rpm) || rpm < 5U) return false;
+    test->pose_control = !strcmp(kind,"pose");
+    test->turn_rpm = (uint16_t)rpm;
+    return true;
+}
+
 static bool race_command(unsigned n, char **v)
 {
     uint32_t number;
@@ -238,20 +236,20 @@ static bool race_command(unsigned n, char **v)
     }
     if (n == 4 && !strcmp(v[1], "go")) {
         if (editing || !hash_matches(&current,v[2]) || !Console_Number(v[3],UINT32_MAX,&number) ||
-            !RaceApp_ChassisGo(number)) Console_Print("ERR RACE reason=chassis_not_ready\r\n");
+            !RaceApp_Go(number)) Console_Print("ERR RACE reason=host_not_ready\r\n");
         return true;
     }
     if (n == 3 && !strcmp(v[1], "beat") && Console_Number(v[2],UINT32_MAX,&number)) {
-        (void)RaceApp_ChassisBeat(number);
+        (void)RaceApp_Beat(number);
         return true;
     }
     if (editing || RaceApp_Locked()) return false;
-    if (n == 9U && !strcmp(v[1],"segment")) {
-        SegmentTest test;
+    if ((n == 9U || n == 11U) && !strcmp(v[1],"segment")) {
+        SegmentTest test = {.from=SITE_NONE};
         uint32_t from, to, rpm, mode, mount, advance;
         if ((!applied && !teaching) || !hash_matches(&current,v[2]) ||
             !Console_Number(v[3],SITE_STORE,&from) || !Console_Number(v[4],SITE_STORE,&to) ||
-            !Console_Number(v[5],BENCH_MANUAL_MAX_RPM,&rpm) || !Console_Number(v[6],LOC_FUSED,&mode) ||
+            !Console_Number(v[5],BENCH_MANUAL_MAX_RPM,&rpm) || !Console_Number(v[6],LOC_KALMAN,&mode) ||
             !Console_Number(v[7],4,&mount) || !Console_Number(v[8],1,&advance)) return false;
         test.from = (TestSite)from;
         test.to = (TestSite)to;
@@ -259,9 +257,22 @@ static bool race_command(unsigned n, char **v)
         test.source.mode = (PositionMode)mode;
         test.source.mount = (uint8_t)mount;
         test.advance = advance != 0U;
+        if (n == 11U && !test_control(&test,v[9],v[10])) return false;
         return RaceApp_Segment(&current,&test);
     }
-    /* 明确区分旧版的按键待发命令，混用版本时拒绝准备。 */
+    if (n == 9U && !strcmp(v[1],"chassis") && !strcmp(v[3],"pc")) {
+        SegmentTest test = {.from=SITE_NONE};
+        uint32_t rpm, mode, mount;
+        if ((!applied && !teaching) || !hash_matches(&current,v[2]) ||
+            !Console_Number(v[4],BENCH_MANUAL_MAX_RPM,&rpm) ||
+            !Console_Number(v[5],LOC_KALMAN,&mode) || !Console_Number(v[6],4,&mount) ||
+            !test_control(&test,v[7],v[8])) return false;
+        test.rpm = (uint16_t)rpm;
+        test.source.mode = (PositionMode)mode;
+        test.source.mount = (uint8_t)mount;
+        return RaceApp_Circuit(&current,&test);
+    }
+    /* 保留较早的上位机空场准备格式。 */
     if ((n == 4 || n == 5) && !strcmp(v[1], "chassis") && !strcmp(v[3], "pc")) {
         const char *error;
         uint32_t mount = 0;
@@ -279,12 +290,6 @@ static bool race_command(unsigned n, char **v)
         return RaceApp_Request(&current, RUN_DRY, number, v[2]);
     /* 本次下发或从已校验的 Flash 记录恢复后才生效。 */
     if (!applied || n < 3 || !hash_matches(&current, v[n-1])) return false;
-    /* 只读观察和空跑不要求启动键。实车待命必须使用已核验的同一输入。 */
-    if (current.key_input != KeyCheck_Verified() &&
-        (!strcmp(v[1], "ready") || !strcmp(v[1], "trial") || !strcmp(v[1], "blind"))) {
-        Console_Print("ERR RACE reason=key_unverified\r\n");
-        return true;
-    }
     if (n == 3 && !strcmp(v[1], "ready"))
         return RaceApp_Request(&current, RUN_AUTO, 0, NULL);
     if (n == 4 && !strcmp(v[1], "ready") && Console_Number(v[2],4,&number))
@@ -320,8 +325,8 @@ void DebugRace_Poll(uint32_t now)
     FpApp_Report(false);
     PiDiag_Poll(now);
     FixedStart_Poll(now);
-    KeyCheck_Poll(now);
     ArmFold_Poll(now);
+    ProcessTest_Poll(now);
     if (!screen_test) return;
     state = Screen_Poll(now);
     if (state == SCREEN_WAIT) return;
@@ -358,8 +363,15 @@ static const char *fp_command(unsigned n, char **v)
         if (!FpApp_Abort()) FpApp_Report(true);
         return NULL;
     }
+    if (n == 4 && (!strcmp(v[1],"go") || !strcmp(v[1],"beat"))) {
+        uint32_t ticket;
+        if (!hash_matches(&current,v[2]) || !Console_Number(v[3],UINT32_MAX,&ticket))
+            return "config";
+        if (!strcmp(v[1],"beat")) { (void)FpApp_Beat(ticket); return NULL; }
+        return FpApp_Go(ticket) ? NULL : "host_not_ready";
+    }
     if (n == 2 && !strcmp(v[1], "finish")) return FpApp_Finish() ? NULL : "not_finished";
-    if (KeyCheck_Busy() || FixedStart_Busy() || PiDiag_Busy() || editing || screen_test ||
+    if (FixedStart_Busy() || PiDiag_Busy() || editing || screen_test ||
         RaceApp_Locked() || !MotorBus_Idle() ||
         (drive_check ? Servo_TimedBusy() : Servo_Busy())) return "busy";
     if (n == 2 && !strcmp(v[1], "listen"))
@@ -371,13 +383,11 @@ static const char *fp_command(unsigned n, char **v)
             return "fp_test_rpm";
         if (!applied || teaching || !hash_matches(&current,v[5]) || current.pi_baud != 115200)
             return "config";
-        if (KeyCheck_Verified() != current.key_input) return "key_unverified";
         return FpApp_StartDriveCheck(&current,(uint16_t)x,(uint16_t)y,(uint16_t)yaw,(uint16_t)rpm) ? NULL : "busy";
     }
     if (!applied || teaching || current.chassis_only || !hash_matches(&current,v[5]) ||
         current.pi_baud != 115200 || current.screen_port != 4 || RaceConfig_Check(&current))
         return "config";
-    if (KeyCheck_Verified() != current.key_input) return "key_unverified";
     if (!saved->generation || saved->recovered || saved->hash != RaceConfig_Hash(&current) ||
         (saved->measured & 8191U) != 8191U) return "unmeasured";
     return FpApp_Start(&current,(uint16_t)x,(uint16_t)y,(uint16_t)yaw,false) ? NULL : "busy";
@@ -386,7 +396,7 @@ static const char *fp_command(unsigned n, char **v)
 static const char *fold_command(unsigned argc, char **argv, uint32_t now)
 {
     uint32_t rpm;
-    if (ArmFold_Busy() || FixedStart_Busy() || KeyCheck_Busy() || PiDiag_Busy() ||
+    if (ArmFold_Busy() || FixedStart_Busy() || PiDiag_Busy() ||
         screen_test || RaceApp_Locked() || !MotorBus_Idle() || Servo_TimedBusy()) return "busy";
     if (argc != 3 || !Console_Number(argv[2], ARM_MAX_RPM, &rpm) || rpm < ARM_MIN_RPM)
         return "args";
@@ -395,8 +405,52 @@ static const char *fold_command(unsigned argc, char **argv, uint32_t now)
     return NULL;
 }
 
+static const char *process_command(unsigned n, char **v, uint32_t now)
+{
+    uint32_t id, step, slot, station, color, rpm;
+    ProcessTestSetup setup;
+    if (n==2 && !strcmp(v[1],"status")) { ProcessTest_Report(); return NULL; }
+    if (n==2 && !strcmp(v[1],"stop")) { ProcessTest_Stop(); return NULL; }
+    if (n==3 && !strcmp(v[1],"beat") && Console_Number(v[2],UINT32_MAX,&id)) {
+        (void)ProcessTest_Keep(id,now);
+        return NULL;
+    }
+    if (n==4 && !strcmp(v[1],"step") && Console_Number(v[2],UINT32_MAX,&id) &&
+        Console_Number(v[3],6,&step))
+        return ProcessTest_Step(id,step,now) ? NULL : "sequence";
+    if (n!=13 || strcmp(v[1],"begin") ||
+        !Console_Number(v[3],3,&slot) || !Console_Number(v[4],3,&station) ||
+        !Console_Number(v[5],6,&color) || !Console_Number(v[6],ARM_MAX_RPM,&rpm) ||
+        !signed_number(v[7],&setup.tray.rotate) || !signed_number(v[8],&setup.tray.lift) ||
+        !signed_number(v[9],&setup.tray.reach) || !signed_number(v[10],&setup.ring.rotate) ||
+        !signed_number(v[11],&setup.ring.lift) || !signed_number(v[12],&setup.ring.reach))
+        return "args";
+    if (FixedStart_Busy() || PiDiag_Busy() || FpApp_Busy() ||
+        ArmFold_Busy() || RaceApp_Locked() || editing || screen_test)
+        return "busy";
+    if ((!applied && !teaching) || !hash_matches(&current,v[2])) return "profile";
+    if (wiring_mismatch(&current)) return "wiring";
+    setup.slot = (uint8_t)slot;
+    setup.station = (uint8_t)station;
+    setup.color = (uint8_t)color;
+    setup.rpm = (uint16_t)rpm;
+    return ProcessTest_Begin(&current,&setup,now);
+}
+
 bool DebugRace_Command(unsigned argc, char **argv, uint32_t now)
 {
+    if (!strcmp(argv[0],"drop")) {
+        const char *error = process_command(argc,argv,now);
+        if (error) Console_Print("DROP state=refused reason=%s\r\n",error);
+        return true;
+    }
+    if (ProcessTest_Active()) {
+        if ((argc==1 && !strcmp(argv[0],"stop")) ||
+            (argc==2 && !strcmp(argv[0],"race") && !strcmp(argv[1],"stop")))
+            ProcessTest_Stop();
+        else Console_Print("ERR DROP reason=busy\r\n");
+        return true;
+    }
     if (!strcmp(argv[0], "fold")) {
         const char *problem = fold_command(argc, argv, now);
         if (problem) Console_Print("FOLD state=refused id=0 reason=%s\r\n", problem);
@@ -424,7 +478,7 @@ bool DebugRace_Command(unsigned argc, char **argv, uint32_t now)
     }
     /* debug 任务是唯一受理台架请求的入口。自检期间独占 UART5，保留停机。 */
     if (!strcmp(argv[0], "pidiag")) {
-        bool idle = !KeyCheck_Busy() && !FixedStart_Busy() && !editing &&
+        bool idle = !FixedStart_Busy() && !editing &&
                     !screen_test && !RaceApp_Locked() && MotorBus_Idle() && !Servo_Busy();
         PiDiag_Command(argc, argv, &current, idle, now);
         return true;
@@ -437,13 +491,6 @@ bool DebugRace_Command(unsigned argc, char **argv, uint32_t now)
         if (argc == 2 && !strcmp(argv[0], "race") && !strcmp(argv[1], "stop")) PiDiag_Cancel();
         else if (argc == 2 && !strcmp(argv[0], "pwm") && !strcmp(argv[1], "off")) return false;
         else Console_Print("ERR PITEST reason=busy\r\n");
-        return true;
-    }
-    if (KeyCheck_Busy()) {
-        if ((argc == 1 && !strcmp(argv[0], "stop")) ||
-            (argc == 2 && !strcmp(argv[0], "race") && !strcmp(argv[1], "stop")))
-            KeyCheck_Cancel();
-        else Console_Print("ERR KEY reason=busy\r\n");
         return true;
     }
     if (FixedStart_Busy() && !(argc >= 2 && !strcmp(argv[0], "cfg") &&

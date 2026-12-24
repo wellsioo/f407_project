@@ -4,22 +4,29 @@ using System.Windows.Controls;
 
 namespace Gongxun.Host
 {
+    internal static class PositionModes
+    {
+        internal const int Encoder = 0, Inertial = 1, Kalman = 2;
+        internal static readonly string[] Codes = {"enc","imu","kf"};
+        internal static readonly string[] Names = {"编码器定位","纯 IMU 定位","编码器 + IMU 航向卡尔曼"};
+        // 固件协议 2 是已移除的惯性融合，不能复用。
+        internal static readonly int[] WireModes = {0,1,3};
+
+        internal static string Label(string code)
+        {
+            return code=="imu" ? "纯 IMU" : code=="kf" ? "航向卡尔曼" : code=="enc" ? "编码器" : "未知来源";
+        }
+    }
+
     internal sealed partial class ChassisPage
     {
-        private static readonly string[] ModeCodes = {"enc","imu","fuse"};
-        private static readonly string[] ModeNames = {"编码器定位","纯 IMU 定位","融合定位"};
-        private readonly ComboBox positionMode = UI.Select(130,ModeNames);
+        private readonly ComboBox positionMode = UI.Select(220,PositionModes.Names);
         private readonly TextBlock modeHint = UI.Text("",12,UI.Muted);
         private readonly Expander trials = new Expander { Foreground=UI.Light, Margin=new Thickness(0,4,0,8) };
-        private readonly TrialRow[] rows = new TrialRow[ModeCodes.Length];
+        private readonly TrialRow[] rows = new TrialRow[PositionModes.Codes.Length];
         private string comparisonKey;
-        private bool Experimental { get { return positionMode.SelectedIndex>0; } }
+        private bool Experimental { get { return positionMode.SelectedIndex!=PositionModes.Encoder; } }
         internal bool SendingPosition { get; private set; }
-
-        private static string SourceName(Frame frame)
-        {
-            return frame.Get("loc")=="imu" ? "纯 IMU" : frame.Get("loc")=="fuse" ? "融合" : "轮算";
-        }
 
         private void BuildPositionMode()
         {
@@ -45,8 +52,9 @@ namespace Gongxun.Host
             lockHeading.IsEnabled = held==null && !Experimental;
             lineXY.IsEnabled = lockHeading.IsEnabled && lockHeading.IsChecked==true;
             modeHint.Foreground = Experimental ? UI.Gold : UI.Muted;
-            modeHint.Text = Experimental ?
-                (positionMode.SelectedIndex==1 ? "加速度积分" : "轮算 70% + 惯性 30%")+" · 静置 1 秒，单趟上限 7.5 秒" :
+            modeHint.Text = positionMode.SelectedIndex==PositionModes.Inertial ?
+                "加速度积分 · 静置 1 秒，单趟上限 7.5 秒" :
+                positionMode.SelectedIndex==PositionModes.Kalman ? "轮算位移 + IMU 航向观测" :
                 lockHeading.IsChecked!=true ? "勾选平移保向后可启用 XY 纠偏" :
                 lineXY.IsChecked!=true ? "仅保向，定距用轮算" : "轮算位移 + IMU 航向 · 直行纠 Y，横移纠 X";
             if (!Experimental && mounting.SelectedIndex>0)
@@ -63,11 +71,11 @@ namespace Gongxun.Host
 
             public TrialRow(StackPanel table, int index)
             {
-                var name = UI.Text(ModeNames[index]);
+                var name = UI.Text(index==PositionModes.Kalman ? "航向卡尔曼" : PositionModes.Names[index]);
                 name.Width=98;
                 estimate.Width=195;
-                along.Tag="along_"+ModeCodes[index];
-                cross.Tag="cross_"+ModeCodes[index];
+                along.Tag="along_"+PositionModes.Codes[index];
+                cross.Tag="cross_"+PositionModes.Codes[index];
                 along.TextChanged += delegate { Calculate(); };
                 cross.TextChanged += delegate { Calculate(); };
                 var row=UI.Row(name,estimate,UI.Label("卷尺行程"),along,UI.Label("终点偏移"),cross,error);
@@ -119,7 +127,7 @@ namespace Gongxun.Host
 
         private void RecordTrial(Frame f)
         {
-            int mode=Array.IndexOf(ModeCodes,f.Get("loc")), target, limit, peak;
+            int mode=Array.IndexOf(PositionModes.Codes,f.Get("loc")), target, limit, peak;
             string dir=f.Get("dir");
             if (mode<0 || f.Get("line")!="1" || !int.TryParse(f.Get("goal"),out target) || target<=0 ||
                 !int.TryParse(f.Get("rpm"),out limit) || limit<=0 ||

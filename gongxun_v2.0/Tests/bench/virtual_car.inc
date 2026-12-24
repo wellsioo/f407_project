@@ -1,8 +1,8 @@
 /* 使用 test_bench.c 的虚拟寄存器和 IRQ 工具。控制器及任务流程全部运行
  * 正式代码。只在串口的另一端代替电机、姿态模块和 Pi，不打开真实 COM 口。 */
 #include "race_app.h"
-#include "key_check.h"
 #include "arm_fold.h"
+#include "process_test.h"
 #include "pi_link.h"
 #include <math.h>
 
@@ -32,6 +32,7 @@ static unsigned raw_windows;
 static unsigned fold_moves[ARM_AXES + 1U], fold_move_count;
 static bool watch_fold_order;
 static bool watch_chassis_only;
+static bool watch_process_only, process_vision_offset;
 
 static void virtual_motor(void)
 {
@@ -49,6 +50,7 @@ static void virtual_motor(void)
         for (i = 1; i <= 4; ++i) {
             uint8_t *p = bytes + 4 + (i-1)*(n == 25 ? 5 : 8);
             assert(p[0] == i);
+            if (watch_process_only) assert(p[1] != 0xF6);
             if (p[1] == 0xFE) wheel_rpm[i] = 0;
             else {
                 assert(p[1] == 0xF6);
@@ -210,8 +212,16 @@ static void virtual_pi(void)
                 }
             }
             delay = 34;
-            sprintf(out, "R %lu OBS %u 20 99 %u %u 0 0 %d", ticket, ++frame_number,
-                    color, slot, !full_timing || (tick >= raw_ready && ++still >= 3));
+            int dx=0;
+            if (watch_process_only) {
+                assert(!strcmp(where,"process") && slot==2);
+                if (process_vision_offset && !strcmp(kind,"aim")) {
+                    dx=8;
+                    process_vision_offset=false;
+                }
+            }
+            sprintf(out, "R %lu OBS %u 20 99 %u %u %d 0 %d", ticket, ++frame_number,
+                    color, slot, dx, !full_timing || (tick >= raw_ready && ++still >= 3));
         }
         if (full_timing && delay) {
             pending_ticket = ticket;
@@ -266,12 +276,29 @@ static void virtual_heading(void)
     }
 }
 
+static unsigned long race_host_ticket, fp_host_ticket, fp_host_hash;
+
+static void host_beats(void)
+{
+    char beat[64];
+    if (tick%150) return;
+    if (race_host_ticket) {
+        sprintf(beat,"race beat %lu\n",race_host_ticket);
+        inject(PORT_DEBUG,beat,strlen(beat));
+    }
+    if (fp_host_ticket) {
+        sprintf(beat,"fp beat %lu %lu\n",fp_host_hash,fp_host_ticket);
+        inject(PORT_DEBUG,beat,strlen(beat));
+    }
+}
+
 static void vehicle_tick(void)
 {
     unsigned i;
     static const uint8_t angle[] = {0x55,0x53,0,0,0,0,0,0,0,0,0xa8};
     static const uint8_t gyro[] = {0x55,0x52,0,0,0,0,0,0,0,0,0xa7};
     ++tick;
+    host_beats();
     receive_due(PORT_MOTOR);
     receive_due(display_port);
     if (watch_chassis_only && !drift_observer && !lag_ms && stop_feedback==STOP_NORMAL) {
@@ -322,6 +349,8 @@ static void vehicle_tick(void)
                 fprintf(stderr,"Unexpected QR coordinates: %s",report);
                 assert(false);
             }
+            assert(strstr(report,"FIELD mode=chassis state=running ") &&
+                   strstr(report," yaw_md=0 imu=1 n=0 p=-"));
             saw_lateral_xy = true;
         }
     }
@@ -343,6 +372,24 @@ static void vehicle_tick(void)
     }
 }
 
+static void start_race_host(unsigned long hash)
+{
+    char cmd[80];
+    for (unsigned retry=0;retry<20;++retry) {
+        command("race status\n","state=armed stage=check");
+        if (strstr((char *)bytes,"ready=1")) break;
+        for (unsigned ms=0;ms<100;++ms) vehicle_tick();
+    }
+    command("race status\n","state=armed stage=check ready=1");
+    const char *field=strstr((char *)bytes,"ticket=");
+    assert(field);
+    race_host_ticket=strtoul(field+7,NULL,10);
+    sprintf(cmd,"race go %lu %lu\n",hash,race_host_ticket+1);
+    command(cmd,"reason=host_not_ready");
+    sprintf(cmd,"race go %lu %lu\n",hash,race_host_ticket);
+    command(cmd,"");
+}
+
 typedef enum { FINISH_EXPECTED, LOST_WHEEL, ROUND_DEADLINE } ExpectedRun;
 
 static void run_vehicle(unsigned long hash, ExpectedRun expected)
@@ -353,7 +400,6 @@ static void run_vehicle(unsigned long hash, ExpectedRun expected)
     drop_encoder = expected == LOST_WHEEL;
     raw_windows = shown = refresh_count = code_writes = 0;
     sprintf(cmd, "race ready %lu\n", hash);
-    keys = 1;
     command(cmd, "");
     assert(RaceApp_Locked());
     command("manual f 15\n", "ERR RACE locked");
@@ -361,11 +407,7 @@ static void run_vehicle(unsigned long hash, ExpectedRun expected)
     command("cfg begin\n", "ERR PARAM");
     for (i = 0; i < 400; ++i) vehicle_tick();
     assert(first_motion == motor_moves && !Servo_Busy());
-    keys = 0;
-    for (i = 0; i < 100; ++i) vehicle_tick();
-    keys = 1;
-    for (i = 0; i < 60; ++i) vehicle_tick();
-    keys = 0;
+    start_race_host(hash);
     for (i = 0; i < 180100 && RaceApp_Locked(); ++i) vehicle_tick();
     assert(!RaceApp_Locked());
     if (expected != FINISH_EXPECTED) {
@@ -385,8 +427,12 @@ static void run_vehicle(unsigned long hash, ExpectedRun expected)
     } else {
         command("race status\n", "state=done");
         assert(strstr((char *)bytes, "pick=12 put=12"));
+        assert(strstr((char *)bytes,"FIELD mode=auto state=done") &&
+               strstr((char *)bytes,"n=1 p=4B04B0"));
         assert(strstr((char *)bytes, simulated_zone==1 ?
                       "x=2250 y=2250 posts=1" : "x=2250 y=150 posts=1"));
+        assert(strstr((char *)bytes,"FIELD mode=auto state=done ") &&
+               strstr((char *)bytes," imu=1 n=1 p="));
         assert(motor_moves-first_motion > 100 && !Servo_Busy());
         if (pi_display) {
             assert(raw_windows == 6 && shown == 26 && !refresh_count && !code_writes);
@@ -399,27 +445,116 @@ static void run_vehicle(unsigned long hash, ExpectedRun expected)
     }
 }
 
-static void idle_for(unsigned milliseconds, uint8_t press);
-
-static void check_start_key(void)
-{
-    command("cfg key 0\n", "KEY state=idle");
-    idle_for(260, 0);
-    idle_for(130, 1);
-    idle_for(120, 0);
-    command("cfg info\n", "keyok=0");
-}
+static void idle_for(unsigned milliseconds);
 
 static void no_pi_traffic(void)
 {
     assert(!drain(PORT_PI));
 }
 
+/* 同一场地、同一上限，分别以两种控制方式、三种定位源跑分段及整圈。 */
+/* 右移末端注入可观测的前向位移。它模拟里程计能看到的扰动，不模拟轮胎空转。 */
+static void compare_offset_recovery(unsigned long hash)
+{
+    char cmd[80];
+    int residual[2] = {0};
+    for (unsigned n=0;n<3;++n) {
+        bool shifted=false;
+        virtual_yaw=37.0;
+        prior_x=prior_y=0;
+        sprintf(cmd,"race segment %lu 1 3 60 0 1 0 %s 30\n",hash,n ? "pose" : "line");
+        command(cmd,"");
+        idle_for(1300);
+        command("race status\n","state=armed stage=check ready=1");
+        unsigned long ticket=strtoul(strstr((char *)bytes,"ticket=")+7,NULL,10);
+        sprintf(cmd,"race go %lu %lu\n",hash,ticket);
+        command(cmd,"");
+        sprintf(cmd,"race beat %lu\n",ticket);
+        for (unsigned i=0;i<30000 && RaceApp_Locked();++i) {
+            if ((i%200)==100) inject(PORT_DEBUG,cmd,strlen(cmd));
+            vehicle_tick();
+            MotorNavigation nav=MotorBus_Navigation();
+            if (!shifted && nav.mode==NAV_MOVE && nav.lateral && nav.distance_along_mm>1030) {
+                int counts=n==2 ? 18000 : 4000;
+                for (int w=1;w<=4;++w) encoder[w] += w%2 ? counts : -counts;
+                shifted=true;
+            }
+        }
+        assert(shifted && !RaceApp_Locked() && MotorBus_Idle());
+        command("race status\n",n==2 ? "error=pose_lost" : "state=done");
+        const char *p=strstr((char *)bytes," ex=");
+        const char *px=strstr((char *)bytes," px=");
+        assert(p && px && atoi(p+4)==atoi(px+4));
+        if (n<2) residual[n]=abs(atoi(p+4)-2125);
+        else assert(abs(atoi(p+4)-2125)>50);
+        for (int w=1;w<=4;++w) assert(!wheel_rpm[w]);
+    }
+    printf("PASS control offset test X residual line=%d pose=%d mm, excessive offset stopped\n",
+           residual[0],residual[1]);
+    assert(residual[1]<=4 && residual[0]>residual[1]);
+}
+
+static void compare_chassis_control(unsigned long hash)
+{
+    char cmd[80],setup[50];
+    const char *bad[]={"pose 4","pose 201","bad 30","pose 30 extra"};
+    for (unsigned i=0;i<sizeof(bad)/sizeof(bad[0]);++i) {
+        sprintf(cmd,"race segment %lu 4 5 60 0 1 1 %s\n",hash,bad[i]);
+        command(cmd,"ERR RACE");
+        assert(!RaceApp_Locked());
+    }
+    sprintf(cmd,"race chassis %lu pc 60 1 0 pose 30\n",hash);
+    command(cmd,"ERR RACE");
+    assert(!RaceApp_Locked());
+    sprintf(cmd,"race segment %lu 4 5 60 2 1 1 pose 30\n",hash);
+    command(cmd,"ERR RACE");
+    assert(!RaceApp_Locked());
+    for (unsigned full=0;full<2;++full)
+    for (unsigned index=0;index<3;++index)
+    for (unsigned pose_mode=0;pose_mode<2;++pose_mode) {
+        const unsigned sources[]={LOC_ENCODER,LOC_IMU,LOC_KALMAN};
+        unsigned source=sources[index];
+        unsigned mount=source==LOC_KALMAN ? 0U : 1U;
+        inertial_peer=source!=LOC_KALMAN;
+        const char *kind = pose_mode ? "pose" : "line";
+        unsigned turn = full ? 48U : 20U;
+        int peak_turn = 0;
+        virtual_yaw=37.0;
+        prior_x=prior_y=0;
+        if (full) sprintf(cmd,"race chassis %lu pc 60 %u %u %s %u\n",hash,source,mount,kind,turn);
+        else sprintf(cmd,"race segment %lu 4 5 60 %u %u 1 %s %u\n",hash,source,mount,kind,turn);
+        command(cmd,"");
+        idle_for(1300);
+        command("race status\n","state=armed stage=check ready=1");
+        sprintf(setup,"setup=%s-60-%u-%u-%u",kind,turn,source,mount);
+        assert(strstr((char *)bytes,setup));
+        unsigned long ticket=strtoul(strstr((char *)bytes,"ticket=")+7,NULL,10);
+        sprintf(cmd,"race go %lu %lu\n",hash,ticket);
+        command(cmd,"");
+        sprintf(cmd,"race beat %lu\n",ticket);
+        for (unsigned i=0;i<300000 && RaceApp_Locked();++i) {
+            if ((i%200)==100) inject(PORT_DEBUG,cmd,strlen(cmd));
+            vehicle_tick();
+            int rpm=abs(wheel_rpm[1]+wheel_rpm[2]+wheel_rpm[3]+wheel_rpm[4])/4;
+            if (rpm>peak_turn) peak_turn=rpm;
+        }
+        command("race status\n","mode=chassis state=done stage=finish");
+        assert(peak_turn==(int)turn && !RaceApp_Locked() && MotorBus_Idle());
+        sprintf(setup,"ctl=%s src=%u px=",kind,source);
+        const char *p=strstr((char *)bytes,setup);
+        int px,py,gx,gy;
+        assert(p && sscanf(p+strlen(setup),"%d py=%d gx=%d gy=%d",&px,&py,&gx,&gy)==4);
+        assert(gx==(full ? 2250 : 350) && gy==(full ? 2250 : 1200));
+        assert(abs(px-gx)<=25 && abs(py-gy)<=25);
+        assert(strstr(p,full ? "aimdeg=0" : "aimdeg=90"));
+        printf("PASS control %u %s src=%u turn=%d residual=(%d,%d)\n",full,kind,source,peak_turn,gx-px,gy-py);
+    }
+}
+
 static void check_offline_chassis(void)
 {
     unsigned i, pass;
     unsigned long previous=0, ticket;
-    int verified=KeyCheck_Verified();
     uint32_t screen_tx = Serial_Stats(PORT_SCREEN).tx_bytes;
     uint32_t qr_tx = Serial_Stats(PORT_QR).tx_bytes;
     RaceConfig c;
@@ -430,7 +565,6 @@ static void check_offline_chassis(void)
     c.pose[RAW_POSE].lift = c.safe_lift;
     wire_delay = watch_chassis_only = true;
     binary_peer = no_pi_traffic;
-    KeyCheck_Init(-1);
     for (pass=0;pass<21;++pass) {
         bool saw_process_pose = false;
         if (pass==20) c.arrival_mm = 25;
@@ -469,39 +603,37 @@ static void check_offline_chassis(void)
             sprintf(cmd,"race segment %lu 1 3 60 0 0 1 extra\n",hash);
             command(cmd,"ERR RACE");
             if (pass==20) sprintf(cmd,"race segment %lu 4 5 60 0 1 1\n",hash);
-            else if (pass>=16) sprintf(cmd,"race segment %lu 5 6 60 %u 1 0\n",hash,(pass-16)%3);
+            else if (pass>=16) sprintf(cmd,"race segment %lu 5 6 60 %u 1 0\n",hash,pass==18 ? 3U : (pass-16)%3);
             else if (drift_observer) sprintf(cmd,"race segment %lu 1 3 30 0 1 0\n",hash);
             else if (pass==11) sprintf(cmd,"race chassis %lu pc 1\n",hash);
             else if (pass==10) sprintf(cmd,"race segment %lu 1 3 60 0 1 0\n",hash);
-            else if (pass==9) sprintf(cmd,"race segment %lu 1 3 30 2 1 0\n",hash);
+            else if (pass==9) sprintf(cmd,"race segment %lu 1 3 30 3 1 0\n",hash);
             else sprintf(cmd,"race segment %lu %u 3 60 %u %u %u\n",hash,pass==5 ? 2U : 1U,
-                    inertial_peer ? pass-4 : 0U,inertial_peer ? 1U : 0U,pass==7 ? 1U : 0U);
+                    pass==6 ? 3U : pass==5 ? 1U : 0U,inertial_peer ? 1U : 0U,pass==7 ? 1U : 0U);
         } else sprintf(cmd,"race chassis %lu pc\n",(unsigned long)RaceConfig_Hash(&c));
-        keys=1;
         command(cmd, "");
         sprintf(cmd,"race go %lu %lu\n",(unsigned long)RaceConfig_Hash(&c),previous+1);
-        command(cmd,"chassis_not_ready");
-        idle_for(inertial_peer ? 1200 : 400,1);
+        command(cmd,"host_not_ready");
+        idle_for(inertial_peer ? 1200 : 400);
         command("race status\n","mode=chassis state=armed stage=check ready=1 pi=0 imu=1 screen=off");
         assert(strstr((char *)bytes,"face=left"));
         if (pass>=4 && pass!=11 && pass<16) assert(strstr((char *)bytes,pass==12 ? "leg=1-3-30-0-1-0" : pass==10 ? "leg=1-3-60-0-1-0" :
-                         pass==9 ? "leg=1-3-30-2-1-0" : pass==5 ? "leg=2-3-60-1-1-0" :
-                         pass==6 ? "leg=1-3-60-2-1-0" : pass==7 ? "leg=1-3-60-0-0-1" : "leg=1-3-60-0-0-0"));
+                         pass==9 ? "leg=1-3-30-3-1-0" : pass==5 ? "leg=2-3-60-1-1-0" :
+                         pass==6 ? "leg=1-3-60-3-1-0" : pass==7 ? "leg=1-3-60-0-0-1" : "leg=1-3-60-0-0-0"));
         assert(strstr((char *)bytes,"ticket="));
         ticket=strtoul(strstr((char *)bytes,"ticket=")+7,NULL,10);
         assert(ticket && ticket!=previous);
         sprintf(cmd,"race go %lu %lu\n",(unsigned long)RaceConfig_Hash(&c),previous);
-        command(cmd,"chassis_not_ready");
+        command(cmd,"host_not_ready");
         sprintf(cmd,"race go %lu %lu\n",(unsigned long)RaceConfig_Hash(&c)+1,ticket);
-        command(cmd,"chassis_not_ready");
+        command(cmd,"host_not_ready");
         for (i=1;i<=4;++i) assert(!wheel_rpm[i]);
-        idle_for(100,0);
-        idle_for(60,1);
-        idle_for(120,0);
-        keys=pass==1;
+        idle_for(100);
+        idle_for(60);
+        idle_for(120);
         sprintf(cmd,"race go %lu %lu\n",(unsigned long)RaceConfig_Hash(&c),ticket);
         command(cmd,"");
-        command(cmd,"chassis_not_ready");
+        command(cmd,"host_not_ready");
         sprintf(cmd,"race beat %lu\n",ticket);
         previous=ticket;
         if (pass<2 || pass>=4) {
@@ -520,7 +652,10 @@ static void check_offline_chassis(void)
                 int ex, ey, ix, iy;
                 command("race status\n","mode=chassis state=done stage=finish");
                 const char *pos=strstr((char *)bytes," ex=");
-                assert(pos && sscanf(pos," ex=%d ey=%d ix=%d iy=%d",&ex,&ey,&ix,&iy)==4);
+                if (!pos || sscanf(pos," ex=%d ey=%d ix=%d iy=%d",&ex,&ey,&ix,&iy)!=4) {
+                    fprintf(stderr,"missing observed position at pass %u: %s\n",pass,bytes);
+                    assert(0);
+                }
                 assert(abs(ex-350)<=12 && abs(ey-1200)<=12);
                 assert(abs(ix-350)<=40 && abs(iy-1200)<=40);
                 assert(strstr(pos,"aimdeg=90"));
@@ -558,13 +693,15 @@ static void check_offline_chassis(void)
             }
             command("race status\n",pass==2 ? "error=canceled" : "error=host_lost");
             command(cmd,"");
-            idle_for(100,0);
+            idle_for(100);
         }
         for (i=1;i<=4;++i) assert(!wheel_rpm[i]);
         if (lag_ms) assert(stopped_lines==2);
         if (check_live_xy) assert(saw_lateral_xy && strstr((char *)bytes," ix="));
         assert(!RaceApp_Locked() && MotorBus_Idle() && !Servo_Busy());
     }
+    compare_chassis_control((unsigned long)RaceConfig_Hash(&c));
+    compare_offset_recovery((unsigned long)RaceConfig_Hash(&c));
     assert(Serial_Stats(PORT_SCREEN).tx_bytes == screen_tx && Serial_Stats(PORT_QR).tx_bytes == qr_tx);
     lag_ms=0;
     freeze_yaw=false;
@@ -574,7 +711,6 @@ static void check_offline_chassis(void)
     inertial_peer=false;
     watch_chassis_only = wire_delay = false;
     binary_peer = NULL;
-    KeyCheck_Init(verified);
     puts("PASS offline chassis: both zones, three positioning modes, no round deadline, advance, stop and lost link");
     puts("PASS live coordinates: encoder and IMU while strafing in segment and full-course tests");
     puts("PASS stop recheck: transient speed, -1 RPM with stable position, and encoder creep fault");
@@ -595,7 +731,7 @@ static void check_long_bench_strafe(void)
     wire_delay = watch_chassis_only = inertial_peer = drift_observer = true;
     prior_x = prior_y = 0;
     binary_peer = no_pi_traffic;
-    idle_for(1000,0);
+    idle_for(1000);
     command("nav\n","xy=ready");
     inject(PORT_DEBUG,"locmove r 3000 60 enc 1\n",strlen("locmove r 3000 60 enc 1\n"));
     vehicle_tick();
@@ -642,8 +778,7 @@ static void check_vehicle_faults(unsigned long hash)
     command("fault clear\n", "FAULT state=cleared");
     assert(!RaceApp_FaultLatched());
     command("fault\n", "FAULT state=none");
-    /* 台架模式复位后重新核验按键，再应用整表。 */
-    check_start_key();
+    /* 台架模式复位后重新应用整表。 */
     sprintf(cmd, "cfg begin\n");
     command(cmd, "state=begin");
     {
@@ -668,9 +803,7 @@ static void check_vehicle_faults(unsigned long hash)
     saw_reverse_trim = false;
     command(cmd, "");
     for (i=0; i<800; ++i) vehicle_tick();
-    keys = 1;
-    for (i=0; i<50; ++i) vehicle_tick();
-    keys = 0;
+    start_race_host(hash);
     for (i=0; i<25000 && RaceApp_Locked(); ++i) vehicle_tick();
     lateral_error = false;
     assert(saw_reverse_trim); /* 后退时正 Y 偏移应引起负 Y 修正。 */
@@ -683,9 +816,7 @@ static void check_vehicle_faults(unsigned long hash)
     /* 已开赛时断心跳，不能靠重连继续。 */
     command(cmd, "");
     for (i=0; i<450; ++i) vehicle_tick();
-    keys = 1;
-    for (i=0; i<50; ++i) vehicle_tick();
-    keys = 0;
+    start_race_host(hash);
     suppress_pong = true;
     for (i=0; i<1600; ++i) vehicle_tick();
     suppress_pong = false;
@@ -693,19 +824,29 @@ static void check_vehicle_faults(unsigned long hash)
     assert(!RaceApp_Locked() && before == motor_moves);
     command("pwm off\n", "PWM off");
 
-    /* 单件测试。5 号轴刚开始回转时按 KEY，先停该轴，再停止其他六轴。 */
+    /* 树莓派保持在线。只丢失电脑续期也必须让整场中止。 */
+    command(cmd, "");
+    for (i=0; i<500; ++i) vehicle_tick();
+    start_race_host(hash);
+    unsigned long lost_ticket = race_host_ticket;
+    race_host_ticket = 0;
+    for (i=0; i<1300; ++i) vehicle_tick();
+    command("race status\n", "error=host_lost");
+    assert(!RaceApp_Locked() && MotorBus_Idle() && before == motor_moves);
+    char late[80];
+    sprintf(late,"race go %lu %lu\n",hash,lost_ticket);
+    command(late,"reason=host_not_ready");
+    command("pwm off\n","PWM off");
+
+    /* 单件测试。5 号轴刚开始回转时从上位机停止，先停该轴，再停止其他六轴。 */
     sprintf(cmd, "race trial 1 156+123+516+231 %lu\n", hash);
     command(cmd, "");
     for (i=0; i<400; ++i) vehicle_tick();
-    keys = 1;
-    for (i=0; i<50; ++i) vehicle_tick();
-    keys = 0;
+    start_race_host(hash);
     for (i=0; i<5000 && !arm_rpm[5]; ++i) vehicle_tick();
     assert(arm_rpm[5] && motor_moves == before + 1);
     stopped_axes = 0;
-    keys = 1;
-    vehicle_tick();
-    keys = 0;
+    command("stop\n","RACE stopping");
     for (i=0; i<150; ++i) vehicle_tick();
     assert(!RaceApp_Locked() && MotorBus_Idle() && stopped_axes == 0xfe);
     assert(!arm_rpm[5] && Servo_Busy());
@@ -714,13 +855,11 @@ static void check_vehicle_faults(unsigned long hash)
     command("pwm off\n", "PWM off");
     command(cmd, "");
     for (i=0; i<400; ++i) vehicle_tick();
-    keys = 1;
-    for (i=0; i<50; ++i) vehicle_tick();
-    keys = 0;
+    start_race_host(hash);
     for (i=0; i<500; ++i) vehicle_tick();
     command("race status\n", "error=need_zero");
     assert(!RaceApp_Locked() && before+1 == motor_moves && !Servo_Busy());
-    puts("PASS screen interlock, cross-track, lost Pi, KEY, hold PWM and invalidate reference");
+    puts("PASS screen interlock, cross-track, lost Pi, host stop, hold PWM and invalidate reference");
 }
 
 static void check_v2_modes(RaceConfig c)
@@ -729,7 +868,7 @@ static void check_v2_modes(RaceConfig c)
     char cmd[80];
     uint32_t hash;
 
-    /* 等前一段 KEY/need_zero 的 7 帧停车指令发完再测 cfg hold。 */
+    /* 等前一段 取消或 need_zero 的 7 帧停车指令发完再测 cfg hold。 */
     for (i = 0; i < 300; ++i) vehicle_tick();
     assert(MotorBus_Idle());
 
@@ -753,7 +892,7 @@ static void check_v2_modes(RaceConfig c)
     command("pwm off\n", "PWM off");
     assert(!Servo_Busy());
 
-    /* 2) 无视觉单件盲测：无 Pi、无 IMU、无屏幕也可按 KEY 跑完一次抓放配合。 */
+    /* 2) 无视觉单件盲测：无 Pi、无 IMU、无屏幕也可从上位机启动 跑完一次抓放配合。 */
     for (i = 5; i <= 7; ++i) {
         arm_target[i] = encoder[i] = 0;
         sprintf(cmd, "arm %u zero\n", i);
@@ -764,11 +903,10 @@ static void check_v2_modes(RaceConfig c)
     sprintf(cmd, "race blind 1 156+123+516+231 %lu\n", (unsigned long)hash);
     command(cmd, "");
     for (i = 0; i < 400; ++i) vehicle_tick();
-    keys = 1;
-    for (i = 0; i < 50; ++i) vehicle_tick();
-    keys = 0;
+    start_race_host(hash);
     for (i = 0; i < 20000 && RaceApp_Locked(); ++i) {
         ++tick;
+        host_beats();
         receive_due(PORT_MOTOR);
         for (unsigned a = 5; a <= 7; ++a) {
             if (!arm_rpm[a]) continue;
@@ -803,9 +941,7 @@ static void check_v2_modes(RaceConfig c)
     sprintf(cmd, "race ready %lu\n", (unsigned long)hash);
     command(cmd, "");
     for (i = 0; i < 800; ++i) vehicle_tick();
-    keys = 1;
-    for (i = 0; i < 50; ++i) vehicle_tick();
-    keys = 0;
+    start_race_host(hash);
     for (i = 0; i < 180000 && RaceApp_Locked(); ++i) vehicle_tick();
     bad_screen = false;
     assert(!RaceApp_Locked());
@@ -927,6 +1063,93 @@ static void check_fold(uint32_t original_hash)
            (unsigned long)(tick - then));
 }
 
+static void check_process_drop(uint32_t hash)
+{
+    ArmTeaching refs[ARM_AXES] = {{0}};
+    char cmd[80], beat[40];
+    unsigned old_moves=motor_moves;
+    RaceConfig c;
+    RaceConfig_Default(&c);
+    c.axis[ARM_ROTATE].max=6400;
+    c.axis[ARM_LIFT].min=-12000;
+    c.axis[ARM_REACH].max=4400;
+    command("cfg begin\n","state=begin");
+    command("cfg set axis[0].max 6400\n","state=set");
+    command("cfg set axis[1].min -12000\n","state=set");
+    command("cfg set axis[2].max 4400\n","state=set");
+    sprintf(cmd,"cfg bench %lu\n",(unsigned long)RaceConfig_Hash(&c));
+    command(cmd,"state=bench");
+    for (unsigned i=0;i<ARM_AXES;++i) {
+        refs[i].valid=1;
+        refs[i].options=6;
+        arm_target[i+5]=encoder[i+5]=0;
+    }
+    assert(MotorBus_References(refs));
+    watch_process_only=process_vision_offset=true;
+    sprintf(cmd,"drop begin %lu 1 2 1 10 50 -1000 3662 5014 -11300 1140\n",
+            (unsigned long)RaceConfig_Hash(&c));
+    command(cmd,"DROP state=working");
+    unsigned long id=strtoul(strstr((char *)bytes,"id=")+3,NULL,10);
+    sprintf(beat,"drop beat %lu\n",id);
+    for (unsigned step=0;step<=6;++step) {
+        const char *expected=step==6 ? "DROP state=done" : "DROP state=ready";
+        if (step) {
+            sprintf(cmd,"drop step %lu %u\n",id,step);
+            command(cmd,"DROP state=working");
+        }
+        bool done=false;
+        for (unsigned i=0;i<8000 && !done;++i) {
+            if (!(i%80)) inject(PORT_DEBUG,beat,strlen(beat));
+            vehicle_tick();
+            done=strstr((char *)bytes,expected)!=NULL;
+            if (strstr((char *)bytes,"DROP state=fault")) {
+                fprintf(stderr,"Drop step %u: %s",step,bytes);
+                break;
+            }
+        }
+        assert(done && MotorBus_Idle());
+        if (step==0) {
+            assert(motor_moves==old_moves && !Servo_Busy());
+            sprintf(cmd,"drop step %lu 2\n",id);
+            command(cmd,"reason=sequence");
+            command("manual f 60\n","ERR DROP reason=busy");
+        }
+        if (step==1) assert(fabs(encoder[5]*3200.0/65536.0-5014)<1);
+        if (step==2 || step==4 || step==5)
+            assert(fabs(encoder[5]*3200.0/65536.0-5034)<1);
+        if (step==5) assert(motor_moves-old_moves==6); /* 10 RPM，升降往返各三次 */
+        if (step==3) assert(encoder[6]==0 && encoder[7]==0);
+        if (step<6) {
+            /* No implicit advancement even if subsequent keepalives continue. */
+            old_moves=motor_moves;
+            for (unsigned j=0;j<280;++j) {
+                if (!(j%80)) inject(PORT_DEBUG,beat,strlen(beat));
+                vehicle_tick();
+            }
+            assert(motor_moves==old_moves);
+        }
+    }
+    assert(!ProcessTest_Active() && !process_vision_offset);
+    for (unsigned i=1;i<=4;++i) assert(!wheel_rpm[i]);
+    for (unsigned i=5;i<=7;++i) {
+        /* 多段脉冲换算后允许不足一个脉冲的模拟编码器余量。 */
+        assert(fabs(encoder[i])<65536.0/3200);
+        arm_target[i]=encoder[i]=0;
+    }
+    assert(Servo_Busy());
+    command("pwm off\n","");
+    assert(!Servo_Busy());
+    watch_process_only=false;
+    assert(MotorBus_References(NULL));
+    command("cfg begin\n","state=begin");
+    command("cfg set axis[0].max 5000\n","state=set");
+    command("cfg set axis[1].min -4000\n","state=set");
+    command("cfg set axis[2].max 4000\n","state=set");
+    sprintf(cmd,"cfg apply %lu\n",(unsigned long)hash);
+    command(cmd,"state=applied");
+    puts("PASS process drop: real pose values, staged, corrected 20 pulses and 10 RPM long lift");
+}
+
 static void check_automatic(void)
 {
     unsigned i;
@@ -978,6 +1201,7 @@ static void check_automatic(void)
 
     check_fold(hash);
     check_observation(hash);
+    check_process_drop(hash);
     command("race dry 156+123+516+231 0\n", "");
     for (i = 0; i < 30000 && RaceApp_Locked(); ++i) {
         RaceApp_Poll(++tick);
@@ -987,13 +1211,7 @@ static void check_automatic(void)
     }
     command("race status\n", "state=done");
 
-    sprintf(cmd,"race ready %lu\n",(unsigned long)hash);
-    command(cmd, "reason=key_unverified");
-    sprintf(cmd,"race trial 4 156+123+516+231 %lu\n",(unsigned long)hash);
-    command(cmd, "reason=key_unverified");
-    sprintf(cmd,"race blind 4 156+123+516+231 %lu\n",(unsigned long)hash);
-    command(cmd, "reason=key_unverified");
-    check_start_key();
+    command("race go 0 1\n","reason=host_not_ready");
     for (i = 5; i <= 7; ++i) {
         sprintf(cmd,"arm %u zero\n",i);
         arm_preflight(cmd,(uint8_t)i,0);

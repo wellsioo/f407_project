@@ -10,7 +10,8 @@ namespace Gongxun.Host
         internal uint Rx, Tx, Type, Sequence, Permit, Age, X, Y, Yaw, Valid, Busy, Step, Arm, Pick, Put, A, B, C;
         internal long ReceivedAt;
         internal bool DriveCheck;
-        internal uint DriveCheckRpm;
+        internal uint DriveCheckRpm, Ticket, Hash;
+        internal bool HostReady;
         internal uint UartBytes, UartErrors, UartDrops;
         internal bool HasUartCounters;
         private static readonly string[] states = { "listen","wait","prep","run","fold","done","fault","idle" };
@@ -38,6 +39,8 @@ namespace Gongxun.Host
             if (!Read(f,"test_rpm",FpGuard.MaxChassisRpm,out p.DriveCheckRpm)) p.DriveCheckRpm=0;
             p.HasUartCounters=Read(f,"uart_rx",uint.MaxValue,out p.UartBytes) &&
                 Read(f,"uart_err",uint.MaxValue,out p.UartErrors) && Read(f,"uart_drop",uint.MaxValue,out p.UartDrops);
+            p.HostReady = f.Get("ready")=="1" && Read(f,"hash",uint.MaxValue,out p.Hash) &&
+                Read(f,"ticket",uint.MaxValue,out p.Ticket) && p.Ticket!=0;
             return p;
         }
 
@@ -90,7 +93,7 @@ namespace Gongxun.Host
             get {
                 switch (State) {
                     case "listen": return "只读监听";
-                    case "wait": return "等待 KEY";
+                    case "wait": return "等待上位机启动";
                     case "prep": return "准备中";
                     case "run": return DriveCheck ? "仅底盘" : "执行模式";
                     case "fold": return "雷达收回中";
@@ -168,7 +171,6 @@ namespace Gongxun.Host
                 return "请在“参数与示教”读回主控，或核对后下发并保存实测档案。";
             if ((profile.MeasuredMask & 8191) != 8191 || (board.Mask & 8191) != 8191)
                 return "实车准备需完成 13 组实测并保存到主控。";
-            if (board.VerifiedInput != profile["key_input"].Value) return RaceMessages.Text("key_unverified");
             if (profile["screen_port"].Value != 4 || profile["pi_baud"].Value != 115200)
                 return "请核对 U14 屏口和 U10 的 115200 波特率。";
             for (int i=0; i<3; ++i) {

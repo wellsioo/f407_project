@@ -10,6 +10,7 @@ typedef struct {
     HeadingSample initial;
     FieldPoint remainder;  /* 规划位置减轮式里程位置，沿下一段对应轴补回 */
     FieldPoint encoder_position, imu_position; /* 两种传感器独立累计 */
+    FieldPoint control_position; /* 选定定位源累积的场地坐标，不在路点吸附到规划值 */
     const char *imu_issue;
     float imu_yaw_offset;
     int drive_heading;      /* 当前直线的场地航向，度 */
@@ -17,7 +18,8 @@ typedef struct {
     bool checking_stop, wheels_checked;
     bool waiting_xy;
     PositionSource source;
-    uint16_t test_rpm;
+    uint16_t test_rpm, turn_rpm;
+    bool pose_control;
     RaceIoMode mode;
 } RaceIo;
 
@@ -30,6 +32,7 @@ void RaceIo_Start(RaceIo *io, const RaceConfig *cfg);
 void RaceIo_StartMode(RaceIo *io, const RaceConfig *cfg, RaceIoMode mode);
 void RaceIo_Poll(RaceIo *io, Race *race, uint32_t now);
 FieldPoint RaceIo_EncoderPosition(const RaceIo *io);
+FieldPoint RaceIo_ControlPosition(const RaceIo *io);
 const char *RaceIo_ImuPosition(const RaceIo *io, uint32_t now, bool finish, FieldPoint *position);
 void RaceIo_Stop(void);
 #endif

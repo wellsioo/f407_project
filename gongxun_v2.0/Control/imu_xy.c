@@ -2,7 +2,7 @@
 #include <math.h>
 #include <string.h>
 
-/* A bad sample invalidates the run. IMU and fused trials must stop when
+/* A bad sample invalidates the run. IMU-only positioning must stop when
  * integration is interrupted. Never integrate stale acceleration over a gap. */
 #define MAX_GAP_MS 25U
 #define MAX_RUN_MS 8000U

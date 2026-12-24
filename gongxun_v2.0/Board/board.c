@@ -9,7 +9,6 @@
 #endif
 
 #define LED_PIN (1U << 0)
-static unsigned key_input;
 #define FAULT_FLASH_SLOTS 8192U
 #define FAULT_MAGIC       0xA5U
 static uint32_t reset_flags;
@@ -59,17 +58,6 @@ void Board_Init(void)
     GPIOC->OSPEEDR &= ~3U;
     GPIOC->PUPDR &= ~3U;
     GPIOC->MODER = (GPIOC->MODER & ~3U) | 1U;
-    Board_KeyInput(0);
-}
-
-void Board_KeyInput(unsigned input)
-{
-    /* 核心板 PC1 输入只用内部弱拉。PC13 为可选外接干接点，不依赖第二个按钮。 */
-    const uint32_t pins = (3UL << 2) | (3UL << 26);
-    key_input = input;
-    GPIOC->MODER &= ~pins;
-    GPIOC->PUPDR = (GPIOC->PUPDR & ~pins) |
-                   (input == 2U ? (1UL << 26) : input == 1U ? (2UL << 2) : (1UL << 2));
 }
 
 uint32_t Board_Millis(void) { return (uint32_t)xTaskGetTickCount(); }
@@ -203,11 +191,4 @@ void Board_FaultClear(void)
     RTC->BKP3R = 0U;
     if (base[0] == 0xFFFFFFFFUL) return;
     (void)FlashStore_Erase(LOG_SECTOR);
-}
-
-uint8_t Board_ReadKeys(void)
-{
-    unsigned pin = key_input == 2U ? 13U : 1U;
-    bool high = (GPIOC->IDR & (1UL << pin)) != 0;
-    return high == (key_input == 1U) ? 1U : 0U;
 }

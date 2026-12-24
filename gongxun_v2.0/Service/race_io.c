@@ -46,6 +46,7 @@ void RaceIo_StartMode(RaceIo *io, const RaceConfig *c, RaceIoMode mode)
     unsigned i;
     memset(io, 0, sizeof(*io));
     io->mode = mode;
+    if (mode == RACE_IO_FULL) io->source.mode = LOC_KALMAN;
     if (mode != RACE_IO_BLIND) io->initial = Attitude_Heading();
     MotorBus_SetTolerant(c->tolerant_mode != 0);
     if (mode == RACE_IO_CHASSIS) return;
@@ -110,15 +111,17 @@ static FieldPoint rotate_vector(int32_t x, int32_t y, int deg)
     return p;
 }
 
-FieldPoint RaceIo_EncoderPosition(const RaceIo *io)
+static FieldPoint current_position(const RaceIo *io, bool selected)
 {
-    FieldPoint position = io->encoder_position;
+    FieldPoint position = selected ? io->control_position : io->encoder_position;
     if (io->drive_x || io->drive_y) {
         MotorNavigation nav = MotorBus_Navigation();
         if (nav.distance_valid) {
+            int32_t along = selected ? nav.selected_along_mm : nav.distance_along_mm;
+            int32_t cross = selected ? nav.selected_cross_mm : nav.distance_cross_mm;
             FieldPoint delta = rotate_vector(
-                io->drive_x ? io->drive_x*nav.distance_along_mm : nav.distance_cross_mm,
-                io->drive_y ? io->drive_y*nav.distance_along_mm : nav.distance_cross_mm,
+                io->drive_x ? io->drive_x*along : cross,
+                io->drive_y ? io->drive_y*along : cross,
                 io->drive_heading);
             position.x += delta.x;
             position.y += delta.y;
@@ -126,6 +129,9 @@ FieldPoint RaceIo_EncoderPosition(const RaceIo *io)
     }
     return position;
 }
+
+FieldPoint RaceIo_EncoderPosition(const RaceIo *io) { return current_position(io,false); }
+FieldPoint RaceIo_ControlPosition(const RaceIo *io) { return current_position(io,true); }
 
 const char *RaceIo_ImuPosition(const RaceIo *io, uint32_t now, bool finish, FieldPoint *position)
 {
@@ -152,7 +158,8 @@ static bool submit_turn(RaceIo *io, const Race *race, const Action *a, uint32_t 
     goal.direction = delta > 0 ? CCW : CW;
     goal.degrees = (uint16_t)abs(delta);
     goal.rpm = io->test_rpm ? io->test_rpm : (uint16_t)c->travel_rpm;
-    if (goal.rpm > DOCK_TURN_MAX_RPM) goal.rpm = DOCK_TURN_MAX_RPM;
+    if (io->turn_rpm) goal.rpm = io->turn_rpm;
+    else if (goal.rpm > DOCK_TURN_MAX_RPM) goal.rpm = DOCK_TURN_MAX_RPM;
     for (i=0; i<WHEEL_COUNT; ++i) settings.polarity[i] = (int8_t)c->motor_sign[i];
     settings.turn.kp = c->turn_kp100 * 0.01f;
     settings.turn.ki = c->turn_ki100 * 0.01f;
@@ -177,19 +184,38 @@ static bool submit_drive(RaceIo *io, const Race *race, const Action *a, uint32_t
     if (c->tolerant_mode && drive_yaw * 2U < 8U) drive_yaw = 8U;
     else if (c->tolerant_mode) drive_yaw = (uint16_t)(drive_yaw * 2U);
     if ((!x && !y) || (x && y)) return false;
-    /* 只补本段行进方向的误差。若补偿会掉头或短于底盘可控距离，停车复核。 */
-    if (x) {
-        int32_t corrected = x + io->remainder.x;
-        if (x > 0 ? corrected < 10 : corrected > -10) return false;
-        x = corrected;
-    } else {
-        int32_t corrected = y + io->remainder.y;
-        if (y > 0 ? corrected < 10 : corrected > -10) return false;
-        y = corrected;
-    }
+    RaceIo_Travel(c, t);
     FieldPoint body = rotate_vector(x,y,-race->heading_deg);
+    /* 航点模式保留上一段的两个轴误差，定距模式仍只补沿程误差。 */
+    if (io->pose_control) {
+        FieldPoint target = rotate_vector(end.x-io->control_position.x,
+                                          end.y-io->control_position.y,-race->heading_deg);
+        int32_t along = body.x ? target.x : target.y;
+        int32_t cross = body.x ? target.y : target.x;
+        if (labs(cross)>c->arrival_mm || labs(along)>5000) return false;
+        /* 用目标的实际方向处理短段，允许主轴已到而另一轴还有余差。 */
+        if (along) {
+            if (body.x) body.x = along;
+            else body.y = along;
+        } else if (cross) {
+            body = target;
+            cross = 0;
+        } else {
+            /* 已在目标点，仍走停稳验证。1 mm 在停止死区内。 */
+            body.x = 1;
+            body.y = 0;
+        }
+        t->pose_control = true;
+        t->cross_target_mm = (int16_t)cross;
+        t->arrival_mm = (uint16_t)c->arrival_mm;
+    } else {
+        int32_t planned = x ? x : y;
+        int32_t corrected = planned + (x ? io->remainder.x : io->remainder.y);
+        if (planned > 0 ? corrected < 10 : corrected > -10) return false;
+        body = rotate_vector(x ? corrected : 0,y ? corrected : 0,-race->heading_deg);
+    }
     goal.direction = body.x ? (body.x > 0 ? FORWARD : BACKWARD) : (body.y > 0 ? LEFT : RIGHT);
-    goal.distance_mm = (uint16_t)(labs(x) + labs(y));
+    goal.distance_mm = (uint16_t)(labs(body.x) + labs(body.y));
     goal.mode = DRIVE_MOVE;
     goal.rpm = io->test_rpm ? io->test_rpm : (uint16_t)c->travel_rpm;
     goal.source = io->source;
@@ -201,7 +227,6 @@ static bool submit_drive(RaceIo *io, const Race *race, const Action *a, uint32_t
     settings.lock.kp = c->kp100 * 0.01f;
     settings.lock.ki = c->ki100 * 0.01f;
     settings.lock.kd = c->kd100 * 0.01f;
-    RaceIo_Travel(c, t);
     t->cautious_stop = io->mode == RACE_IO_CHASSIS;
     t->heading = io->initial.phase + race->heading_deg;
     t->generation = io->initial.generation;
@@ -221,8 +246,9 @@ static bool submit_drive(RaceIo *io, const Race *race, const Action *a, uint32_t
 /* 每次换向或长边分段都要重新建立静态偏置。等待时仍执行上位机续期和超时检查。 */
 static bool begin_line(RaceIo *io, Race *r, const Action *a, uint32_t now)
 {
-    if (io->source.mode != LOC_ENCODER ||
-        (io->source.mount && !io->imu_issue)) {
+    bool observe_xy = io->source.mount && !io->imu_issue;
+    if (io->source.mode == LOC_IMU ||
+        (observe_xy && (io->source.mode == LOC_ENCODER || !strcmp(Attitude_XYReady(),"rest")))) {
         io->waiting_xy = true;
         io->started = now;
         return true;
@@ -285,6 +311,7 @@ static const char *check_start_pose(const RaceConfig *c, unsigned axis, const Ar
 static const char *motor_fault(const MotorOutcome *out)
 {
     if (out->reason == MOTOR_STOP_TIMEOUT) return "wheel_not_stopped";
+    if (out->reason == MOTOR_POSE_LOST) return "pose_lost";
     if (out->reason == MOTOR_XY_INVALID) return "xy_invalid";
     if (out->reason == MOTOR_XY_LIMIT) return "xy_limit";
     if (out->reason == MOTOR_XY_DISAGREE) return "xy_disagree";
@@ -317,6 +344,12 @@ static const char *check_arrival(RaceIo *io, Race *r, FieldPoint end,
                                      io->drive_x ? out->cross_mm : 0,io->drive_heading);
     int32_t limit = r->cfg->arrival_mm;
     int32_t hard = r->cfg->tolerant_mode ? (limit * 3 > 45 ? limit * 3 : 45) : limit;
+    if (io->pose_control) {
+        int32_t ex = end.x-io->control_position.x, ey = end.y-io->control_position.y;
+        if (labs(dx ? ex : ey)>limit) return "distance";
+        if (labs(dx ? ey : ex)>limit) return "cross_track";
+        return NULL;
+    }
     if (labs(out->error_mm) > hard) return "distance";
     if (labs(out->cross_mm) > hard) return "cross_track";
     if (dx) {
@@ -341,12 +374,17 @@ static bool motor_complete(RaceIo *io, Race *r, const Action *a, RaceReply *repl
     MotorOutcome out;
     if (io->waiting_xy) {
         bool expired = now - io->started >= 3000U;
-        bool required = io->source.mode != LOC_ENCODER;
+        bool required = io->source.mode == LOC_IMU;
         if (expired && required) {
             reply->error = "xy_rest";
             return true;
         }
-        if (!expired && (now - io->started < 800U || strcmp(Attitude_XYReady(),"ready"))) return false;
+        if (!expired) {
+            const char *xy = Attitude_XYReady();
+            /* 卡尔曼只在有加速度帧且正在静置时等待可选观测。 */
+            if (io->source.mode == LOC_KALMAN ? !strcmp(xy,"rest") :
+                (now - io->started < 800U || strcmp(xy,"ready"))) return false;
+        }
         if (required && Attitude_BeginMoveXY()) return false;
         io->waiting_xy = false;
         if (submit_drive(io,r,a,now)) return false;
@@ -382,6 +420,7 @@ static bool motor_complete(RaceIo *io, Race *r, const Action *a, RaceReply *repl
         io->imu_issue = RaceIo_ImuPosition(io, now, true, &imu_position);
         io->imu_position = imu_position;
         io->encoder_position = RaceIo_EncoderPosition(io);
+        io->control_position = RaceIo_ControlPosition(io);
         reply->error = check_arrival(io, r, a->end, &out);
         io->drive_x = io->drive_y = 0;
         if (reply->error) return true;
@@ -425,7 +464,8 @@ void RaceIo_Poll(RaceIo *io, Race *r, uint32_t now)
         return;
     }
     if (io->ticket != order->ticket) {
-        if (order->action.type == TURN_TO && !Route_TurnClear(r->cfg,io->encoder_position)) {
+        if (order->action.type == TURN_TO && (!Route_TurnClear(r->cfg,io->encoder_position) ||
+            (io->pose_control && !Route_TurnClear(r->cfg,io->control_position)))) {
             Race_Fail(r,"turn_space");
             return;
         }

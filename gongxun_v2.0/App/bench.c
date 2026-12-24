@@ -19,17 +19,17 @@ static bool alive_enabled = true;
 static void status(uint32_t now)
 {
     Console_Print("GONGXUN v2.0 BENCH tick_ms=%lu clock=PLL sys=%lu hclk=%lu "
-                  "pclk1=%lu pclk2=%lu reset_csr=%08lX keys=%u\r\n",
+                  "pclk1=%lu pclk2=%lu reset_csr=%08lX\r\n",
                   (unsigned long)now, (unsigned long)BOARD_CORE_HZ,
                   (unsigned long)BOARD_CORE_HZ, (unsigned long)BOARD_PCLK1_HZ,
                   (unsigned long)BOARD_PCLK2_HZ,
-                  (unsigned long)Board_ResetFlags(), (unsigned)Board_ReadKeys());
+                  (unsigned long)Board_ResetFlags());
 }
 
 static void command(char *line, uint32_t now)
 {
     unsigned argc = 0U;
-    char *argv[10]; /* 第十项用于识别多余参数，不能截成合法的九项分段指令。 */
+    char *argv[14]; /* 放料调试准备最多 13 项，多余参数必须拒绝。 */
     char *token = strtok(line, " ");
     while (token && argc < sizeof(argv)/sizeof(argv[0])) {
         argv[argc++] = token;
@@ -43,9 +43,9 @@ static void command(char *line, uint32_t now)
     } else if (argc == 1U && !strcmp(argv[0], "status")) {
         status(now);
     } else if (argc == 1U && !strcmp(argv[0], "help")) {
-        Console_Print("race status/dry/ready/trial/blind/segment/chassis/stop\r\n"
+        Console_Print("race status/dry/ready/trial/blind/segment/chassis/go/stop\r\n"
                       "cfg info/get/begin/set/bench/apply/discard/pulse/hold | fault [clear] | screen test/clear\r\n");
-        Console_Print("cfg key | cfg save hash mask mode | cfg datum hash | sight n view code hash\r\n");
+        Console_Print("cfg save hash mask mode | cfg datum hash | sight n view code hash\r\n");
         Console_Print("ping/status/rtos/ports | alive on/off | code <task> | qr <baud>\r\n"
                       "imu [on [baud]/test] | xy start/read/end\r\n");
         Console_Print("zdt <id> ver/mv/enc/speed/pos/flags/homeflags/opt/hb/both/cfg\r\n"
@@ -56,7 +56,7 @@ static void command(char *line, uint32_t now)
                       "spin 1..4 +/- 1..20turns 10..200rpm | keep\r\n"
                       "step <dir> [1..256] | drive <dir> <1..15> | hold <f/b/l/r> <rpm>\r\n");
         Console_Print("move <f/b/l/r> 10..5000mm 5..200rpm [live/lock/xy] | manual dir rpm [live/lock/xy] | keep\r\n");
-        Console_Print("fp listen/status/stop/finish | fp ready <x_mm> <y_mm> <cw_cdeg> <hash>\r\n");
+        Console_Print("fp listen/status/go/stop/finish | fp ready <x_mm> <y_mm> <cw_cdeg> <hash>\r\n");
         Console_Print("fp drivecheck x_mm y_mm cw_cdeg hash rpm\r\n");
         Console_Print("pidiag <id> <mode> <zone> <slot> | pidiag stop\r\n");
         Console_Print("arm <5..7> read/zero/clear/mark/run/jog/goto\r\n");

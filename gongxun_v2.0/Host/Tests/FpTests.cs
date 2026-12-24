@@ -52,18 +52,16 @@ namespace Gongxun.Host
             Check(FpGuard.ReadyProblem(profile,board)!=null,"must sync first");
             profile.BoardHash=profile.Hash;
             board.Known=true; board.Generation=1; board.Hash=profile.Hash;
-            board.Mask=8191; board.VerifiedInput=profile["key_input"].Value;
+            board.Mask=8191;
             Check(FpGuard.ReadyProblem(profile,board)!=null,"unverified local measures");
             profile.MeasuredMask=8191;
             string problem=FpGuard.ReadyProblem(profile,board);
             Check(problem==null,"verified profile "+problem);
             board.Mask=8190;
             Check(FpGuard.ReadyProblem(profile,board)!=null,"one missing on board");
-            board.Mask=8191; board.VerifiedInput=-1;
-            Check(FpGuard.ReadyProblem(profile,board)!=null,"unverified key");
-            board.VerifiedInput=profile["key_input"].Value; board.Recovered=true;
+            board.Mask=8191; board.Recovered=true;
             Check(FpGuard.ReadyProblem(profile,board)!=null,"fallback profile");
-            Console.WriteLine("PASS FP pose, measured profile, KEY, advice vs execution, fresh stop and counters");
+            Console.WriteLine("PASS FP pose, measured profile, host authorization, advice vs execution, fresh stop and counters");
         }
     }
 }

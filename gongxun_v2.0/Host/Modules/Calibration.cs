@@ -19,11 +19,9 @@ namespace Gongxun.Host
         private readonly CheckBox measured = new CheckBox { Content = "本组已实测" };
         private readonly TextBlock badge = UI.Text("", 12, UI.Gold);
         private readonly Button restoreWiring;
-        private readonly Button upload, download, capture, cancel, persist, check, datum, info, bench;
-        private readonly ComboBox power = UI.Select(176, BoardProfile.Modes);
-        private readonly ComboBox key = UI.Select(150, "KEY · PC1 低有效", "KEY · PC1 高有效", "外接 · PC13 低有效");
+        private readonly Button upload, download, capture, cancel, persist, datum, info, bench;
+        private readonly ComboBox power = UI.Select(212, BoardProfile.Modes);
         private readonly TextBlock storage = UI.Text("", 12, UI.Muted);
-        private readonly TextBlock keyStatus = UI.Text("", 12, UI.Muted);
         private readonly WrapPanel vision = new WrapPanel { Margin = new Thickness(0,0,0,8) };
         private readonly TextBlock samples = UI.Text("", 12, UI.Mint);
         private readonly WrapPanel axes = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
@@ -57,19 +55,12 @@ namespace Gongxun.Host
             persist = UI.Button("下发并保存", Persist, true);
             datum = UI.Button("三轴认标记", Datum);
             datum.ToolTip = "已手动对齐三处收车标记后，将本次编码器位置设为档案对应坐标。不会自动转动";
-            check = UI.Button("KEY 自检", Sync.CheckKey);
-            check.ToolTip = "正常上电后按提示操作，不按 RST，不会发车";
-            key.SelectionChanged += delegate {
-                if (drawing || key.SelectedIndex < 0) return;
-                profile.Edit(profile["key_input"], key.SelectedIndex.ToString());
-                Badge();
-            };
             Row(UI.Label("下次上电"), power, persist, datum, storage);
             bench = UI.Button("下发示教范围", Sync.Teach);
             bench.ToolTip = "使用本表手动限位和舵机范围，允许 13 个点尚未教完。仅写 RAM，暂时禁用比赛";
             restoreWiring = UI.Button("恢复实车插座", RestoreWiring);
             restoreWiring.ToolTip = "只改草稿。旧 U10 屏幕改为 U14，舵机插座设为 PB4 雷达、PB5 夹爪、PB6 料盘";
-            Row(UI.Label("启动输入"), key, check, keyStatus, bench, restoreWiring);
+            Row(UI.Label("上位机启动"), bench, restoreWiring);
             var axis = UI.Select(110, "5 回转", "6 升降", "7 伸缩");
             axes.Children.Add(UI.Button("读三轴每圈脉冲", Sync.ReadMotorSetup));
             axes.Children.Add(UI.Button("记录收车姿态", Sync.CaptureFolded));
@@ -163,7 +154,7 @@ namespace Gongxun.Host
             if (issue != null) { Report(issue, true); return; }
             string note = mode == 0 ? "上电仅恢复参数，三轴不建立参考点。" :
                 "每次冷启动前先对齐三轴收车标记。软件无法检查实际摆放，摆错会导致坐标错误。";
-            if (mode == 2) note += "\n进入待赛后，短按并松开 KEY 会启动实车。请核对起点与所有实测项。";
+            if (mode == 2) note += "\n进入待赛后，在“整场与单件”点“上位机启动”。请核对起点与所有实测项。";
             if (mode == BoardProfile.TeachMarks) note += "\n上电后启用手动示教，比赛任务保持禁用。";
             string prompt = "保存当前整表和实测勾选到主控 Flash？\n下次上电将" + BoardProfile.Modes[mode] +
                 "。默认起点为 " + profile["zone"].Value + " 区。\n" + note +
@@ -211,9 +202,6 @@ namespace Gongxun.Host
             restoreWiring.IsEnabled = !profile.Busy;
             storage.Text = legacy ? "接线不符，请恢复实车插座后复测" : Sync.Board.Summary(profile);
             storage.Foreground = legacy || Sync.Board.Recovered ? UI.Red : UI.Muted;
-            bool ok = Sync.Board.VerifiedInput == profile["key_input"].Value;
-            keyStatus.Text = (ok ? "该输入已通过自检" : "待自检，正常上电后再按") + "    ·    RST 只复位";
-            keyStatus.Foreground = ok ? UI.Mint : UI.Gold;
             badge.Foreground = profile.Synced ? UI.Mint : UI.Gold;
         }
 
@@ -222,8 +210,8 @@ namespace Gongxun.Host
             bool idle = !profile.Busy;
             form.IsEnabled = group.IsEnabled = measured.IsEnabled = pose.IsEnabled = idle;
             upload.IsEnabled = download.IsEnabled = capture.IsEnabled = info.IsEnabled =
-                persist.IsEnabled = bench.IsEnabled = check.IsEnabled = datum.IsEnabled = axes.IsEnabled = teach.IsEnabled = idle && live();
-            key.IsEnabled = power.IsEnabled = idle;
+                persist.IsEnabled = bench.IsEnabled = datum.IsEnabled = axes.IsEnabled = teach.IsEnabled = idle && live();
+            power.IsEnabled = idle;
             vision.IsEnabled = idle && live();
             cancel.IsEnabled = !idle;
             Badge();
@@ -233,7 +221,6 @@ namespace Gongxun.Host
         {
             drawing = true;
             form.Children.Clear();
-            key.SelectedIndex = profile["key_input"].Value;
             measured.Visibility = Selected == "容错与联调" ? Visibility.Collapsed : Visibility.Visible;
             measured.IsChecked = profile.Measured.Contains(Selected);
             axes.Visibility = Selected == "三轴软限位" ? Visibility.Visible : Visibility.Collapsed;
@@ -349,7 +336,7 @@ namespace Gongxun.Host
         public override void Receive(Frame f, long now)
         {
             Sync.Receive(f);
-            if (f.Type == "PARAM" || f.Type == "KEY" || f.Type == "DATUM") {
+            if (f.Type == "PARAM" || f.Type == "DATUM") {
                 Sample(now);
                 if (f.Type == "PARAM" && (f.Get("state") == "info" || f.Get("state") == "saved") &&
                     Sync.Board.Known && Sync.Board.Generation > 0) power.SelectedIndex = Sync.Board.Mode;

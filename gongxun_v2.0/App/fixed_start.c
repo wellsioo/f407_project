@@ -4,7 +4,6 @@
 #include "axis_pack.h"
 #include "motor_bus.h"
 #include "race_app.h"
-#include "board.h"
 #include "console.h"
 #include <string.h>
 
@@ -25,8 +24,7 @@ bool FixedStart_Failed(void) { return task.failed_axis != 0; }
 
 bool FixedStart_Begin(const RaceConfig *cfg, bool power, bool match, uint32_t now)
 {
-    uint8_t keys = Board_ReadKeys();
-    if (task.active || keys || !MotorBus_References(NULL)) return false;
+    if (task.active || !MotorBus_References(NULL)) return false;
     memset(&task, 0, sizeof(task));
     task.active = true;
     task.last = "checking";
@@ -80,10 +78,7 @@ void FixedStart_Poll(uint32_t now)
 {
     MotorOutcome out;
     unsigned axis;
-    uint8_t keys;
     if (!task.active) return;
-    keys = Board_ReadKeys();
-    if (keys) { FixedStart_Cancel(); return; }
     if (now - task.began >= (task.power ? 15000U : 4000U)) { failed("axis_offline"); return; }
     if ((int32_t)(now-task.next) < 0) return;
     axis = task.sample % ARM_AXES;

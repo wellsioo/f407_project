@@ -243,14 +243,8 @@ namespace Gongxun.Host
             Expect(p["folded_rotate"].Value == 5 && p["safe_lift"].Value == 6 && p["folded_reach"].Value == 7, "fold");
             Expect(sync.SaveProblem(1) != null, "requires marked axes");
             p.MeasuredMask = 8191;
-            Expect(p.Measured.Count == 13 && sync.SaveProblem(2) != null && sync.SaveProblem(1) == null, "key required");
-            sync.CheckKey();
-            Expect(sent.Dequeue() == "cfg key 0", "check input");
-            sync.Receive(new Frame("KEY state=passed input=1"));
-            Expect(p.Busy && sync.Board.VerifiedInput == -1, "reject foreign key");
-            sync.Receive(new Frame("KEY state=passed input=0"));
-            Expect(!p.Busy && sync.SaveProblem(2) == null, "verified");
-            string header = " count=" + p.Fields.Count + " hash=" + p.Hash + " applied=1 keyok=0";
+            Expect(p.Measured.Count == 13 && sync.SaveProblem(2) == null && sync.SaveProblem(1) == null, "host standby save");
+            string header = " count=" + p.Fields.Count + " hash=" + p.Hash + " applied=1";
             string flash = header + " saved=" + p.Hash + " mask=8191 gen=9 boot=2 recovered=0";
             sync.SaveToBoard(2);
             Expect(sent.Dequeue() == "cfg begin", "one click starts upload");
@@ -273,7 +267,7 @@ namespace Gongxun.Host
                 Expect(sent.Dequeue() == "cfg get " + f.Key, "read");
                 sync.Receive(new Frame("PARAM state=read key=" + f.Key + " value=" + f.Value));
             }
-            Expect(p.Synced && p.MeasuredMask == 8191 && sync.Board.VerifiedInput == 0, "resume after reconnect");
+            Expect(p.Synced && p.MeasuredMask == 8191 && sync.Board.Mode == 2, "resume after reconnect");
             sync.Datum();
             Expect(sent.Dequeue() == "cfg datum " + p.Hash && p.Busy, "datum only");
             sync.Receive(new Frame("DATUM state=checking match=0"));
@@ -337,7 +331,7 @@ namespace Gongxun.Host
             p.Edit(p["axis[0].ppr"], p["axis[0].ppr"].Value == 3200 ? "6400" : "3200");
             Expect(!p.Measured.Contains("视觉纠偏") && !p.Measured.Contains("同色码垛") &&
                 !p.Measured.Contains("转盘与车槽") && p.Measured.Contains("底盘与保向"), "recheck arm after scale change");
-            System.Console.WriteLine("PASS host flash transaction, key, reconnect, measured mask, PPR, limit and fold");
+            System.Console.WriteLine("PASS host flash transaction, standby, reconnect, measured mask, PPR, limit and fold");
         }
 
         private static void CheckTransfer(RaceProfile p)

@@ -89,10 +89,6 @@ uint32_t Board_Millis(void) { return tick; }
 uint32_t Board_ResetFlags(void) { return 0; }
 static bool cold_boot;
 bool Board_PowerOn(void) { return cold_boot; }
-static uint8_t keys;
-static unsigned active_input;
-void Board_KeyInput(unsigned input) { assert(input <= 2U); active_input = input; }
-uint8_t Board_ReadKeys(void) { return keys; }
 static bool sim_led;
 void Board_ToggleLed(void) { sim_led = !sim_led; toggles++; }
 void Board_SetLed(bool on) { sim_led = on; }
@@ -218,7 +214,7 @@ static void check_boot(void)
     command("help\n", "move <f/b/l/r>");
     assert(strstr((char *)bytes, "screen test") && strstr((char *)bytes, "arm <5..7>"));
     assert(strstr((char *)bytes,"spin 1..4") && strstr((char *)bytes,"fold <hash>"));
-    assert(strstr((char *)bytes,"chassis/stop") && Serial_Stats(PORT_DEBUG).tx_rejected == 0);
+    assert(strstr((char *)bytes,"chassis/go/stop") && Serial_Stats(PORT_DEBUG).tx_rejected == 0);
     command("status\n", "clock=PLL sys=168000000");
     tick = 500;
     command("", "");
@@ -940,10 +936,12 @@ static void check_manual_xy(void)
     command("locmove l 500 60 imu 0\n","ERR");
     command("locmanual l 60 typo 1\n","ERR");
     assert(!drain(PORT_MOTOR));
-    command("locmove l 500 60 fuse 1\n","");
+    command("locmove l 500 60 fuse 1\n","ERR");
+    assert(!drain(PORT_MOTOR));
+    command("locmove l 500 60 imu 1\n","");
     preflight_stream(4,0,stationary_sample);
     assert(drain(PORT_MOTOR)==37);
-    command("nav\n","loc=fuse lateral=1 wheel=0");
+    command("nav\n","loc=imu lateral=1 wheel=0");
     tick+=26;
     command("","ERR LOC invalid");
     verify_stop();
@@ -957,14 +955,17 @@ static void check_position_modes(void)
     DriveSettings settings={.polarity={1,-1,1,-1},.lock=ROBOT_LOCK_GAINS,.strafe_scale=1.0f};
     DriveGoal g={.mode=DRIVE_MOVE,.direction=FORWARD,.rpm=60,.distance_mm=50,.lock=true,.line_xy=true};
     const int raw_x[]={50,20,-50,-20}, raw_y[]={20,-50,-20,50};
-    const int along[]={0,50,15}, cross[]={0,20,6};
-    unsigned mode, mount, k;
+    const int along[]={0,50}, cross[]={0,20};
+    const PositionMode modes[]={LOC_ENCODER,LOC_IMU,LOC_KALMAN};
+    unsigned i, mount, k;
     DriveOutput out;
     DriveCycle c={.now=0};
     c.sample.has_angle=c.sample.has_gyro=true;
     c.complete_frame=c.emit=c.inertial_valid=true;
-    for (mode=LOC_ENCODER;mode<=LOC_FUSED;mode++) for (mount=1;mount<=4;mount++) {
-        g.source.mode=(PositionMode)mode;
+    assert(!Drive_SourceValid((PositionSource){(PositionMode)2,1}));
+    for (i=0;i<sizeof(modes)/sizeof(modes[0]);++i) for (mount=1;mount<=4;mount++) {
+        PositionMode mode=modes[i];
+        g.source.mode=mode;
         g.source.mount=(uint8_t)mount;
         assert(Drive_Prepare(&g,&settings,&c.request));
         for (k=0;k<=9;k++) {
@@ -973,16 +974,23 @@ static void check_position_modes(void)
             c.sample.angle_ms=c.sample.gyro_ms=c.now=k*25;
             c.inertial_x=k ? raw_x[mount-1] : 0;
             c.inertial_y=k ? raw_y[mount-1] : 0;
+            c.aligned.heading_valid=true;
+            c.aligned.angle_ms=c.now;
+            c.inertial_valid=mode!=LOC_KALMAN;
             Drive_Update(&c,&out);
             if (!k) { assert(out.status==DRIVE_OK); continue; }
-            assert(out.report.delta_md==along[mode] && out.report.cross_mm==cross[mode]);
+            if (mode==LOC_KALMAN) {
+                /* Without acceleration frames, four fixed encoders still locate at the origin. */
+                assert(out.report.kf_frames==k);
+                assert(out.report.delta_md==0 && out.report.cross_mm==0);
+            } else assert(out.report.delta_md==along[mode] && out.report.cross_mm==cross[mode]);
             assert(out.report.wheel_delta_mm==0 && out.report.wheel_cross_mm==0);
             if (mode==LOC_IMU && k==9) assert(out.status==DRIVE_DONE);
             else {
                 assert(out.status==DRIVE_OK);
                 if (mode==LOC_IMU) assert(out.axes[0].mode==AX_STOP);
                 else assert(out.axes[0].mode==AX_SPEED);
-                if (mode==LOC_FUSED) assert(out.report.trim_mrpm<0);
+                if (mode==LOC_KALMAN) assert(out.report.trim_mrpm==0);
             }
         }
     }
@@ -991,6 +999,7 @@ static void check_position_modes(void)
     g.source.mount=1;
     assert(Drive_Prepare(&g,&settings,&c.request));
     c.start=true;
+    c.inertial_valid=true;
     c.inertial_x=50;
     c.inertial_y=-20;
     Drive_Update(&c,&out);
@@ -1006,7 +1015,7 @@ static void check_position_modes(void)
     c.sample.angle_ms=c.sample.gyro_ms=c.now+=7500;
     Drive_Update(&c,&out);
     assert(out.status==DRIVE_XY_LIMIT);
-    puts("PASS XY encoder / IMU / fused: four mountings, cross trim, stop, timeout, drift and missing samples");
+    puts("PASS XY encoder / IMU / yaw Kalman: four mountings, cross trim, stop, timeout, drift and missing samples");
 }
 
 static void check_line_xy(void)
@@ -1027,6 +1036,8 @@ static void check_line_xy(void)
             cycle.start=k==0;
             cycle.sample.angle_ms=cycle.sample.gyro_ms=cycle.now=k*25;
             cycle.complete_frame=k==2;
+            cycle.aligned.heading_valid=true;
+            cycle.aligned.angle_ms=cycle.now;
             for (w=0;w<4;++w) {
                 int side = w==0 || w==3 ? -direction : direction;
                 cycle.encoder_delta[w]= k==1 ? settings.polarity[w]*(side*30000+drift*6000) : 0;

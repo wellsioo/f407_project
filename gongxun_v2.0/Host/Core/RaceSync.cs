@@ -6,7 +6,7 @@ namespace Gongxun.Host
     // 参数表按键名逐条应答。应用、落盘、认标记是独立操作，不用超时推断成功。
     internal sealed partial class RaceSync
     {
-        private enum Operation { None, Upload, Download, Save, Datum, Key, Capture, Observe }
+        private enum Operation { None, Upload, Download, Save, Datum, Capture, Observe }
         private readonly RaceProfile profile;
         private readonly Func<string, bool> send;
         private readonly Action<string, bool> report;
@@ -25,7 +25,7 @@ namespace Gongxun.Host
             confirmed = profile.Fields.ConvertAll(f => f.Value).ToArray();
         }
 
-        private int index, boot, mask, input;
+        private int index, boot, mask;
         private uint expected;
         private bool staging, readApplied, teachUpload, readBench;
         public event Action Updated;
@@ -69,7 +69,7 @@ namespace Gongxun.Host
 
         public void Tick()
         {
-            int timeout = operation == Operation.Observe ? 19000 : operation == Operation.Key ? 13500 :
+            int timeout = operation == Operation.Observe ? 19000 :
                 operation == Operation.Save || operation == Operation.Datum ? 6500 : 2200;
             if (profile.Busy && watch.ElapsedMilliseconds > timeout) {
                 if (operation == Operation.Save) Board.Reset();
@@ -81,7 +81,7 @@ namespace Gongxun.Host
         public void Cancel(bool stopCheck)
         {
             if (!profile.Busy) return;
-            bool stop = operation == Operation.Key || operation == Operation.Datum || operation == Operation.Observe;
+            bool stop = operation == Operation.Datum || operation == Operation.Observe;
             bool writing = operation == Operation.Save;
             if (writing) Board.Reset();
             End(writing ? "已停止等待写入结果，请读回核对。已提交的存档不会撤销。" : "已取消本次操作。", true);
@@ -122,10 +122,7 @@ namespace Gongxun.Host
 
         public string SaveProblem(int mode)
         {
-            string problem = profile.StartupProblem(mode);
-            if (problem == null && mode == 2 && Board.VerifiedInput != profile["key_input"].Value)
-                return RaceMessages.Text("key_unverified");
-            return problem;
+            return profile.StartupProblem(mode);
         }
 
         public void SaveToBoard(int mode)
@@ -139,17 +136,6 @@ namespace Gongxun.Host
         }
 
         public void Datum() { ApplyThen(Operation.Datum); }
-
-        public void CheckKey()
-        {
-            if (profile.Busy) return;
-            input = profile["key_input"].Value;
-            if (profile.Invalid.Contains("key_input")) { report("请选择一个按键输入。", true); return; }
-            Board.VerifiedInput = -1;
-            Begin(Operation.Key);
-            report("请先松开 KEY，等待按下提示。全程无需碰 RST。", false);
-            Request("cfg key " + input);
-        }
 
         private void FollowUp()
         {
@@ -189,20 +175,6 @@ namespace Gongxun.Host
                 uint.TryParse(f.Get("hash"), out hash) && (f.Get("applied") == "0" || f.Get("applied") == "1");
         }
 
-        private void KeyReply(Frame f)
-        {
-            if (f.Type != "KEY" || f.Get("input") != input.ToString()) return;
-            switch (f.Get("state")) {
-                case "idle": report("松开 KEY，等屏幕提示。", false); break;
-                case "press": report("现在按下 KEY 并保持，看到松开提示再放手。", false); break;
-                case "release": report("已检测到按下。现在松开 KEY。", false); break;
-                case "passed":
-                    Board.VerifiedInput = input;
-                    End("KEY 自检通过。当前输入可用于待赛，未发出运动指令。", false);
-                    break;
-            }
-        }
-
         private void DatumReply(Frame f)
         {
             if (f.Type != "DATUM") return;
@@ -236,19 +208,18 @@ namespace Gongxun.Host
                         report("固件与上位机的参数表不同，请核对版本。", true);
                     }
                     if (Updated != null) Updated();
-                } else if (f.Type == "ERR" && (f.Word(1) == "DATUM" || f.Word(1) == "KEY"))
+                } else if (f.Type == "ERR" && (f.Word(1) == "DATUM"))
                     report(RaceMessages.Text(f.Get("reason")), true);
                 return;
             }
             if (f.Type == "ERR" && (f.Word(1) == "PARAM" || f.Word(1) == "ARM" ||
-                f.Word(1) == "RACE" || f.Word(1) == "DATUM" || f.Word(1) == "KEY")) {
+                f.Word(1) == "RACE" || f.Word(1) == "DATUM")) {
                 if (operation == Operation.Save && f.Get("reason") == "profile_write") Board.Reset();
                 string axis = (f.Get("id") == "—" || f.Get("id") == "0") ? "" : f.Get("id") + " 号轴 ";
                 End("主控拒绝本次操作  " + axis + RaceMessages.Text(f.Get("reason")), true);
                 return;
             }
             if (operation == Operation.Observe) { ObserveReply(f); return; }
-            if (operation == Operation.Key) { KeyReply(f); return; }
             if (operation == Operation.Datum) return;
             if (operation == Operation.Capture) { CaptureReply(f); return; }
             if (f.Type != "PARAM") return;

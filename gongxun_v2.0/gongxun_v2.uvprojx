@@ -419,9 +419,9 @@
               <FilePath>./App/arm_fold.c</FilePath>
             </File>
             <File>
-              <FileName>key_check.c</FileName>
+              <FileName>process_test.c</FileName>
               <FileType>1</FileType>
-              <FilePath>./App/key_check.c</FilePath>
+              <FilePath>./App/process_test.c</FilePath>
             </File>
             <File>
               <FileName>bench.h</FileName>
@@ -437,11 +437,6 @@
               <FileName>arm_fold.h</FileName>
               <FileType>5</FileType>
               <FilePath>./App/arm_fold.h</FilePath>
-            </File>
-            <File>
-              <FileName>key_check.h</FileName>
-              <FileType>5</FileType>
-              <FilePath>./App/key_check.h</FilePath>
             </File>
             <File>
               <FileName>console.c</FileName>
@@ -897,6 +892,16 @@
               <FileName>chassis.c</FileName>
               <FileType>1</FileType>
               <FilePath>./Control/chassis.c</FilePath>
+            </File>
+            <File>
+              <FileName>pose_filter.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>./Control/pose_filter.c</FilePath>
+            </File>
+            <File>
+              <FileName>pose_filter.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>./Control/pose_filter.h</FilePath>
             </File>
             <File>
               <FileName>imu_xy.c</FileName>

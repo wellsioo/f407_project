@@ -12,6 +12,8 @@
 #include "robot_config.h"
 #include <string.h>
 
+#define FP_HOST_LINK_MS 900U
+
 typedef enum { IDLE, LISTEN, WAIT, PREP, RUN, FOLD, DONE, FAULT } Stage;
 static const char *const stages[] = {"idle","listen","wait","prep","run","fold","done","fault"};
 
@@ -20,7 +22,8 @@ typedef struct {
     Stage stage;
     FpFrame frame;
     FpDriveState pose;
-    uint32_t rx, tx, age;
+    uint32_t rx, tx, age, ticket, hash;
+    bool host_ready;
     uint32_t uart_rx, uart_error, uart_drop;
     uint16_t drive_check_rpm;
     uint8_t step, arm, picked, placed, drive_check;
@@ -29,6 +32,8 @@ typedef struct {
 static struct {
     bool active, pending, cancel, finish, listen, drive_check, changed, can_finish;
     uint16_t x,y,yaw;
+    uint32_t ticket, hash, host_at;
+    bool host_ready, go, running;
     RaceConfig cfg;
     Snapshot latest;
 } request;
@@ -37,8 +42,8 @@ static struct {
     FpParser parser;
     PortStats uart_start;
     Snapshot status;
-    uint32_t started, sent, received, reported, edge, last_idle;
-    bool pressed, released, down, idle_seen, initialized;
+    uint32_t started, sent, received, reported, last_idle;
+    bool idle_seen, initialized;
 } app;
 static uint16_t tx_seq;
 
@@ -57,6 +62,7 @@ static bool start(const RaceConfig *cfg, uint16_t x, uint16_t y, uint16_t yaw,
     bool drive_check = drive_check_rpm != 0;
     if (FpApp_Busy() || !MotorBus_Idle() || (drive_check ? Servo_TimedBusy() : Servo_Busy())) return false;
     request.cfg = *cfg;
+    request.hash = RaceConfig_Hash(cfg);
     if (drive_check) request.cfg.travel_rpm = drive_check_rpm;
     request.x = x;
     request.y = y;
@@ -66,6 +72,8 @@ static bool start(const RaceConfig *cfg, uint16_t x, uint16_t y, uint16_t yaw,
     Runtime_Lock();
     request.active = request.pending = true;
     request.cancel = request.finish = request.can_finish = false;
+    request.host_ready = request.go = request.running = false;
+    if (++request.ticket == 0) ++request.ticket;
     Runtime_Unlock();
     return true;
 }
@@ -91,6 +99,32 @@ bool FpApp_Abort(void)
     return active;
 }
 
+bool FpApp_Go(uint32_t ticket)
+{
+    bool ok;
+    Runtime_Lock();
+    ok = request.active && request.host_ready && !request.cancel && ticket==request.ticket;
+    if (ok) {
+        request.host_ready = false;
+        request.go = true;
+        request.host_at = Board_Millis();
+    }
+    Runtime_Unlock();
+    return ok;
+}
+
+bool FpApp_Beat(uint32_t ticket)
+{
+    bool ok;
+    uint32_t now = Board_Millis();
+    Runtime_Lock();
+    ok = request.active && request.running && !request.cancel && ticket==request.ticket &&
+         now-request.host_at<FP_HOST_LINK_MS;
+    if (ok) request.host_at = now;
+    Runtime_Unlock();
+    return ok;
+}
+
 bool FpApp_Finish(void)
 {
     bool ok;
@@ -113,7 +147,7 @@ void FpApp_Report(bool force)
     if (!send) return;
     Console_Print("FP state=%s rx=%lu tx=%lu type=%u seq=%u permit=%u age=%lu "
                   "x=%u y=%u yaw=%u valid=%u busy=%u step=%u arm=%u pick=%u put=%u "
-                  "a=%u b=%u c=%u error=%s drivecheck=%u test_rpm=%u uart_rx=%lu uart_err=%lu uart_drop=%lu\r\n",
+                  "a=%u b=%u c=%u error=%s drivecheck=%u test_rpm=%u uart_rx=%lu uart_err=%lu uart_drop=%lu ready=%u hash=%lu ticket=%lu\r\n",
                   stages[s.stage], (unsigned long)s.rx, (unsigned long)s.tx,
                   (unsigned)s.frame.type, (unsigned)s.frame.seq, (unsigned)s.frame.flags,
                   (unsigned long)s.age, (unsigned)s.pose.x, (unsigned)s.pose.y, (unsigned)s.pose.yaw,
@@ -121,7 +155,8 @@ void FpApp_Report(bool force)
                   (unsigned)s.picked, (unsigned)s.placed, (unsigned)s.frame.a,
                   (unsigned)s.frame.b, (unsigned)s.frame.c, s.error ? s.error : "-", (unsigned)s.drive_check,
                   (unsigned)s.drive_check_rpm, (unsigned long)s.uart_rx,
-                  (unsigned long)s.uart_error, (unsigned long)s.uart_drop);
+                  (unsigned long)s.uart_error, (unsigned long)s.uart_drop, (unsigned)s.host_ready,
+                  (unsigned long)s.hash,(unsigned long)s.ticket);
 }
 
 static bool transmit(uint32_t now)
@@ -164,7 +199,9 @@ static void begin(uint32_t now)
     uint8_t old;
     memset(&app, 0, sizeof(app));
     FpSession_Init(&app.session, now);
-    app.started = app.edge = now;
+    app.started = now;
+    app.status.ticket = request.ticket;
+    app.status.hash = request.hash;
     app.sent = now - 50U;
     app.reported = now - 250U;
     app.status.stage = request.listen ? LISTEN : WAIT;
@@ -215,18 +252,20 @@ static void receive(uint32_t now)
     }
 }
 
-/* KEY 须先释放，再按下并松开。待机只认新鲜的 FP3 禁止帧，不能靠 FP2 建议开车。 */
-static void wait_key(uint32_t now, bool down)
+/* 上位机启动只消费一次请求，并再次确认 FP3 停帧和 IMU 尚有效。 */
+static void wait_host(uint32_t now)
 {
     HeadingSample h = Attitude_Heading();
-    bool ready = app.idle_seen && now - app.last_idle < 240U && Heading_Fresh(&h, now);
-    if (down != app.pressed) { app.pressed = down; app.edge = now; }
-    if (!ready) { app.released = app.down = false; return; }
-    if (now - app.edge < 60U) return;
-    if (down && app.released) app.down = true;
-    if (down) return;
-    app.released = true;
-    if (!app.down) return;
+    bool ready = app.idle_seen && now-app.last_idle<240U && Heading_Fresh(&h,now);
+    bool go;
+    Runtime_Lock();
+    go = request.go && !request.cancel && ready && now-request.host_at<FP_HOST_LINK_MS;
+    request.go = false;
+    request.host_ready = ready && !go && !request.cancel;
+    request.running = go;
+    app.status.host_ready = request.host_ready;
+    Runtime_Unlock();
+    if (!go) return;
     app.started = now;
     app.status.stage = PREP;
     if (request.drive_check) {
@@ -294,26 +333,29 @@ static void work(uint32_t now, bool finish)
 
 void FpApp_Poll(uint32_t now)
 {
-    bool pending, cancel, finish, terminal, down;
+    bool pending, cancel, finish, terminal, host_lost;
     Stage before;
     Runtime_Lock();
     if (!request.active) { Runtime_Unlock(); return; }
     pending = request.pending;
     cancel = request.cancel;
     finish = request.finish;
+    host_lost = request.running && now-request.host_at>=FP_HOST_LINK_MS;
     request.pending = request.finish = false;
     Runtime_Unlock();
     if (pending) begin(now);
     before = app.status.stage;
-    down = Board_ReadKeys() != 0;
     if (cancel || (before == LISTEN && now - app.started >= 60000U)) stop(NULL);
     else if (before == PREP || before == RUN || before == FOLD) {
-        if (down) stop("canceled");
+        if (host_lost) stop("host_lost");
         else if (now - app.started >= (uint32_t)request.cfg.round_ms) stop("round_timeout");
     }
     if (app.status.stage >= LISTEN && app.status.stage <= FOLD) receive(now);
-    if (app.status.stage == WAIT) wait_key(now, down);
-    else if (app.status.stage >= PREP && app.status.stage <= FOLD) work(now, finish);
+    if (app.status.stage == WAIT) wait_host(now);
+    else {
+        app.status.host_ready = false;
+        if (app.status.stage >= PREP && app.status.stage <= FOLD) work(now,finish);
+    }
     if (app.initialized && (before != app.status.stage || now - app.sent >= 50U)) {
         if (!transmit(now)) stop("fp_tx");
     }
@@ -336,7 +378,7 @@ void FpApp_Poll(uint32_t now)
         request.latest = app.status;
         request.changed = true;
         request.can_finish = may_finish(now);
-        if (terminal) request.active = false;
+        if (terminal) request.active = request.running = request.host_ready = false;
         Runtime_Unlock();
     }
 }

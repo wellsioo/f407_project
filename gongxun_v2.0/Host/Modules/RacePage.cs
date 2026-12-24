@@ -31,8 +31,9 @@ namespace Gongxun.Host
         private readonly Button desktop, dry, stop, query, ready, single, blind, chassis, go;
         private readonly Func<long> clock;
         private uint ticket, armedHash;
+        private bool armedChassis;
         private long lastChassis, nextBeat;
-        private bool remoteRunning, chassisArmed;
+        private bool remoteRunning, hostArmed;
         internal bool SendingRemote { get; private set; }
         private readonly Button faultRead, faultClear;
         private readonly CheckBox tolerantBox = new CheckBox { Content = "比赛容错模式", Margin = new Thickness(0, 0, 12, 0) };
@@ -55,6 +56,7 @@ namespace Gongxun.Host
             this.profile = profile;
             this.trace = trace;
             this.clock = clock;
+            Field.Zone=profile["zone"].Value;
             scenario.SelectedIndex = 1;
             desktop = UI.Button("电脑演练", RunLocal, true);
             dry = UI.Button("板端空跑", Dry);
@@ -67,15 +69,11 @@ namespace Gongxun.Host
                 String.Format("{0:00}   第 {1} 批 · {2} · 第 {3} 件", i + 1, i/12+1, stages[i/3], i%3+1)).ToArray());
             single = UI.Button("单件准备", () => Prepare(true, false));
             blind = UI.Button("无视觉盲测", () => Prepare(true, true));
-            blind.ToolTip = "仅需三轴与舵机（无需树莓派、IMU、四轮），短按并松开 KEY 执行指定一次抓放配合。";
+            blind.ToolTip = "仅需三轴与舵机（无需树莓派、IMU、四轮），就绪后点击“上位机启动”执行指定一次抓放配合。";
             ready = UI.Button("整场准备", () => Prepare(false, false));
-            chassis = UI.Button("空场底盘准备", () => {
-                expectedLeg=null;
-                string mount = legMount.SelectedIndex>0 ? " "+legMount.SelectedIndex : "";
-                if (Send("race chassis " + profile.Hash + " pc"+mount)) legResult.Text="";
-            });
+            chassis = UI.Button("空场底盘准备", () => PrepareChassis(false));
             chassis.ToolTip = "需配套新版固件。仅准备，不发车。无需树莓派、任务码和串口屏，无雷达避障。";
-            go = UI.Button("上位机发车", StartChassis, true);
+            go = UI.Button("上位机启动", StartRemote, true);
             go.ToolTip = "空场底盘专用。点击将启动实车。保持本页和串口连接，按 Esc 或点停止。";
             var actions = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
             actions.Children.Add(trial);
@@ -135,7 +133,7 @@ namespace Gongxun.Host
             timing.Margin = new Thickness(0, 6, 0, 0);
             box.Children.Add(timing);
             // 实车时让就绪、故障和路径点紧跟发车控件，小窗口也能直接看到。
-            View.Children.Insert(View.Children.IndexOf(legResult)+1,UI.Box(box));
+            BuildField(box);
             Footer();
             Note.Margin = new Thickness(0, 9, 0, 0);
             EnableControls();
@@ -180,7 +178,11 @@ namespace Gongxun.Host
             chassis.IsEnabled = canUse && live();
             segmentTools.IsEnabled = canUse && live();
             if (canUse && live()) RefreshLeg();
-            go.IsEnabled = CanStartChassis();
+            if (drawing!=null && Field.Pose==null && !running && Field.Zone!=profile["zone"].Value) {
+                Field.Zone=profile["zone"].Value;
+                RefreshField(clock());
+            }
+            go.IsEnabled = CanStartRemote();
             query.IsEnabled = live();
             wait.IsEnabled = canUse && !live();
             stop.IsEnabled = live() || local;
@@ -276,7 +278,7 @@ namespace Gongxun.Host
                 (isBlind ? "无视觉盲测将仅驱动机械臂与舵机（无需树莓派、IMU、四轮）。\n" :
                            "单件测试将操作机械臂和舵机，底盘保持静止。\n") +
                 trial.Text + "\n" + TrialHint(code.Text.Trim(), n);
-            if (MessageBox.Show(msg + "\n确认三轴参考点、收拢姿态、限位、线序与防坠措施。准备后仍须短按并松开车上 KEY。",
+            if (MessageBox.Show(msg + "\n确认三轴参考点、收拢姿态、限位、线序与防坠措施。准备就绪后点击“上位机启动”。",
                 "进入实车准备", MessageBoxButton.OKCancel, MessageBoxImage.Warning,
                 MessageBoxResult.Cancel) != MessageBoxResult.OK || !live() || !profile.Synced) return;
             string mount = legMount.SelectedIndex>0 ? legMount.SelectedIndex+" " : "";
@@ -299,10 +301,10 @@ namespace Gongxun.Host
             return part + "  " + pocket + " → " + store + (b == 1 ? "（先放同色下层）" : "（空环）");
         }
 
-        private bool CanStartChassis()
+        private bool CanStartRemote()
         {
-            return live() && chassisArmed && !remoteRunning && ticket!=0 && clock()-lastChassis<750 &&
-                   profile.BenchSynced && profile.Hash==armedHash;
+            return live() && hostArmed && !remoteRunning && ticket!=0 && clock()-lastChassis<750 &&
+                   (armedChassis ? profile.BenchSynced : profile.Synced) && profile.Hash==armedHash;
         }
 
         private bool RemoteCommand(string line)
@@ -312,27 +314,27 @@ namespace Gongxun.Host
             finally { SendingRemote=false; }
         }
 
-        private void StartChassis()
+        private void StartRemote()
         {
-            if (!CanStartChassis()) { Warn("请等待本轮就绪回包，核对启停区与参数。"); return; }
+            if (!CanStartRemote()) { Warn("请等待本轮就绪回包，核对启停区与参数。"); return; }
             if (!RemoteCommand("race go "+armedHash+" "+ticket)) { Warn("发车指令未发出。"); return; }
             remoteRunning=true;
             go.IsEnabled=false;
             lastChassis=clock();
             nextBeat=lastChassis+200;
-            headline.Text="空场底盘    已请求发车，等待主控检查";
+            headline.Text="已请求启动，等待主控检查";
             detail.Text="请保持本页打开，按 Esc 或点停止。";
         }
 
-        internal void LeaveChassis()
+        internal void LeaveRun()
         {
-            if (remoteRunning || chassisArmed) Stop();
+            if (remoteRunning || hostArmed) Stop();
         }
 
         internal void Stop()
         {
             expectedLeg=null;
-            remoteRunning=chassisArmed=false;
+            remoteRunning=hostArmed=false;
             ticket=0;
             go.IsEnabled=false;
             if (live()) Send("stop");
@@ -345,13 +347,18 @@ namespace Gongxun.Host
         public override void Reset()
         {
             expectedLeg=null;
-            legMode.SelectedIndex=legMount.SelectedIndex=legAdvance.SelectedIndex=0;
+            legMode.SelectedIndex=PositionModes.Kalman;
+            legMount.SelectedIndex=legAdvance.SelectedIndex=0;
+            controller.SelectedIndex=0;
             legResult.Text="";
             ++generation;
+            Field.Clear();
+            Field.Zone=profile["zone"].Value;
+            RefreshField(clock());
             base.Reset();
             replay.Clear();
             loading = running = false;
-            remoteRunning=chassisArmed=false;
+            remoteRunning=hostArmed=false;
             ticket=0;
             foreach (var bar in progress) bar.Background = UI.Subtle;
             headline.Text = "等待演练";
@@ -363,14 +370,15 @@ namespace Gongxun.Host
         public override void Tick(long now)
         {
             base.Tick(now);
+            if (Field.Stale(now)!=drawing.Stale) RefreshField(now);
             if (remoteRunning && now>=nextBeat) {
                 nextBeat=now+200;
                 if (now-lastChassis>=750 || !RemoteCommand("race beat "+ticket)) {
                     Stop();
-                    Warn("空场巡航通信中断，已请求停车。请确认车轮停稳。");
+                    Warn("实车调试通信中断，已请求停车。请确认车轮停稳。");
                 }
             }
-            if (chassisArmed && !remoteRunning && now-lastChassis>=750) {
+            if (hostArmed && !remoteRunning && now-lastChassis>=750) {
                 ticket=0;
                 detail.Text="就绪回包已过期，请检查串口。";
             }
@@ -423,8 +431,9 @@ namespace Gongxun.Host
 
         public override void Receive(Frame f, long now)
         {
-            if (f.Type=="MOVE" && f.Word(1)=="done" && remoteRunning) ShowLegResult(f);
-            if (remoteRunning && f.Type=="ERR" && f.Word(1)=="MOVE" && f.Word(2)=="stop_verify_timeout") {
+            if (Field.Receive(f,now)) RefreshField(clock());
+            if (f.Type=="MOVE" && f.Word(1)=="done" && remoteRunning && armedChassis) ShowLegResult(f);
+            if (remoteRunning && armedChassis && f.Type=="ERR" && f.Word(1)=="MOVE" && f.Word(2)=="stop_verify_timeout") {
                 legResult.Foreground=UI.Red;
                 legResult.Text="停车未确认 · 1.2 秒内未完成连续两轮零速及末位置核对，检查 "+f.Get("id")+" 号轮"+
                     (f.Get("check")=="pos" ? "位置回包" : "速度回包")+"。";
@@ -473,19 +482,22 @@ namespace Gongxun.Host
                 positionReadout.Text = "";
             }
             if (!chassisRun) legResult.Text="";
-            chassisArmed = chassisRun && state=="armed";
-            if (!chassisRun || !running) { remoteRunning=false; ticket=0; expectedLeg=null; }
-            if (chassisRun && state=="running") lastChassis=now;
-            if (chassisArmed && !remoteRunning) {
+            bool usesHost = chassisRun || mode=="auto" || mode=="trial" || mode=="blind";
+            armedChassis=chassisRun;
+            hostArmed = usesHost && state=="armed";
+            if (!usesHost || !running) { remoteRunning=false; ticket=0; expectedLeg=null; }
+            if (usesHost && state=="running") lastChassis=now;
+            if (hostArmed && !remoteRunning) {
                 lastChassis=now;
-                if (f.Get("face")!="left" || !MatchLeg(f) || f.Get("ready")!="1" || f.Get("imu")!="1" ||
+                if ((chassisRun && (f.Get("face")!="left" || !MatchLeg(f) || f.Get("imu")!="1")) ||
+                    f.Get("ready")!="1" ||
                     !uint.TryParse(f.Get("hash"),out armedHash) || !uint.TryParse(f.Get("ticket"),out ticket))
                     ticket=0;
             }
             string prefix = chassisRun ? "空场底盘" : mode == "look" ? "只读观察" : mode == "dry" ? "演练" : mode == "blind" ? "无视觉单件" : mode == "trial" ? "单件" : mode == "auto" ? "实车" : "待机";
             headline.Foreground = fault ? UI.Red : UI.Mint;
             headline.Text = prefix + "    " + (fault ? (f.Get("error")=="canceled" ? "已取消，请确认车轮停稳" : "已中止  " + Name(f.Get("error"))) :
-                state == "armed" ? (chassisRun ? "等待上位机发车" : "等待车上 KEY") : state == "idle" ? "等待准备" :
+                state == "armed" ? "等待上位机启动" : state == "idle" ? "等待准备" :
                 mode == "look" && state == "done" ? "已结束" : Name(f.Get("stage")));
             if (state == "armed") {
                 foreach (var bar in progress) bar.Background = UI.Subtle;
@@ -493,15 +505,16 @@ namespace Gongxun.Host
                 if (chassisRun) {
                     legResult.Text="";
                     string hint = remoteRunning ? "已请求发车，等待主控检查" :
-                        f.Get("ticket")=="—" ? "请更新主控固件，当前版本不支持上位机发车" :
+                        f.Get("ticket")=="—" ? "请更新主控固件，当前版本不支持上位机启动" :
                         f.Get("face")!="left" ? "请更新主控固件，当前版本不支持左侧对站" :
-                        !MatchLeg(f) ? "分段或起点不匹配，请停止后重新准备" :
+                        f.Get("setup")=="—" ? "请更新主控固件，当前版本不支持切换控制方式" :
+                        !MatchLeg(f) ? "起点、控制方式、定位或限速不匹配，请停止后重新准备" :
                         f.Get("imu")!="1" ? "等待 IMU 在线" :
                         f.Get("xy")!="—" && f.Get("xy")!="off" && f.Get("xy")!="ready" ? InertialComparison.Status(f.Get("xy")) :
                         f.Get("ready")!="1" ? "等待主控就绪" :
-                        CanStartChassis() ? "IMU 在线，清空车道后点“上位机发车”" : "请停止并重新同步参数";
+                        CanStartRemote() ? "IMU 在线，清空车道后点“上位机启动”" : "请停止并重新同步参数";
                     detail.Text=(expectedLeg==null ? "本轮 "+f.Get("zone")+" 区" : SegmentLabel())+"    "+hint;
-                    telemetry.Text="车头按场地图摆放，原料 →，粗加工 ←，暂存 ↑。无避障，切页或断联会请求停车。";
+                    telemetry.Text=(expectedLeg==null ? MotionLabel()+"   " : "")+"原料 →，粗加工 ←，暂存 ↑。无避障，切页或断联会请求停车。";
                     EnableControls();
                     return;
                 }
@@ -509,10 +522,9 @@ namespace Gongxun.Host
                     "      IMU " + (f.Get("imu") == "1" ? "在线" : "等待") +
                     "      显示 " + (f.Get("screen") == "ok" ? "读回通过" : f.Get("screen") == "pi" ? "树莓派" : f.Get("screen") == "warn" ? "容错放行" : "等待");
                 detail.Text = (mode == "auto" ? "本轮 " + f.Get("zone") + " 区    " : "") + devices +
-                    "      " + (f.Get("ready") == "1" && f.Get("release") == "1" ?
-                    "通信就绪，短按并松开 KEY 启动检查" : "检查连接并松开 KEY");
-                telemetry.Text = (mode == "auto" ? "赛前按约 2 秒松开只换本轮起点。 " : "") +
-                    "按满 4 秒退出准备。RST 仅复位。";
+                    "      " + (CanStartRemote() ? "就绪，可点“上位机启动”" :
+                    f.Get("ticket")=="—" ? "请更新主控固件以支持上位机启动" : "等待主控就绪和档案同步");
+                telemetry.Text = "保持本页和串口连接。按 Esc 或点停止可中止。";
                 EnableControls();
                 return;
             }
@@ -520,6 +532,14 @@ namespace Gongxun.Host
                 Values.Reset();
                 Values[0] = f.Get("batch");
                 Values[3] = Frame.RunTime(f.Get("ms"));
+                int px,py,gx,gy;
+                if (int.TryParse(f.Get("px"),out px) && int.TryParse(f.Get("py"),out py) &&
+                    int.TryParse(f.Get("gx"),out gx) && int.TryParse(f.Get("gy"),out gy)) {
+                    int modeIndex=Array.FindIndex(PositionModes.WireModes,id=>id.ToString()==f.Get("src"));
+                    string source=PositionModes.Label(modeIndex<0 ? "" : PositionModes.Codes[modeIndex]);
+                    positionReadout.Text += "\n"+(f.Get("ctl")=="pose"?"坐标闭环":"原定距")+" · "+source+
+                        "    位置 ("+px+", "+py+")    目标 ("+gx+", "+gy+")    误差 ΔX "+(gx-px)+" / ΔY "+(gy-py)+" mm";
+                }
                 detail.Text = f.Get("x")=="—" ? "" : "最近完成路径点  (" + f.Get("x") + ", " + f.Get("y") + ") mm";
                 int head, target;
                 if (int.TryParse(f.Get("head10"),out head) && int.TryParse(f.Get("aimdeg"),out target)) {
@@ -529,7 +549,7 @@ namespace Gongxun.Host
                         (turning ? "  转向中，目标 " : "  目标 ")+target+"°    目标车左 "+left;
                 }
                 telemetry.Text = "空场模式，无实时障碍检测。" + (fault ? (f.Get("err_code")=="—" ? "" : "  故障 " + f.Get("err_code")) :
-                    running ? "  保持本页打开，按 Esc 或点停止。车上 KEY 无效。" : "");
+                    running ? "  保持本页打开，按 Esc 或点停止。" : "");
                 EnableControls();
                 return;
             }
