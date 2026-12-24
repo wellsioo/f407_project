@@ -9,6 +9,10 @@ namespace Gongxun.Host
         internal string State, Error;
         internal uint Rx, Tx, Type, Sequence, Permit, Age, X, Y, Yaw, Valid, Busy, Step, Arm, Pick, Put, A, B, C;
         internal long ReceivedAt;
+        internal bool DriveCheck;
+        internal uint DriveCheckRpm;
+        internal uint UartBytes, UartErrors, UartDrops;
+        internal bool HasUartCounters;
         private static readonly string[] states = { "listen","wait","prep","run","fold","done","fault","idle" };
 
         private static bool Read(Frame f, string key, uint max, out uint value)
@@ -19,7 +23,8 @@ namespace Gongxun.Host
         internal static FpStatus Parse(Frame f, long now)
         {
             if (f.Type != "FP") return null;
-            var p = new FpStatus { State=f.Get("state"), Error=f.Get("error"), ReceivedAt=now };
+            var p = new FpStatus { State=f.Get("state"), Error=f.Get("error"), ReceivedAt=now,
+                DriveCheck=f.Get("drivecheck")=="1" };
             if (Array.IndexOf(states, p.State) < 0 || p.Error == "—" ||
                 !Read(f,"rx",uint.MaxValue,out p.Rx) || !Read(f,"tx",uint.MaxValue,out p.Tx) ||
                 !Read(f,"type",5,out p.Type) || !Read(f,"seq",65535,out p.Sequence) ||
@@ -30,7 +35,22 @@ namespace Gongxun.Host
                 !Read(f,"arm",3,out p.Arm) || !Read(f,"pick",12,out p.Pick) ||
                 !Read(f,"put",12,out p.Put) || !Read(f,"a",65535,out p.A) ||
                 !Read(f,"b",65535,out p.B) || !Read(f,"c",65535,out p.C)) return null;
+            if (!Read(f,"test_rpm",FpGuard.MaxChassisRpm,out p.DriveCheckRpm)) p.DriveCheckRpm=0;
+            p.HasUartCounters=Read(f,"uart_rx",uint.MaxValue,out p.UartBytes) &&
+                Read(f,"uart_err",uint.MaxValue,out p.UartErrors) && Read(f,"uart_drop",uint.MaxValue,out p.UartDrops);
             return p;
+        }
+
+        internal string ReceiveHint
+        {
+            get {
+                if (!HasUartCounters) return "未收到有效帧。可在接口诊断看 UART5 的 RX 和错误数。";
+                if (UartBytes==0 && UartErrors==0 && UartDrops==0)
+                    return "UART5 未收到字节。检查树莓派已启用 FP 输出、GPIO14 TX 到 PD2 RX 及共地。";
+                if (UartErrors!=0 || UartDrops!=0)
+                    return "UART5 接收有错误或丢失。核对 115200、8N1、接线与供电。";
+                return "UART5 有字节，尚无有效 FP 帧。检查树莓派进程、串口控制台占用及帧格式。";
+            }
         }
 
         internal bool Active
@@ -72,7 +92,7 @@ namespace Gongxun.Host
                     case "listen": return "只读监听";
                     case "wait": return "等待 KEY";
                     case "prep": return "准备中";
-                    case "run": return "执行模式";
+                    case "run": return DriveCheck ? "仅底盘" : "执行模式";
                     case "fold": return "雷达收回中";
                     case "done": return "已结束";
                     case "fault": return Error=="canceled" ? "已取消" : "故障";
@@ -94,6 +114,8 @@ namespace Gongxun.Host
                 case "fp_peer_active": return "准备期间树莓派已经请求运动，请先切回 FP3 停帧。";
                 case "fp_flags": return "树莓派发来的使能位异常。";
                 case "fp_arm": return "请检查三轴、舵机和机械动作参数。";
+                case "fp_test_arm": return "底盘测试收到机械臂指令，已中止。检查树莓派是否启动了正确模式。";
+                case "fp_test_rpm": return "避障测试限速必须在 5–200 电机 RPM 之间。";
                 case "fp_lost": return "未持续收到树莓派的执行帧，检查 U10。";
                 case "fp_step": return "机械动作顺序或槽号、环号不匹配。";
                 case "fp_changed": return "同一步的动作参数发生变化。";
@@ -109,6 +131,8 @@ namespace Gongxun.Host
 
     internal static class FpGuard
     {
+        internal const int MaxChassisRpm = 200;
+        internal const int MinDriveCheckRpm = 5;
         // 限位是备份规划器允许的最小净空。实际 clearance_mm 可能更大。
         private static bool Position(string s, out int n)
         {
@@ -117,12 +141,24 @@ namespace Gongxun.Host
 
         internal static string ReadyLine(string x, string y, string degrees, uint hash)
         {
+            return StartLine("ready",x,y,degrees,hash);
+        }
+
+        internal static string DriveCheckLine(string x, string y, string degrees, uint hash, int rpm)
+        {
+            if (rpm < MinDriveCheckRpm || rpm > MaxChassisRpm) return null;
+            string line=StartLine("drivecheck",x,y,degrees,hash);
+            return line==null ? null : line+" "+rpm.ToString(CultureInfo.InvariantCulture);
+        }
+
+        private static string StartLine(string mode, string x, string y, string degrees, uint hash)
+        {
             int px, py;
             decimal yaw;
             if (!Position(x.Trim(),out px) || !Position(y.Trim(),out py) ||
                 !decimal.TryParse(degrees.Trim(), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture,out yaw) ||
                 yaw < 0 || yaw >= 360 || decimal.Truncate(yaw*100) != yaw*100) return null;
-            return String.Format(CultureInfo.InvariantCulture, "fp ready {0} {1} {2} {3}", px, py, (int)(yaw*100), hash);
+            return String.Format(CultureInfo.InvariantCulture, "fp {0} {1} {2} {3} {4}", mode, px, py, (int)(yaw*100), hash);
         }
 
         internal static string ReadyProblem(RaceProfile profile, BoardProfile board)
@@ -133,9 +169,12 @@ namespace Gongxun.Host
             if ((profile.MeasuredMask & 8191) != 8191 || (board.Mask & 8191) != 8191)
                 return "实车准备需完成 13 组实测并保存到主控。";
             if (board.VerifiedInput != profile["key_input"].Value) return RaceMessages.Text("key_unverified");
-            if (profile["screen_port"].Value != 4 || profile["pi_baud"].Value != 115200 ||
-                profile["servo[0].port"].Value != 1 || profile["servo[1].port"].Value != 3 || profile["servo[2].port"].Value != 2)
-                return "请核对 U14 屏口、U10 的 115200 波特率和三组舵机插座。";
+            if (profile["screen_port"].Value != 4 || profile["pi_baud"].Value != 115200)
+                return "请核对 U14 屏口和 U10 的 115200 波特率。";
+            for (int i=0; i<3; ++i) {
+                var port=profile["servo["+i+"].port"];
+                if (port.Value!=port.Initial) return "请核对三组舵机插座，1 雷达、2 夹爪、3 料盘。";
+            }
             return profile.StartupProblem(2);
         }
     }

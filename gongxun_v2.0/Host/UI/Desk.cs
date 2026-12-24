@@ -78,6 +78,7 @@ namespace Gongxun.Host
         private readonly ScoreboardPage scoreboard;
         private readonly PiPage pi;
         private readonly FpPage fp;
+        private readonly SurveyPage survey;
         private Inbox inbox;
         private BenchDemo simulator;
         private long nextScan;
@@ -117,25 +118,34 @@ namespace Gongxun.Host
             };
             chassis = new ChassisPage(Send, live, profile, calibration.Sync);
             servo = new ServoPage(Send, profile, () => clock.ElapsedMilliseconds);
-            stepper = new StepperPage(Send, live, chassis.SetWheelSign);
+            stepper = new StepperPage(Send, live, chassis.SetWheelSign, profile, () => clock.ElapsedMilliseconds);
             scoreboard = new ScoreboardPage(Send, live, profile);
             fp = new FpPage(Send, live, () => clock.ElapsedMilliseconds, profile, calibration.Sync.Board);
+            survey = new SurveyPage(Send, live, () => clock.ElapsedMilliseconds, profile);
             pi = new PiPage(Send, live, () => clock.ElapsedMilliseconds);
             race = new RacePage(Send, live, profile, text =>
-                Console.Add(DateTime.Now, "电脑演练", "SIM", text));
+                Console.Add(DateTime.Now, "电脑演练", "SIM", text), () => clock.ElapsedMilliseconds);
             Pages=new Module[] {
                 new MonitorPage(Send), new PortPage(Send), new ImuPage(Send),
-                stepper, servo, new TaskPage(Send), chassis, arm, fp, race, calibration, scoreboard, pi
+                stepper, servo, new TaskPage(Send), chassis, arm, fp, race, calibration, scoreboard, pi, survey
             };
+            foreach (var page in new Module[] { chassis, arm, servo })
+                page.AddShortcut("现场采点", () => {
+                    survey.FromControl(page==chassis ? 0 : page==arm ? 1 : 2, () => ShowPage(Array.IndexOf(Pages,page)));
+                    ShowPage(Array.IndexOf(Pages,survey));
+                });
             for (int i=0;i<Pages.Length;i++) Register(i);
             Window.SizeChanged+=delegate {FitPanel();};
             ShowPage(0);
             connect.Click+=delegate {if(link==null) Open(); else Disconnect("串口已关闭");};
             demo.Click+=delegate {if(simulator==null) StartDemo(); else Disconnect("演示已结束");};
             Find<Button>("Refresh").Click+=delegate {Refresh(true);};
-            Window.Deactivated += delegate { chassis.Stop(); arm.Leave(); };
+            Window.Deactivated += delegate { stepper.StopSpin(); chassis.Stop(); arm.Leave(); };
             Window.PreviewKeyDown += delegate(object sender,System.Windows.Input.KeyEventArgs e) {
-                if (e.Key == System.Windows.Input.Key.Escape && Pages[active] == fp) {
+                if (e.Key == System.Windows.Input.Key.Escape && Pages[active] == stepper) {
+                    e.Handled = true;
+                    if (!e.IsRepeat) stepper.StopSpin();
+                } else if (e.Key == System.Windows.Input.Key.Escape && Pages[active] == fp) {
                     e.Handled = true;
                     if (!e.IsRepeat) fp.RequestStop();
                 } else if (e.Key == System.Windows.Input.Key.Escape && Pages[active] == race) {
@@ -147,6 +157,8 @@ namespace Gongxun.Host
                 }
             };
             Window.Closing+=delegate {
+                race.LeaveChassis();
+                stepper.StopSpin();
                 chassis.Stop(); arm.Leave();
                 closing=true; ticker.Stop();
                 if (link!=null) link.Dispose();
@@ -183,8 +195,10 @@ namespace Gongxun.Host
 
         internal void ShowPage(int page)
         {
+            if (page!=active && Pages[active]==race) race.LeaveChassis();
+            if (page != active && Pages[active] == survey) survey.Cancel("已取消未完成的采点。");
             if (page != active) { chassis.Stop(); if (Pages[active]==arm) arm.Leave(); }
-            if (page != active && Pages[active] == stepper) stepper.Disarm();
+            if (page != active && Pages[active] == stepper) { stepper.StopSpin(); stepper.Disarm(); }
             if (page != active && Pages[active] == servo) servo.ClearTrial();
             if (page != active && Pages[active] == pi && pi.Active) pi.Cancel(true);
             active=page;
@@ -331,6 +345,8 @@ namespace Gongxun.Host
 
         internal void Disconnect(string reason,bool error=false)
         {
+            race.LeaveChassis();
+            stepper.StopSpin();
             chassis.Stop(); arm.Leave();
             var old=link;
             link=null; inbox=null; simulator=null;
@@ -359,7 +375,32 @@ namespace Gongxun.Host
             if (!Protocol.IsCommand(line))
             { Notify("指令须为 1 至 79 个可打印 ASCII 字符，末尾自动添加 CRLF。",true);return false; }
             var request=new Frame(line);
+            if (request.Type=="race" && request.Word(1)=="segment" &&
+                (Pages[active]!=race || !race.SendingRemote || simulator!=null)) {
+                Notify("请在整场与单件页选择起终点，点击分段准备。",true);
+                return false;
+            }
+            if ((request.Type=="locmove" || request.Type=="locmanual") &&
+                (!chassis.SendingPosition || Pages[active]!=chassis || simulator!=null)) {
+                Notify("请在底盘控制页选定位模式，按住方向键测试。",true);
+                return false;
+            }
+            if (request.Type=="race" && (request.Word(1)=="go" || request.Word(1)=="beat") &&
+                (Pages[active]!=race || !race.SendingRemote || simulator!=null)) {
+                Notify("请在整场与单件页点击“上位机发车”，让上位机维持空场巡航通信。",true);
+                return false;
+            }
+            if (line.TrimStart().StartsWith("spin ",StringComparison.Ordinal) &&
+                (!stepper.SendingSpin || Pages[active]!=stepper || simulator!=null)) {
+                Notify("单轮定圈须在步进电机页确认架空并按住方向键。",true);
+                return false;
+            }
+            if (stepper.Spinning && !stepper.SendingSpin && line.Trim()!="stop" && line.Trim()!="keep") {
+                Notify("单轮定圈进行中，请先松开或按 Esc。",true);
+                return false;
+            }
             bool isArm=request.Type=="arm";
+            bool isFold=request.Type=="fold";
             bool fpStop=request.Type=="fp" && request.Words.Length==2 && request.Word(1)=="stop";
             if (request.Type=="fp") {
                 string problem=fp.Problem(request);
@@ -371,7 +412,12 @@ namespace Gongxun.Host
                 Notify("请先取消七轴巡检，或等巡检结束。",true);
                 return false;
             }
+            if (stepper.CapturingEncoder && (request.Type=="zdt" || request.Type=="wheels" || request.Type=="jog")) {
+                Notify("等单轮编码器读数返回，或先取消本轮测量。",true);
+                return false;
+            }
             if (line.Trim()=="stop") {
+                survey.Cancel("已取消未完成的采点。");
                 if (pi.Active) pi.Cancel(false);
                 stepper.Disarm();
                 servo.ClearTrial();
@@ -396,6 +442,17 @@ namespace Gongxun.Host
                     return false;
                 }
             }
+            if (isFold) {
+                string problem=Pages[active]==arm ? arm.FoldProblem(request) : "请在机械臂调试页运行收车。";
+                if (problem!=null) { Notify(problem,true); return false; }
+                var original=link;
+                var answer=MessageBox.Show(Window,arm.FoldConfirmation(request),"确认回收车姿态",
+                    MessageBoxButton.OKCancel,MessageBoxImage.Warning,MessageBoxResult.Cancel);
+                if (answer!=MessageBoxResult.OK || !Connected || link!=original || Pages[active]!=arm) return false;
+                problem=arm.FoldProblem(request);
+                if (problem!=null) { Notify(problem,true); return false; }
+                arm.BeginFold(clock.ElapsedMilliseconds);
+            }
             if (request.Type=="fp") {
                 string prompt=fp.Confirmation(request);
                 if (prompt!=null) {
@@ -408,22 +465,45 @@ namespace Gongxun.Host
                 }
             }
             if (simulator == null && request.Type == "race" &&
-                (request.Word(1) == "ready" || request.Word(1) == "trial" || request.Word(1) == "blind"))
+                (request.Word(1) == "ready" || request.Word(1) == "trial" || request.Word(1) == "blind" ||
+                 request.Word(1) == "chassis" || request.Word(1)=="segment"))
             {
                 bool single = request.Word(1) == "trial" || request.Word(1) == "blind";
                 bool blind = request.Word(1) == "blind";
+                bool segment = request.Word(1)=="segment";
+                bool bareChassis = request.Word(1) == "chassis" || segment;
+                int words = request.Words.Length;
+                int mount;
+                bool mountOk = int.TryParse(request.Word(bareChassis ? 4 : 2),out mount)
+                               && mount>=1 && mount<=4;
+                bool mountedReady = !single && !bareChassis && words==4 && mountOk;
+                bool mountedChassis = bareChassis && !segment && words==5 && mountOk;
                 int n = 0;
-                if (request.Words.Length != (single ? 5 : 3) ||
+                if ((words != (single ? 5 : segment ? 9 : bareChassis ? 4 : 3) && !mountedReady && !mountedChassis) ||
+                    (bareChassis && !segment && request.Word(3) != "pc") ||
                     (single && (!int.TryParse(request.Word(2), out n) || n < 1 || n > 24)) ||
-                    request.Word(single ? 4 : 2) != profile.Hash.ToString())
+                    request.Word(single ? 4 : mountedReady ? 3 : 2) != profile.Hash.ToString())
                 {
                     Notify("请核对实车准备指令及当前档案校验值。",true);
                     return false;
                 }
-                string problem = profile.StartProblem(n, blind);
-                if (problem == null && calibration.Sync.Board.VerifiedInput != profile["key_input"].Value)
+                string problem = bareChassis ? (profile.BenchSynced ? null :
+                    "请先下发示教范围或整表，让主控使用当前启停区、工位和底盘参数。") : profile.StartProblem(n, blind);
+                if (!bareChassis && problem == null && calibration.Sync.Board.VerifiedInput != profile["key_input"].Value)
                     problem = RaceMessages.Text("key_unverified");
                 if (problem != null) { Notify(problem,true); return false; }
+                if (bareChassis) {
+                    var original=link;
+                    var answer=MessageBox.Show(Window,
+                        (segment ? race.SegmentLabel()+"\n请把车中心放在所选出发点，核对 IMU 安装方向。\n" :
+                        "将从启停区 " + profile["zone"].Value + " 实车出发，经过扫码、原料、加工、暂存工位后回到起点。\n请把车摆在启停区中心。\n") +
+                        "请核对场地坐标，车头朝场地 +X，收好机械臂。\n" +
+                        "本次没有雷达避障。确认仅进入准备，清空车道后点“上位机发车”。\n"+
+                        "车上 KEY 不参与启停。保持本页打开，按 Esc 或点停止，断联会请求停车。",
+                        "确认空场底盘实车测试",MessageBoxButton.OKCancel,MessageBoxImage.Warning,MessageBoxResult.Cancel);
+                    if (answer!=MessageBoxResult.OK || !Connected || link!=original || !profile.BenchSynced ||
+                        Pages[active]!=race || request.Word(2)!=profile.Hash.ToString()) return false;
+                }
             }
             if (simulator == null && request.Type == "cfg" &&
                 (request.Word(1) == "pulse" || request.Word(1) == "hold") && !profile.CanSendServo(request))
@@ -459,7 +539,7 @@ namespace Gongxun.Host
                 return true;
             }
             catch(Exception ex) {
-                if (isArm) arm.Fail("机械臂指令未发出。请检查串口连接。");
+                if (isArm || isFold) arm.Fail("机械臂指令未发出。请检查串口连接。");
                 Message("发送失败  "+ex.Message,true); return false;
             }
         }
@@ -478,8 +558,8 @@ namespace Gongxun.Host
             if(f.Type=="GONGXUN") Notify(source+"    ·    "+f.Word(1)+"    ·    "+f.Get("clock")+"    ·    复位标志 "+f.Get("reset_csr"));
             long now=clock.ElapsedMilliseconds;
             // 排队后才绘制的状态保留原接收时间，防止过期回包短暂解锁结束动作。
-            long fpAt = f.Type=="FP" ? now-Math.Max(0L,(long)(DateTime.Now-when).TotalMilliseconds) : now;
-            foreach(var page in Pages) page.Receive(f,page==fp ? fpAt : now);
+            long receivedAt = f.Type=="FP" || f.Type=="RACE" ? now-Math.Max(0L,(long)(DateTime.Now-when).TotalMilliseconds) : now;
+            foreach(var page in Pages) page.Receive(f,page==fp || page==race ? receivedAt : now);
         }
 
         internal void Tick()

@@ -42,9 +42,15 @@ const RaceField *RaceConfig_Find(const char *key)
 /* 键名、顺序、数值都参与校验，避免上位机缺一行或误发给另一个版本。 */
 uint32_t RaceConfig_Hash(const RaceConfig *cfg)
 {
+    return RaceConfig_HashPrefix(cfg, race_field_count);
+}
+
+uint32_t RaceConfig_HashPrefix(const RaceConfig *cfg, unsigned count)
+{
     unsigned i, k;
     uint32_t hash = 2166136261U;
-    for (i = 0; i < race_field_count; ++i) {
+    if (count > race_field_count) return 0U;
+    for (i = 0; i < count; ++i) {
         const RaceField *f = &race_fields[i];
         const char *p = f->key;
         uint32_t v = (uint32_t)RaceConfig_Get(cfg, f);
@@ -125,9 +131,7 @@ static const char *check_arm(const RaceConfig *c)
     return NULL;
 }
 
-/* 初测时只让人手动点动、示教和在安全范围内试舵机。13 个目标点和舵机端点
- * 可能仍是假设值，因此这个入口的结果既不准用于比赛，也不能保存到 Flash。 */
-const char *RaceConfig_CheckBench(const RaceConfig *c)
+static const char *check_drive_values(const RaceConfig *c)
 {
     unsigned i;
     for (i = 0; i < race_field_count; ++i) {
@@ -137,6 +141,24 @@ const char *RaceConfig_CheckBench(const RaceConfig *c)
     }
     for (i = 0; i < 4; ++i)
         if (!c->motor_sign[i]) return "wheel_sign";
+    if (c->brake > c->ramp) return "brake_ramp";
+    return NULL;
+}
+
+static const char *check_docks(const RaceConfig *c)
+{
+    unsigned i;
+    for (i = 0; i < DOCK_COUNT; ++i)
+        if (c->dock[i].x % 25 || c->dock[i].y % 25) return "grid_25mm";
+    return NULL;
+}
+
+/* 示教时允许任务点和舵机端点尚未测完。 */
+const char *RaceConfig_CheckBench(const RaceConfig *c)
+{
+    unsigned i;
+    const char *error = check_drive_values(c);
+    if (error) return error;
     for (i = 0; i < ARM_AXES; ++i) {
         const AxisLimit *a = &c->axis[i];
         if (a->min >= a->max || a->min > 0 || a->max < 0) return "axis_range";
@@ -145,17 +167,21 @@ const char *RaceConfig_CheckBench(const RaceConfig *c)
     if (!RaceConfig_InRange(c, ARM_LIFT, c->safe_lift) ||
         !RaceConfig_InRange(c, ARM_ROTATE, c->folded_rotate) ||
         !RaceConfig_InRange(c, ARM_REACH, c->folded_reach)) return "folded";
-    if (c->brake > c->ramp) return "brake_ramp";
     return check_servos(c, true);
+}
+
+const char *RaceConfig_CheckRoute(const RaceConfig *c)
+{
+    const char *error = check_drive_values(c);
+    return error ? error : check_docks(c);
 }
 
 const char *RaceConfig_Check(const RaceConfig *c)
 {
-    unsigned i;
     const char *error = RaceConfig_CheckBench(c);
     if (error) return error;
-    for (i = 0; i < DOCK_COUNT; ++i)
-        if (c->dock[i].x % 25 || c->dock[i].y % 25) return "grid_25mm";
+    error = check_docks(c);
+    if (error) return error;
     if (c->qr_search_mm % 25) return "qr_search_mm";
     if (c->screen_port != 0 && c->screen_port != 2 && c->screen_port != 4)
         return "screen_port";

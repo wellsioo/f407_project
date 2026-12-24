@@ -4,6 +4,12 @@
 #include "heading.h"
 
 typedef enum { FORWARD, BACKWARD, LEFT, RIGHT, CCW, CW } DriveDirection;
+/* 零初始化保留编码器里程计。试验模式只绑定本次平移。 */
+typedef enum { LOC_ENCODER, LOC_IMU, LOC_FUSED } PositionMode;
+typedef struct {
+    PositionMode mode;
+    uint8_t mount; /* 模块 +X 朝车头、左、尾、右分别为 1..4 */
+} PositionSource;
 typedef enum { DRIVE_STEP, DRIVE_SPEED, DRIVE_HOLD, DRIVE_MANUAL,
                DRIVE_LOCK, DRIVE_TURN, DRIVE_MOVE } DriveMode;
 
@@ -12,7 +18,8 @@ typedef struct {
     DriveMode mode;
     DriveDirection direction;
     uint16_t rpm, pulses, degrees, distance_mm;
-    bool telemetry, lock;
+    bool telemetry, lock, line_xy;
+    PositionSource source;
 } DriveGoal;
 
 /* 手动调试使用原有常量。自动转场从本轮只读参数复制一份几何和航向。 */
@@ -21,6 +28,7 @@ typedef struct {
     float ramp, brake, heading;
     uint32_t generation;
     uint16_t yaw_limit;
+    bool cautious_stop; /* 空场巡航、分段测试额外预留车轮响应时间 */
 } TravelCalibration;
 
 typedef struct {
@@ -33,7 +41,8 @@ typedef struct {
 typedef struct {
     ChassisVector target;
     int8_t polarity[WHEEL_COUNT];
-    bool hold, manual, telemetry, lock_heading, waypoint;
+    bool hold, manual, telemetry, lock_heading, waypoint, line_xy;
+    PositionSource source;
     HeadingGains gains;
     int16_t turn_deg;
     uint16_t pulses, position_rpm, distance_mm;
@@ -44,17 +53,26 @@ typedef struct {
 typedef struct {
     DriveRequest request;
     HeadingSample sample;
+    bool inertial_valid;
+    int32_t inertial_x, inertial_y; /* 模块起步坐标，mm，未经停车后零速修正 */
     int32_t encoder_delta[WHEEL_COUNT];
+    /* 各轮晚于共同采样时刻的估算增量，专用于横偏反馈。 */
+    float ahead_counts[WHEEL_COUNT];
+    bool complete_frame, stopped_verified;
     uint32_t now;
     bool start, emit;
 } DriveCycle;
 
 typedef struct {
     int32_t goal_md, error_md, delta_md, output_mrpm, peak_md;
+    int32_t integral_mrpm;
+    int32_t sampled_cross_mm, max_cross_mm, trim_mrpm, along_mm;
+    int32_t wheel_delta_mm, wheel_cross_mm;
     int32_t cross_mm;  /* 定距时垂直于本段的带符号位移。沿 X 行驶时为 +Y，沿 Y 时为 +X。 */
 } DriveReport;
 
-typedef enum { DRIVE_OK, DRIVE_NEED_IMU, DRIVE_FAULT, DRIVE_INVALID, DRIVE_DONE } DriveStatus;
+typedef enum { DRIVE_OK, DRIVE_NEED_IMU, DRIVE_FAULT, DRIVE_INVALID, DRIVE_DONE,
+               DRIVE_XY_INVALID, DRIVE_XY_DISAGREE, DRIVE_XY_LIMIT, DRIVE_STOP_TIMEOUT } DriveStatus;
 typedef struct {
     DriveStatus status;
     HeadingStatus fault;

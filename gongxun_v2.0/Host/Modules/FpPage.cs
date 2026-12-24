@@ -11,8 +11,13 @@ namespace Gongxun.Host
         private readonly BoardProfile board;
         private readonly Func<bool> live;
         private readonly Func<long> clock;
-        private readonly Button listen, query, stop, ready, finish;
+        private readonly Button listen, query, stop, ready, finish, driveCheck;
         private readonly TextBox x = UI.Entry("",69), y = UI.Entry("",69), yaw = UI.Entry("",76);
+        private readonly Slider speed = new Slider {
+            Minimum=FpGuard.MinDriveCheckRpm, Maximum=FpGuard.MaxChassisRpm, Value=60,
+            TickFrequency=1, IsSnapToTickEnabled=true, IsMoveToPointEnabled=true,
+            SmallChange=1, LargeChange=10, Width=160, VerticalAlignment=VerticalAlignment.Center
+        };
         private readonly TextBlock link = UI.Text("",13), packet = UI.Text("",13),
             pose = UI.Text("",13), arm = UI.Text("",13), prompt = UI.Text("",13,UI.Accent);
         private FpStatus status;
@@ -21,7 +26,7 @@ namespace Gongxun.Host
 
         internal FpPage(Func<string,bool> send, Func<bool> live, Func<long> clock,
                         RaceProfile profile, BoardProfile board)
-            : base(send, "树莓派 FP", "\uE9F9", 426,
+            : base(send, "树莓派 FP", "\uE9F9", 470,
                 "FP 由树莓派安排动作。雷达点云、二维码原文和色环识别结果需在树莓派端核实。切页或关串口不会中止实车。")
         {
             this.live = live;
@@ -39,6 +44,8 @@ namespace Gongxun.Host
             finish = Cmd("确认到站并收雷达","fp finish");
             finish.ToolTip = "第 36 步完成并返回启停区、底盘停稳后，请人工确认终点。";
             Add(listen,stop,query,finish,UI.Label("    U10 / UART5   ·   115200 bps"));
+            Add(UI.Button("打开电脑双摄预览", () => OpenLocal(8790)),
+                UI.Button("打开雷达地图", () => OpenLocal(8788)));
             Cards("主控模式","收到 / 已发帧","机械步号","抓取 / 放置");
             var readings = new StackPanel();
             readings.Children.Add(Reading("树莓派来帧",link));
@@ -56,10 +63,19 @@ namespace Gongxun.Host
                 string command = ReadyLine();
                 if (command != null) Send(command);
             });
+            driveCheck = UI.Button("底盘避障测试", () => {
+                string command=DriveCheckLine();
+                if (command!=null) Send(command);
+            });
             var inputs = new WrapPanel { Margin=new Thickness(0,0,0,6) };
             foreach (var element in new UIElement[] { UI.Label("起点 X 向右 mm"),x, UI.Label("Y 向下 mm"),y,
                 UI.Label("顺时针 °"), yaw, ready }) inputs.Children.Add(element);
             View.Children.Add(inputs);
+            var rpm = UI.Label((int)speed.Value+" RPM");
+            rpm.MinWidth=64;
+            speed.ToolTip="5–200 电机 RPM。停车并退出测试后可改限速。";
+            speed.ValueChanged += delegate { rpm.Text = (int)speed.Value+" RPM"; };
+            View.Children.Add(UI.Row(UI.Label("避障测试限速"),speed,rpm,driveCheck));
             prompt.TextWrapping = TextWrapping.Wrap;
             prompt.Margin = new Thickness(0,0,0,6);
             View.Children.Add(prompt);
@@ -84,6 +100,26 @@ namespace Gongxun.Host
             return FpGuard.ReadyLine(x.Text, y.Text, yaw.Text, profile.Hash);
         }
 
+        private void OpenLocal(int port)
+        {
+            try { System.Diagnostics.Process.Start("http://127.0.0.1:"+port+"/"); }
+            catch (Exception e) { Note.Text=e.Message; }
+        }
+
+        private string DriveCheckLine()
+        {
+            return FpGuard.DriveCheckLine(x.Text,y.Text,yaw.Text,profile.Hash,(int)speed.Value);
+        }
+
+        private string DriveCheckProblem()
+        {
+            if (profile.Busy || !profile.Synced || profile["pi_baud"].Value!=115200)
+                return "先读回或下发含实测轮组、IMU 的整表。U10 固定 115200。";
+            if (board.VerifiedInput!=profile["key_input"].Value)
+                return "请在参数与示教里完成 KEY 自检。";
+            return DriveCheckLine()==null ? "请输入开阔测试区内的实测起点和朝向。" : null;
+        }
+
         // 页面按钮、终端、历史重发共用此校验。确认框关闭后还会重新核对。
         internal string Problem(Frame command)
         {
@@ -95,6 +131,8 @@ namespace Gongxun.Host
                 return status!=null && status.CanFinish(clock()) ? null : "请确认第 36 步已完成、已返回终点且车辆停稳。";
             if (status!=null && status.Active) return "已有 FP 任务或监听，请先确认已停止。";
             if (command.Words.Length==2 && command.Word(1)=="listen") return null;
+            if (command.Word(1)=="drivecheck")
+                return String.Join(" ",command.Words)==DriveCheckLine() ? DriveCheckProblem() : "请在 FP 页面填写测试起点。";
             if (command.Word(1)!="ready" || String.Join(" ",command.Words)!=ReadyLine())
                 return "请在“树莓派 FP”页填写实际起点和航向，并核对指令与当前参数。";
             return FpGuard.ReadyProblem(profile,board);
@@ -102,6 +140,9 @@ namespace Gongxun.Host
 
         internal string Confirmation(Frame command)
         {
+            if (command.Word(1)=="drivecheck")
+                return "仅用于有足够净空的测试区。请先可靠收拢机械臂、固定雷达在标定挡位并核对起点与轮组。\n"+
+                       "本次限速 "+command.Word(6)+" 电机 RPM，保持初始朝向。按下并松开 KEY 后，在雷达网页点选目标才会移动。";
             if (command.Word(1)=="finish")
                 return "请确认车辆已回到指定启停区，底盘停稳，雷达周围无干涉。\n提交后，雷达将收回并结束本轮。";
             if (command.Word(1)!="ready") return null;
@@ -115,7 +156,7 @@ namespace Gongxun.Host
             message=null;
             pending=command.Word(1);
             deadline=clock()+2400;
-            if (pending=="listen" || pending=="ready") status=null;
+            if (pending=="listen" || pending=="ready" || pending=="drivecheck") status=null;
             EnableControls();
         }
 
@@ -136,7 +177,11 @@ namespace Gongxun.Host
             query.IsEnabled=online && pending==null && !profile.Busy;
             stop.IsEnabled=online;
             x.IsEnabled=y.IsEnabled=yaw.IsEnabled=!active && pending==null;
+            speed.IsEnabled=!active && pending==null;
             ready.IsEnabled=available && issue==null;
+            var driveIssue=DriveCheckProblem();
+            driveCheck.IsEnabled=available && driveIssue==null;
+            driveCheck.ToolTip=driveIssue ?? "只跑底盘。请按实车手册在树莓派启用 drive_check。";
             ready.ToolTip=issue ?? "准备后仍须按下并松开实体 KEY。";
             finish.IsEnabled=online && pending==null && status!=null && status.CanFinish(now);
 
@@ -154,8 +199,10 @@ namespace Gongxun.Host
                 bool current=active && status.PiFresh(now);
                 link.Text=!active ? (status.State=="idle" && status.Rx==0 && status.Tx==0 ?
                     "主控空闲，未开始监听" : "本轮已结束，以下为最后一次反馈") :
-                    !status.HasPacket ? "未收到有效帧。检查树莓派是否已启用 FP 输出。" :
+                !status.HasPacket ? status.ReceiveHint :
                     (current ? "收到有效帧" : "来帧已过期")+"    ·    距上次接收 "+(status.Age+now-status.ReceivedAt)+" ms";
+                if (status.HasUartCounters)
+                    link.Text += "    UART5 本轮 "+status.UartBytes+" 字节 / 错 "+status.UartErrors+" / 丢 "+status.UartDrops;
                 link.Foreground=current ? UI.Mint : UI.Gold;
                 packet.Text=status.LastPacket;
                 pose.Text=status.Valid==0 ? "定位无效" : "X "+status.X+" mm    Y "+status.Y+
@@ -177,11 +224,15 @@ namespace Gongxun.Host
             else if (status.State=="wait") prompt.Text=status.Type==3 && status.Permit==0 && status.PiFresh(now) ?
                 "已收到 FP3 停帧。请确认 IMU 正常、现场安全，先松开 KEY，再按下并松开启动。" :
                 "等待树莓派连续发送 FP3 停帧。仅收到 FP2 时无法启动。";
-            else if (status.State=="prep") prompt.Text="主控正在检查轴状态并准备雷达，请保持距离。";
+            else if (status.State=="prep") prompt.Text=status.DriveCheck ?
+                "主控正在检查四轮停稳。" : "主控正在检查轴状态并准备雷达，请保持距离。";
             else if (status.State=="listen") prompt.Text="监听期间不执行树莓派指令。仅收到 FP2 时，树莓派处于建议模式。";
             else if (status.State=="fold") prompt.Text="正在收回雷达，请等待主控确认。";
             else if (finish.IsEnabled) prompt.Text="请现场确认已返回终点并停稳，再点“确认到站并收雷达”。";
-            else prompt.Text="树莓派负责规划。第 36 步后仍需等待车辆返程。";
+            else prompt.Text=status.DriveCheck ?
+                "仅底盘。"+(status.DriveCheckRpm>0 ? "主控限速 "+status.DriveCheckRpm+" 电机 RPM。" : "")+
+                "雷达连续扫描后，在网页点选测试目标。" :
+                "树莓派负责规划。第 36 步后仍需等待车辆返程。";
         }
 
         public override void Reset()

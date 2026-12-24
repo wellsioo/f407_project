@@ -134,8 +134,8 @@ namespace Gongxun.Host
             string path = port == 4 ? "UART4  ·  U14" : port == 2 ? "USART2  ·  U12" :
                           port == 0 ? "树莓派显示" : "接口待修正";
             connection.Text = path + (port == 2 || port == 4 ? "    " + profile["screen_baud"].Value + " bps" : "") +
-                (profile.Synced ? "    已同步" : "    本地草稿，请在参数与示教页下发");
-            test.IsEnabled = clear.IsEnabled = live() && profile.Synced && !reserved && !writing && (port == 2 || port == 4);
+                          (profile.BenchSynced ? "    已同步" : "    本地草稿，请在参数与示教页下发");
+            test.IsEnabled = clear.IsEnabled = live() && profile.BenchSynced && !reserved && !writing && (port == 2 || port == 4);
         }
 
         private void Write(bool blank)
@@ -188,7 +188,9 @@ namespace Gongxun.Host
                 writing = f.Get("state") == "writing";
                 watch.Restart();
                 EnableControls();
-                if (f.Get("state") == "verified") Report("6 个文本控件均已读回。请实测字高和遮挡。", UI.Mint);
+                if (f.Get("state") == "verified") Report(f.Get("layout") == "testplay" ?
+                    "已识别 TestPlay。四段任务码和两项计数已写入并读回，请核对实屏两行。":
+                    "6 个文本控件均已读回。请实测字高和遮挡。", UI.Mint);
                 else Report("主控正在写屏并读回。", UI.Gold);
             } else if (f.Type == "ERR" && f.Word(1) == "SCREEN") {
                 Sample(now);

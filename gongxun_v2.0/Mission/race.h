@@ -4,6 +4,8 @@
 #include "route.h"
 
 typedef enum { RACE_IDLE, RACE_RUNNING, RACE_DONE, RACE_FAULT } RaceState;
+/* 空场分段联调的站点编号，同时用于上位机串口协议。 */
+typedef enum { SITE_NONE, SITE_HOME1, SITE_HOME2, SITE_QR, SITE_RAW, SITE_PROCESS, SITE_STORE } TestSite;
 
 typedef struct {
     uint32_t frame, age_ms;
@@ -59,7 +61,9 @@ typedef struct {
     Alignment align;
     Sight sight;
     bool observing;
-    bool blind_trial, endgame_home;
+    bool blind_trial, endgame_home, offline_drive;
+    TestSite test_target, test_next;
+    unsigned test_step_mm;
     uint8_t tolerated;
     const char *last_warn;
     RaceState state;
@@ -75,6 +79,9 @@ bool Race_Begin(Race *race, const RaceConfig *cfg, uint32_t now,
                 unsigned trial_number, const char *trial_code);
 bool Race_BeginBlind(Race *race, const RaceConfig *cfg, uint32_t now,
                      unsigned trial_number, const char *trial_code);
+bool Race_BeginChassis(Race *race, const RaceConfig *cfg, uint32_t now);
+bool Race_BeginSegment(Race *r, const RaceConfig *cfg, uint32_t now, TestSite from,
+                       TestSite to, bool advance, unsigned step_mm);
 bool Race_BeginObservation(Race *race, const RaceConfig *cfg, uint32_t now,
                            unsigned transfer, const char *code, LookAt view);
 void Race_NoteWarning(Race *race, const char *warn);

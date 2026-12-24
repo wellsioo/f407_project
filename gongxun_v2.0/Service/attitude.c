@@ -6,6 +6,14 @@
 #include <string.h>
 
 static JY901S imu;
+static ImuXY xy;
+/* 总线任务可抢占传感器任务，只向其发布完整的同帧位移。 */
+static struct {
+    int32_t x, y;
+    uint32_t stamp;
+    bool valid;
+} motion;
+static XYResult manual_result;
 static HeadingSample heading;
 static bool enabled, probe_ready;
 static ProbeResult result;
@@ -14,6 +22,87 @@ static struct {
     uint32_t start_ms, angles, gyros, bad;
     float origin, low, high, peak_rate;
 } probe;
+
+const char *Attitude_XYReady(void)
+{
+    const char *issue;
+    Runtime_Lock();
+    issue = ImuXY_Ready(&xy, Board_Millis());
+    Runtime_Unlock();
+    return issue ? issue : "ready";
+}
+
+const char *Attitude_BeginMoveXY(void)
+{
+    const char *error;
+    Runtime_Lock();
+    ImuXY_Begin(&xy, XY_MOVE, Board_Millis());
+    error = xy.run[XY_MOVE].error;
+    motion.valid = false;
+    Runtime_Unlock();
+    return error;
+}
+
+bool Attitude_MoveSample(uint32_t now, int32_t *x, int32_t *y)
+{
+    bool valid;
+    Runtime_Lock();
+    valid = motion.valid && now - motion.stamp <= 25U;
+    *x = motion.x;
+    *y = motion.y;
+    Runtime_Unlock();
+    return valid;
+}
+
+XYResult Attitude_EndMoveXY(void)
+{
+    XYResult snapshot;
+    Runtime_Lock();
+    snapshot = ImuXY_End(&xy, XY_MOVE, Board_Millis());
+    motion.valid = false;
+    Runtime_Unlock();
+    return snapshot;
+}
+
+void Attitude_BeginObservedXY(void)
+{
+    Runtime_Lock();
+    ImuXY_Begin(&xy, XY_OBSERVE, Board_Millis());
+    Runtime_Unlock();
+}
+
+XYResult Attitude_ObservedXY(bool finish, uint32_t now, uint8_t mount, float yaw_offset)
+{
+    XYResult snapshot;
+    Runtime_Lock();
+    snapshot = ImuXY_Peek(&xy, XY_OBSERVE, now);
+    if (finish) xy.run[XY_OBSERVE].active = false;
+    Runtime_Unlock();
+    if (!strcmp(snapshot.status,"live")) {
+        float angle = (yaw_offset + 90.0f*(mount-1U))*0.01745329252f;
+        float c = cosf(angle), s = sinf(angle);
+        snapshot.x = (int32_t)roundf(c*snapshot.raw_x - s*snapshot.raw_y);
+        snapshot.y = (int32_t)roundf(s*snapshot.raw_x + c*snapshot.raw_y);
+    }
+    return snapshot;
+}
+
+/* 手动惯性测量独占一个积分器，不改变定距对照、静置自检或电机控制。 */
+XYResult Attitude_ManualXY(bool begin, bool finish)
+{
+    XYResult snapshot;
+    uint32_t now;
+    Runtime_Lock();
+    now = Board_Millis();
+    if (begin) {
+        manual_result.status = NULL;
+        ImuXY_Begin(&xy, XY_MANUAL, now);
+    }
+    if (!manual_result.status && finish) manual_result = ImuXY_End(&xy, XY_MANUAL, now);
+    snapshot = manual_result.status ? manual_result : ImuXY_Peek(&xy, XY_MANUAL, now);
+    Runtime_Unlock();
+    return snapshot;
+}
 
 /* The control and bus tasks may interrupt the parser. Publish complete frames. */
 static void publish(void)
@@ -68,6 +157,9 @@ bool Attitude_Open(uint32_t baud)
     if (opened) {
         interrupt_probe();
         JY901S_Init(&imu);
+        memset(&xy, 0, sizeof(xy));
+        motion.valid = false;
+        manual_result.status = NULL;
         publish();
         enabled = true;
     }
@@ -85,6 +177,7 @@ bool Attitude_StartProbe(void)
     if (ready) {
         memset(&probe, 0, sizeof(probe));
         probe.running = true;
+        ImuXY_Begin(&xy, XY_STILL, now);
         probe.start_ms = now;
         probe.origin = imu.yaw_unwrapped_deg;
         probe.peak_rate = fabsf(imu.gyro_dps[2]);
@@ -131,6 +224,7 @@ static void poll_probe(uint32_t now)
     result.angles = imu.angle_frames - probe.angles;
     result.gyros = imu.gyro_frames - probe.gyros;
     result.bad = imu.checksum_errors - probe.bad;
+    result.xy = ImuXY_End(&xy, XY_STILL, now);
     probe_ready = true;
 }
 
@@ -142,11 +236,27 @@ void Attitude_Poll(uint32_t now)
     if (Serial_RxFault(PORT_IMU)) {
         interrupt_probe();
         JY901S_Init(&imu);
+        memset(&xy, 0, sizeof(xy));
+        motion.valid = false;
+        manual_result.status = NULL;
         publish();
     }
     while (budget-- && Serial_Read(PORT_IMU, &byte)) {
         uint8_t type = JY901S_Feed(&imu, byte, now);
         if (type == 0x52U || type == 0x53U) publish();
+        if (type == 0x53U) {
+            XYResult raw;
+            ImuXY_Update(&xy, &imu);
+            raw = ImuXY_Peek(&xy, XY_MOVE, now);
+            Runtime_Lock();
+            motion.valid = !strcmp(raw.status,"live");
+            motion.stamp = xy.last;
+            motion.x = raw.raw_x;
+            motion.y = raw.raw_y;
+            Runtime_Unlock();
+            if (xy.run[XY_MANUAL].active && xy.last - xy.run[XY_MANUAL].start >= 7500U)
+                manual_result = ImuXY_End(&xy, XY_MANUAL, now);
+        }
     }
     poll_probe(now);
 }

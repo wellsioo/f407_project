@@ -146,7 +146,7 @@ static void check_pd_and_turn(void)
 {
     HeadingSample s = { .has_angle = true, .has_gyro = true };
     HeadingControl c;
-    HeadingGains gains = {1.6f,0.18f};
+    HeadingGains gains = {1.6f,0.0f,0.18f};
     unsigned i;
     s.phase = 179;
     assert(Heading_Start(&c,&s,0,gains,0));
@@ -191,12 +191,83 @@ static void check_pd_and_turn(void)
     assert(Heading_Update(&c,&s,2501,30));
 }
 
+static void check_two_turns(void)
+{
+    HeadingSample s = { .has_angle = true, .has_gyro = true };
+    HeadingControl c;
+    HeadingGains gains = {1.6f,0.0f,0.18f};
+    int direction;
+    for (direction=-1;direction<=1;direction+=2) {
+        unsigned step;
+        s.phase = 170.0f;
+        s.rate = 10.0f*direction;
+        s.angle_ms = s.gyro_ms = 0;
+        assert(Heading_Start(&c,&s,0,gains,(int16_t)(720*direction)));
+        for (step=1;step<=72;++step) {
+            s.phase = 170.0f + 10.0f*step*direction;
+            s.angle_ms = s.gyro_ms = step*1000U;
+            assert(Heading_Update(&c,&s,s.angle_ms,25)==HEADING_OK && !c.done);
+            if (step==36) {
+                close_to(c.error,360.0f*direction);
+                assert(c.output*direction>0.0f);
+            }
+        }
+        s.rate = 0;
+        s.angle_ms = s.gyro_ms = 72100;
+        assert(Heading_Update(&c,&s,s.angle_ms,25)==HEADING_OK && !c.done);
+        s.angle_ms = s.gyro_ms = 72300;
+        assert(Heading_Update(&c,&s,s.angle_ms,25)==HEADING_OK && c.done);
+    }
+}
+
+static void check_integral(void)
+{
+    HeadingSample s = {.has_angle=true,.has_gyro=true};
+    HeadingGains gains = {1.0f,1.0f,0.0f};
+    HeadingControl c;
+    unsigned k;
+    assert(Heading_Start(&c,&s,0,gains,0));
+    s.phase = -2;
+    s.angle_ms = s.gyro_ms = 100;
+    assert(Heading_Update(&c,&s,100,60)==HEADING_OK);
+    close_to(c.output,2.2f);
+    assert(Heading_Update(&c,&s,105,60)==HEADING_OK);
+    close_to(c.output,2.2f); /* 不重复积同一帧 */
+    for (k=2;k<=30;k++) {
+        s.angle_ms = s.gyro_ms = k*100;
+        assert(Heading_Update(&c,&s,k*100,60)==HEADING_OK);
+    }
+    close_to(c.integral.rpm,5);
+    s.phase = 2;
+    s.angle_ms = s.gyro_ms = 3100;
+    assert(Heading_Update(&c,&s,3100,60)==HEADING_OK);
+    close_to(c.integral.rpm,4.8f);
+    gains.kp = 20;
+    assert(Heading_Start(&c,&s,3100,gains,0));
+    s.angle_ms = s.gyro_ms = 3200;
+    s.phase = 5;
+    assert(Heading_Update(&c,&s,3200,60)==HEADING_OK);
+    close_to(c.integral.rpm,0);
+    close_to(c.output,-25);
+    gains.kp = 1;
+    assert(Heading_Start(&c,&s,3200,gains,90));
+    for (k=33;k<=35;k++) {
+        s.angle_ms = s.gyro_ms = k*100;
+        s.phase = k==33 ? 5 : k==34 ? 90 : 95;
+        assert(Heading_Update(&c,&s,k*100,30)==HEADING_OK);
+        close_to(c.integral.rpm,k==34 ? .5f : 0);
+    }
+    puts("PASS heading PID: sample, limit, saturation, new run, turn reset");
+}
+
 int main(void)
 {
     check_x_layout();
     check_world_and_odometry();
     check_heading();
     check_pd_and_turn();
+    check_integral();
+    check_two_turns();
     check_ramp();
     check_invalid();
     puts("X-mecanum chassis tests passed");

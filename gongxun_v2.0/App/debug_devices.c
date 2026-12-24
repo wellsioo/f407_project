@@ -2,6 +2,7 @@
 #include "board.h"
 #include "console.h"
 #include "attitude.h"
+#include "race_config.h"
 #include "servo_pwm.h"
 #include "dispatch.h"
 #include <string.h>
@@ -39,10 +40,12 @@ static void report_probe(void)
         Console_Print("PROBE stale\r\n");
         return;
     }
-    Console_Print("PROBE done drift_md=%ld span_md=%lu peak_mdps=%lu angles=%lu gyros=%lu bad=%lu\r\n",
+    Console_Print("PROBE done drift_md=%ld span_md=%lu peak_mdps=%lu angles=%lu gyros=%lu bad=%lu "
+                  "xy=%s ix=%ld iy=%ld rawx=%ld rawy=%ld\r\n",
                   (long)result.drift_md, (unsigned long)result.span_md,
                   (unsigned long)result.peak_mdps, (unsigned long)result.angles,
-                  (unsigned long)result.gyros, (unsigned long)result.bad);
+                  (unsigned long)result.gyros, (unsigned long)result.bad, result.xy.status,
+                  (long)result.xy.x, (long)result.xy.y, (long)result.xy.raw_x, (long)result.xy.raw_y);
 }
 
 static void report_imu(void)
@@ -64,12 +67,15 @@ static void report_imu(void)
                   (long)(imu.angle_deg[0] * 1000.0f), (long)(imu.angle_deg[1] * 1000.0f),
                   (long)(imu.angle_deg[2] * 1000.0f), (long)(imu.gyro_dps[2] * 1000.0f),
                   (unsigned long)imu.yaw_epoch);
-    Console_Print("IMUSTAT ready=%u yaw_ms=%ld gyro_ms=%ld gyros=%lu phase_md=%ld\r\n",
+    Console_Print("IMUSTAT ready=%u yaw_ms=%ld gyro_ms=%ld gyros=%lu phase_md=%ld "
+                  "accels=%lu acc_ms=%ld xy=%s\r\n",
                   (unsigned)(JY901S_AngleFresh(&imu, now, IMU_CONTROL_AGE_MS) &&
                              imu.gyro_frames && now - imu.gyro_ms <= IMU_CONTROL_AGE_MS),
                   imu.angle_frames ? (long)(now-imu.angle_ms) : -1L,
                   imu.gyro_frames ? (long)(now-imu.gyro_ms) : -1L,
-                  (unsigned long)imu.gyro_frames, (long)(imu.yaw_unwrapped_deg*1000.0f));
+                  (unsigned long)imu.gyro_frames, (long)(imu.yaw_unwrapped_deg*1000.0f),
+                  (unsigned long)imu.accel_frames, imu.accel_frames ? (long)(now-imu.accel_ms) : -1L,
+                  Attitude_XYReady());
 }
 
 bool DebugDevices_Command(unsigned argc, char **v, uint32_t now)
@@ -88,7 +94,7 @@ bool DebugDevices_Command(unsigned argc, char **v, uint32_t now)
         return true;
     }
     if (!strcmp(v[0], "imu") && (argc == 2U || argc == 3U) && !strcmp(v[1], "on")) {
-        n = IMU_BAUD;
+        n = (uint32_t)RaceConfig_Find("imu_baud")->initial;
         if (argc == 3U && !Console_Number(v[2], 921600U, &n)) return false;
         if (!Attitude_Open(n)) return false;
         report_probe();
@@ -100,6 +106,13 @@ bool DebugDevices_Command(unsigned argc, char **v, uint32_t now)
         memset(&qr_reader, 0, sizeof(qr_reader));
         qr_on = true;
         Console_Print("QR U12 ASCII RX baud=%lu\r\n", (unsigned long)n);
+        return true;
+    }
+    if (!strcmp(v[0], "pwm") && argc == 2U && !strcmp(v[1], "status")) {
+        uint16_t us[PWM_COUNT];
+        unsigned mask = Servo_Readback(us);
+        Console_Print("PWMSTAT mask=%u claw=%u radar=%u tray=%u\r\n",
+                      mask, (unsigned)us[PWM_CLAW], (unsigned)us[PWM_RADAR], (unsigned)us[PWM_TRAY]);
         return true;
     }
     if (!strcmp(v[0], "pwm") && argc == 2U && !strcmp(v[1], "off")) {

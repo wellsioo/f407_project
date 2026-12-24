@@ -11,42 +11,46 @@
 #include <stdlib.h>
 #include <string.h>
 
-bool RaceIo_OpenMode(const RaceConfig *c, bool blind, uint32_t now)
+bool RaceIo_OpenMode(const RaceConfig *c, RaceIoMode mode, uint32_t now)
 {
     if (!MotorBus_Idle() || Servo_TimedBusy()) return false;
-    if (blind) return true;
-    return Attitude_Open((uint32_t)c->imu_baud) && PiLink_Open((uint32_t)c->pi_baud, now) &&
+    if (mode == RACE_IO_BLIND) return true;
+    if (!Attitude_Open((uint32_t)c->imu_baud)) return false;
+    if (mode == RACE_IO_CHASSIS) return true;
+    return PiLink_Open((uint32_t)c->pi_baud, now) &&
            (!c->screen_port || Screen_Start(c, NULL, 0, 0, true, now));
 }
 
 bool RaceIo_Open(const RaceConfig *c, uint32_t now)
 {
-    return RaceIo_OpenMode(c, false, now);
+    return RaceIo_OpenMode(c, RACE_IO_FULL, now);
 }
 
-bool RaceIo_ReadyMode(bool blind, uint32_t now)
+bool RaceIo_ReadyMode(RaceIoMode mode, uint32_t now)
 {
-    if (blind) return MotorBus_Idle();
+    if (mode == RACE_IO_BLIND) return MotorBus_Idle();
     {
         HeadingSample h = Attitude_Heading();
-        return Heading_Fresh(&h, now) && PiLink_Alive(now) && MotorBus_Idle();
+        return Heading_Fresh(&h, now) && MotorBus_Idle() &&
+               (mode == RACE_IO_CHASSIS || PiLink_Alive(now));
     }
 }
 
 bool RaceIo_Ready(uint32_t now)
 {
-    return RaceIo_ReadyMode(false, now);
+    return RaceIo_ReadyMode(RACE_IO_FULL, now);
 }
 
-void RaceIo_StartMode(RaceIo *io, const RaceConfig *c, bool blind)
+void RaceIo_StartMode(RaceIo *io, const RaceConfig *c, RaceIoMode mode)
 {
     unsigned i;
     memset(io, 0, sizeof(*io));
-    io->blind = blind;
-    if (!blind) io->initial = Attitude_Heading();
+    io->mode = mode;
+    if (mode != RACE_IO_BLIND) io->initial = Attitude_Heading();
     MotorBus_SetTolerant(c->tolerant_mode != 0);
+    if (mode == RACE_IO_CHASSIS) return;
     Servo_LockAll();
-    if (!c->chassis_only || blind) {
+    if (!c->chassis_only || mode == RACE_IO_BLIND) {
         for (i = 0; i < SERVO_ROLES; ++i) {
             const ServoLimit *limit = &c->servo[i];
             if (limit->port) Servo_Configure((PwmPort)(limit->port-1),
@@ -57,7 +61,7 @@ void RaceIo_StartMode(RaceIo *io, const RaceConfig *c, bool blind)
 
 void RaceIo_Start(RaceIo *io, const RaceConfig *c)
 {
-    RaceIo_StartMode(io, c, false);
+    RaceIo_StartMode(io, c, RACE_IO_FULL);
 }
 
 void RaceIo_Stop(void)
@@ -96,7 +100,34 @@ void RaceIo_Travel(const RaceConfig *c, TravelCalibration *t)
     t->brake = (float)c->brake;
 }
 
-static bool submit_drive(const RaceIo *io, const Race *race, const Action *a, uint32_t now)
+FieldPoint RaceIo_EncoderPosition(const RaceIo *io)
+{
+    FieldPoint position = io->encoder_position;
+    if (io->drive_x || io->drive_y) {
+        MotorNavigation nav = MotorBus_Navigation();
+        if (nav.distance_valid) {
+            position.x += io->drive_x ? io->drive_x*nav.distance_along_mm : nav.distance_cross_mm;
+            position.y += io->drive_y ? io->drive_y*nav.distance_along_mm : nav.distance_cross_mm;
+        }
+    }
+    return position;
+}
+
+const char *RaceIo_ImuPosition(const RaceIo *io, uint32_t now, bool finish, FieldPoint *position)
+{
+    *position = io->imu_position;
+    if (!io->source.mount) return "off";
+    if (io->imu_issue) return io->imu_issue;
+    if (io->drive_x || io->drive_y) {
+        XYResult sample = Attitude_ObservedXY(finish, now, io->source.mount, io->imu_yaw_offset);
+        if (strcmp(sample.status,"live")) return sample.status;
+        position->x += sample.x;
+        position->y += sample.y;
+    }
+    return NULL;
+}
+
+static bool submit_drive(RaceIo *io, const Race *race, const Action *a, uint32_t now)
 {
     const RaceConfig *c = race->cfg;
     FieldPoint end = a->end;
@@ -122,17 +153,42 @@ static bool submit_drive(const RaceIo *io, const Race *race, const Action *a, ui
     goal.direction = x ? (x > 0 ? FORWARD : BACKWARD) : (y > 0 ? LEFT : RIGHT);
     goal.distance_mm = (uint16_t)(labs(x) + labs(y));
     goal.mode = DRIVE_MOVE;
-    goal.rpm = (uint16_t)c->travel_rpm;
+    goal.rpm = io->test_rpm ? io->test_rpm : (uint16_t)c->travel_rpm;
+    goal.source = io->source;
     goal.lock = true;
+    /* 四向转场都闭合垂直于路线的位移误差。前后行驶纠 Y，横移纠 X。 */
+    goal.line_xy = true;
     for (i = 0; i < WHEEL_COUNT; ++i) settings.polarity[i] = (int8_t)c->motor_sign[i];
     settings.strafe_scale = c->strafe_pct * 0.01f;
     settings.lock.kp = c->kp100 * 0.01f;
+    settings.lock.ki = c->ki100 * 0.01f;
     settings.lock.kd = c->kd100 * 0.01f;
     RaceIo_Travel(c, t);
+    t->cautious_stop = io->mode == RACE_IO_CHASSIS;
     t->heading = io->initial.phase;
     t->generation = io->initial.generation;
     t->yaw_limit = drive_yaw;
-    return MotorBus_Drive(&goal, &settings, now);
+    if (io->source.mount && !io->imu_issue) {
+        HeadingSample heading = Attitude_Heading();
+        io->imu_yaw_offset = Chassis_Wrap(heading.phase - io->initial.phase);
+        Attitude_BeginObservedXY();
+    }
+    if (!MotorBus_Drive(&goal, &settings, now)) return false;
+    io->drive_x = x > 0 ? 1 : x < 0 ? -1 : 0;
+    io->drive_y = y > 0 ? 1 : y < 0 ? -1 : 0;
+    return true;
+}
+
+/* 每次换向或长边分段都要重新建立静态偏置。等待时仍执行上位机续期和超时检查。 */
+static bool begin_line(RaceIo *io, Race *r, const Action *a, uint32_t now)
+{
+    if (io->source.mode != LOC_ENCODER ||
+        (io->source.mount && !io->imu_issue)) {
+        io->waiting_xy = true;
+        io->started = now;
+        return true;
+    }
+    return submit_drive(io,r,a,now);
 }
 
 static bool issue(RaceIo *io, Race *r, const RaceOrder *order, uint32_t now)
@@ -143,7 +199,7 @@ static bool issue(RaceIo *io, Race *r, const RaceOrder *order, uint32_t now)
     io->checking_stop = false;
     switch (a->type) {
     case READ_AXIS:
-        if (!io->wheels_checked && !io->blind) {
+        if (!io->wheels_checked && io->mode != RACE_IO_BLIND) {
             io->checking_stop = true;
             return MotorBus_CheckStopped(now);
         }
@@ -151,7 +207,11 @@ static bool issue(RaceIo *io, Race *r, const RaceOrder *order, uint32_t now)
     case MOVE_AXIS:
         return submit_arm(r->cfg, a, now);
     case DRIVE_LINE:
-        return submit_drive(io, r, a, now);
+        if (io->mode == RACE_IO_CHASSIS && !io->wheels_checked) {
+            io->checking_stop = true;
+            return MotorBus_CheckStopped(now);
+        }
+        return begin_line(io, r, a, now);
     case COMMIT_ONLY:
         return true;
     case UPDATE_DISPLAY:
@@ -183,6 +243,10 @@ static const char *check_start_pose(const RaceConfig *c, unsigned axis, const Ar
 
 static const char *motor_fault(const MotorOutcome *out)
 {
+    if (out->reason == MOTOR_STOP_TIMEOUT) return "wheel_not_stopped";
+    if (out->reason == MOTOR_XY_INVALID) return "xy_invalid";
+    if (out->reason == MOTOR_XY_LIMIT) return "xy_limit";
+    if (out->reason == MOTOR_XY_DISAGREE) return "xy_disagree";
     if (out->reason == MOTOR_ENCODER_LOST) return "wheel_feedback";
     if (out->reason == MOTOR_NAV_STALE) return "imu_stale";
     if (out->reason == MOTOR_NAV_DEVIATION) return "yaw";
@@ -200,7 +264,7 @@ static const char *motor_fault(const MotorOutcome *out)
     }
 }
 
-/* 已停稳后才使用横向读数。行驶中四轮分时采样会造成瞬时的假横移。
+/* 到站校验用停车后的横偏，行驶控制用分时采样对齐后的横偏。
  * 无外部绝对定位时，这里只能约束编码器可观测的误差，无法检测四轮一起打滑。 */
 static const char *check_arrival(RaceIo *io, Race *r, FieldPoint end,
                                  const MotorOutcome *out)
@@ -230,6 +294,20 @@ static const char *check_arrival(RaceIo *io, Race *r, FieldPoint end,
 static bool motor_complete(RaceIo *io, Race *r, const Action *a, RaceReply *reply, uint32_t now)
 {
     MotorOutcome out;
+    if (io->waiting_xy) {
+        bool expired = now - io->started >= 3000U;
+        bool required = io->source.mode != LOC_ENCODER;
+        if (expired && required) {
+            reply->error = "xy_rest";
+            return true;
+        }
+        if (!expired && (now - io->started < 800U || strcmp(Attitude_XYReady(),"ready"))) return false;
+        if (required && Attitude_BeginMoveXY()) return false;
+        io->waiting_xy = false;
+        if (submit_drive(io,r,a,now)) return false;
+        reply->error = "drive_busy";
+        return true;
+    }
     MotorBus_Keep(now);
     if (!MotorBus_Result(&out)) return false;
     if (!out.ok) {
@@ -237,17 +315,26 @@ static bool motor_complete(RaceIo *io, Race *r, const Action *a, RaceReply *repl
         return true;
     }
     if (io->checking_stop) {
+        bool first_drive = io->mode == RACE_IO_CHASSIS && a->type == DRIVE_LINE && !io->wheels_checked;
         io->checking_stop = false;
         io->wheels_checked = true;
-        if (a->type == READ_AXIS) {
+        if (first_drive) {
+            if (begin_line(io, r, a, now)) return false;
+            reply->error = "drive_busy";
+        } else if (a->type == READ_AXIS) {
             if (submit_arm(r->cfg, a, now)) return false;
             reply->error = "arm_busy";
         }
     } else if (a->type == DRIVE_LINE) {
-        /* 停车帧发完后还要核对四个速度。不能靠等固定时间确认停稳。 */
+        /* 运动层已核实连续零速和末位置，发出下一段前再核对驱动器状态。 */
+        FieldPoint imu_position;
+        io->imu_issue = RaceIo_ImuPosition(io, now, true, &imu_position);
+        io->imu_position = imu_position;
+        io->encoder_position = RaceIo_EncoderPosition(io);
+        io->drive_x = io->drive_y = 0;
         reply->error = check_arrival(io, r, a->end, &out);
         if (reply->error) return true;
-        if (MotorBus_CheckStopped(now)) {
+        if (MotorBus_ConfirmDistanceStop(now)) {
             io->checking_stop = true;
             return false;
         } else reply->error = "drive_busy";
@@ -262,7 +349,7 @@ void RaceIo_Poll(RaceIo *io, Race *r, uint32_t now)
     const RaceOrder *order;
     const Action *a;
     RaceReply reply = {0};
-    if (!io->blind) {
+    if (io->mode != RACE_IO_BLIND) {
         HeadingSample h = Attitude_Heading();
         float yaw_lim = (float)r->cfg->yaw_limit;
         if (r->cfg->tolerant_mode) {
@@ -270,7 +357,7 @@ void RaceIo_Poll(RaceIo *io, Race *r, uint32_t now)
             if (driving_now) yaw_lim = yaw_lim * 2.0f > 8.0f ? yaw_lim * 2.0f : 8.0f;
             else yaw_lim = yaw_lim * 3.0f > 12.0f ? yaw_lim * 3.0f : 12.0f;
         }
-        if (!PiLink_Alive(now)) Race_Fail(r, "pi_lost");
+        if (io->mode == RACE_IO_FULL && !PiLink_Alive(now)) Race_Fail(r, "pi_lost");
         if (!Heading_Fresh(&h, now) || h.generation != io->initial.generation)
             Race_Fail(r, "imu_stale");
         if (fabsf(Chassis_Wrap(h.phase - io->initial.phase)) > yaw_lim)
@@ -278,8 +365,12 @@ void RaceIo_Poll(RaceIo *io, Race *r, uint32_t now)
     }
     order = Race_Next(r, now);
     if (!order) return;
+    if (io->mode == RACE_IO_CHASSIS && order->action.type != DRIVE_LINE) {
+        Race_Fail(r, "dispatch");
+        return;
+    }
     if (io->ticket != order->ticket) {
-        if (!io->blind) PiLink_Cancel();
+        if (io->mode == RACE_IO_FULL) PiLink_Cancel();
         if (!issue(io, r, order, now)) {
             if (r->cfg->tolerant_mode && order->action.type == UPDATE_DISPLAY) {
                 reply.ticket = order->ticket;

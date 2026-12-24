@@ -8,6 +8,7 @@ namespace Gongxun.Host
     // per-device traffic are synthetic. Never opens a port or starts a worker.
     internal sealed class BenchDemo
     {
+        private const int ImuSampleMs = 10;
         private const string Invalid = "ERR command/argument/state, try help";
         private readonly Action<string> receive;
         private readonly Stopwatch clock = new Stopwatch();
@@ -181,7 +182,7 @@ namespace Gongxun.Host
             if (v.Length > 1)
             {
                 if (v.Length == 2 && v[1] == "test") { Output("PROBE demo"); return; }
-                int rate = 9600;
+                int rate = 115200;
                 if (v[1] != "on" || v.Length > 3 ||
                     (v.Length == 3 && !Number(v[2], 1282, 921600, out rate)))
                 { Output(Invalid); return; }
@@ -192,21 +193,21 @@ namespace Gongxun.Host
             if (baud[6] == 0) { Output("IMU off"); return; }
             long samples = (rx[6] - imuRxBase) / 33;
             int fresh = samples > 0 ? 1 : 0;
-            double t = samples * 0.1;
+            double t = samples * ImuSampleMs / 1000.0;
             Output("IMU baud={0} frames={1} angles={2} bad=0 angle_fresh={3} gyro_fresh={3} " +
                    "roll_md={4} pitch_md={5} yaw_md={6} gyro_z_mdps={7} epoch={3}",
                    baud[6], samples * 3, samples, fresh, (int)(1600 * Math.Sin(t)),
                    (int)(-850 * Math.Sin(t * 0.7)), (int)(45000 * Math.Sin(t * 0.4)),
                    fresh * (int)(18000 * Math.Cos(t * 0.4)));
             Output("IMUSTAT ready={0} yaw_ms={1} gyro_ms={1} gyros={2} phase_md={3}",
-                   fresh, fresh==1 ? (now-imuStart)%100 : -1, samples, (int)(45000 * Math.Sin(t * 0.4)));
+                   fresh, fresh==1 ? (now-imuStart)%ImuSampleMs : -1, samples, (int)(45000 * Math.Sin(t * 0.4)));
         }
 
         // Queries return snapshots. Just like the firmware, only ALIVE and
         // scanner input arrive unsolicited once startup is complete.
         private void AdvanceSensors(long now)
         {
-            if (baud[6] != 0) rx[6] = imuRxBase + 33 * ((now - imuStart) / 100);
+            if (baud[6] != 0) rx[6] = imuRxBase + 33 * ((now - imuStart) / ImuSampleMs);
         }
     }
 }

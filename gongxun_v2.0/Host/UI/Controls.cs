@@ -149,6 +149,11 @@ namespace Gongxun.Host
             View.Children.Add(Note);
         }
 
+        internal void AddShortcut(string label, Action action)
+        {
+            Actions.Children.Add(UI.Button(label,action));
+        }
+
         protected Button Cmd(string name,string cmd)
         {
             var b=UI.Button(name,()=>Send(cmd));

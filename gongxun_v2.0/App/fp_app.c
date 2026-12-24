@@ -9,6 +9,7 @@
 #include "servo_pwm.h"
 #include "scoreboard.h"
 #include "board.h"
+#include "robot_config.h"
 #include <string.h>
 
 typedef enum { IDLE, LISTEN, WAIT, PREP, RUN, FOLD, DONE, FAULT } Stage;
@@ -20,11 +21,13 @@ typedef struct {
     FpFrame frame;
     FpDriveState pose;
     uint32_t rx, tx, age;
-    uint8_t step, arm, picked, placed;
+    uint32_t uart_rx, uart_error, uart_drop;
+    uint16_t drive_check_rpm;
+    uint8_t step, arm, picked, placed, drive_check;
     const char *error;
 } Snapshot;
 static struct {
-    bool active, pending, cancel, finish, listen, changed, can_finish;
+    bool active, pending, cancel, finish, listen, drive_check, changed, can_finish;
     uint16_t x,y,yaw;
     RaceConfig cfg;
     Snapshot latest;
@@ -32,6 +35,7 @@ static struct {
 static struct {
     FpSession session;
     FpParser parser;
+    PortStats uart_start;
     Snapshot status;
     uint32_t started, sent, received, reported, edge, last_idle;
     bool pressed, released, down, idle_seen, initialized;
@@ -47,19 +51,34 @@ bool FpApp_Busy(void)
     return active;
 }
 
-bool FpApp_Start(const RaceConfig *cfg, uint16_t x, uint16_t y, uint16_t yaw, bool listen)
+static bool start(const RaceConfig *cfg, uint16_t x, uint16_t y, uint16_t yaw,
+                  bool listen, uint16_t drive_check_rpm)
 {
-    if (FpApp_Busy() || !MotorBus_Idle() || Servo_Busy()) return false;
+    bool drive_check = drive_check_rpm != 0;
+    if (FpApp_Busy() || !MotorBus_Idle() || (drive_check ? Servo_TimedBusy() : Servo_Busy())) return false;
     request.cfg = *cfg;
+    if (drive_check) request.cfg.travel_rpm = drive_check_rpm;
     request.x = x;
     request.y = y;
     request.yaw = yaw;
     request.listen = listen;
+    request.drive_check = drive_check;
     Runtime_Lock();
     request.active = request.pending = true;
     request.cancel = request.finish = request.can_finish = false;
     Runtime_Unlock();
     return true;
+}
+
+bool FpApp_Start(const RaceConfig *cfg, uint16_t x, uint16_t y, uint16_t yaw, bool listen)
+{
+    return start(cfg, x, y, yaw, listen, 0);
+}
+
+bool FpApp_StartDriveCheck(const RaceConfig *cfg, uint16_t x, uint16_t y, uint16_t yaw, uint16_t rpm)
+{
+    if (rpm < FP_DRIVE_CHECK_MIN_RPM || rpm > CHASSIS_MAX_RPM) return false;
+    return start(cfg, x, y, yaw, false, rpm);
 }
 
 bool FpApp_Abort(void)
@@ -94,13 +113,15 @@ void FpApp_Report(bool force)
     if (!send) return;
     Console_Print("FP state=%s rx=%lu tx=%lu type=%u seq=%u permit=%u age=%lu "
                   "x=%u y=%u yaw=%u valid=%u busy=%u step=%u arm=%u pick=%u put=%u "
-                  "a=%u b=%u c=%u error=%s\r\n",
+                  "a=%u b=%u c=%u error=%s drivecheck=%u test_rpm=%u uart_rx=%lu uart_err=%lu uart_drop=%lu\r\n",
                   stages[s.stage], (unsigned long)s.rx, (unsigned long)s.tx,
                   (unsigned)s.frame.type, (unsigned)s.frame.seq, (unsigned)s.frame.flags,
                   (unsigned long)s.age, (unsigned)s.pose.x, (unsigned)s.pose.y, (unsigned)s.pose.yaw,
                   (unsigned)s.pose.valid, (unsigned)s.pose.busy, (unsigned)s.step, (unsigned)s.arm,
                   (unsigned)s.picked, (unsigned)s.placed, (unsigned)s.frame.a,
-                  (unsigned)s.frame.b, (unsigned)s.frame.c, s.error ? s.error : "-");
+                  (unsigned)s.frame.b, (unsigned)s.frame.c, s.error ? s.error : "-", (unsigned)s.drive_check,
+                  (unsigned)s.drive_check_rpm, (unsigned long)s.uart_rx,
+                  (unsigned long)s.uart_error, (unsigned long)s.uart_drop);
 }
 
 static bool transmit(uint32_t now)
@@ -111,6 +132,10 @@ static bool transmit(uint32_t now)
     FpSession_Pose(&out, tx_seq++, p.x, p.y, p.yaw, p.valid && app.status.stage == RUN);
     FpWire_Encode(&out, data);
     FpSession_Status(&app.session, &out, tx_seq++, p.busy);
+    if (request.drive_check) {
+        out.flags |= 16U;
+        out.c = request.yaw;
+    }
     FpWire_Encode(&out, data + FP_WIRE_SIZE);
     if (!Serial_Write(PORT_PI, data, sizeof(data))) return false;
     app.status.tx += 2;
@@ -121,10 +146,12 @@ static bool transmit(uint32_t now)
 static void stop(const char *reason)
 {
     if (app.status.stage == PREP || app.status.stage == RUN || app.status.stage == FOLD) {
-        FpArm_Cancel();
         MotorBus_Abort();
-        Servo_LockAll();
-        Screen_Cancel();
+        if (!request.drive_check) {
+            FpArm_Cancel();
+            Servo_LockAll();
+            Screen_Cancel();
+        }
     }
     if (reason) FpSession_Fail(&app.session, reason);
     app.session.enabled = false;
@@ -141,9 +168,12 @@ static void begin(uint32_t now)
     app.sent = now - 50U;
     app.reported = now - 250U;
     app.status.stage = request.listen ? LISTEN : WAIT;
+    app.status.drive_check = request.drive_check;
+    if (request.drive_check) app.status.drive_check_rpm = (uint16_t)request.cfg.travel_rpm;
     if (!Serial_Open(PORT_PI, 115200)) { stop("ports"); return; }
     (void)Serial_RxFault(PORT_PI);
     while (Serial_Read(PORT_PI, &old)) {}
+    app.uart_start = Serial_Stats(PORT_PI);
     app.initialized = true;
     if (!request.listen && !Attitude_Open((uint32_t)request.cfg.imu_baud)) stop("ports");
 }
@@ -160,6 +190,7 @@ static void receive(uint32_t now)
         app.status.frame = frame;
         app.received = now;
         ++app.status.rx;
+        if (request.drive_check && frame.type == 4) { stop("fp_test_arm"); return; }
         event = FpSession_Input(&app.session, &frame, now, app.status.pose.busy);
         if (event == FP_ABORT) { stop(app.session.error); return; }
         if (app.status.stage == WAIT || app.status.stage == PREP) {
@@ -173,6 +204,7 @@ static void receive(uint32_t now)
         if (event == FP_STOP) FpDrive_Stop();
         if (event == FP_DRIVE) {
             if (frame.a < 252 || frame.a > 2148 || frame.b < 252 || frame.b > 2148 ||
+                (request.drive_check && frame.c != request.yaw) ||
                 !FpDrive_Target(frame.a,frame.b,frame.c,now)) { stop("fp_target"); return; }
         }
         if (event == FP_ARM && !FpArm_Start(frame.c & 255U, frame.c >> 8,
@@ -197,6 +229,10 @@ static void wait_key(uint32_t now, bool down)
     if (!app.down) return;
     app.started = now;
     app.status.stage = PREP;
+    if (request.drive_check) {
+        if (!MotorBus_CheckStopped(now)) stop("wheel_not_stopped");
+        return;
+    }
     if (!FpArm_Prepare(&request.cfg, now)) { stop("arm_config"); return; }
     /* FP 不带任务码，屏幕只显示占位符与真实已完成计数。 */
     Screen_BlindWrite(&request.cfg, NULL, 0, 0);
@@ -204,7 +240,7 @@ static void wait_key(uint32_t now, bool down)
 
 static bool may_finish(uint32_t now)
 {
-    return app.status.stage == RUN && app.session.action.a == 36 && app.session.arm_state == 2 &&
+    return !request.drive_check && app.status.stage == RUN && app.session.action.a == 36 && app.session.arm_state == 2 &&
            !app.status.pose.busy && app.status.frame.type == 3 && !app.status.frame.flags &&
            now - app.session.last_ms < 240U && MotorBus_Idle();
 }
@@ -226,9 +262,18 @@ static void work(uint32_t now, bool finish)
             return;
         }
     }
-    FpArm_Poll(now);
-    if (FpArm_Error()) { stop(FpArm_Error()); return; }
-    if (FpArm_Busy()) return;
+    if (request.drive_check) {
+        if (phase == PREP) {
+            MotorOutcome result;
+            if (now - app.started > 1500U) { stop("wheel_not_stopped"); return; }
+            if (!MotorBus_Result(&result)) return;
+            if (!result.ok) { stop("wheel_not_stopped"); return; }
+        }
+    } else {
+        FpArm_Poll(now);
+        if (FpArm_Error()) { stop(FpArm_Error()); return; }
+        if (FpArm_Busy()) return;
+    }
     if (phase == PREP) {
         if (!FpDrive_Begin(&request.cfg, request.x, request.y, request.yaw, now)) {
             stop("imu_stale");
@@ -274,6 +319,12 @@ void FpApp_Poll(uint32_t now)
     }
     terminal = app.status.stage == IDLE || app.status.stage == DONE || app.status.stage == FAULT;
     if (terminal || before != app.status.stage || now - app.reported >= 250U) {
+        if (app.initialized) {
+            PortStats uart = Serial_Stats(PORT_PI);
+            app.status.uart_rx = uart.rx_bytes - app.uart_start.rx_bytes;
+            app.status.uart_error = uart.rx_errors - app.uart_start.rx_errors;
+            app.status.uart_drop = uart.rx_dropped - app.uart_start.rx_dropped;
+        }
         app.status.age = !app.status.rx || now - app.received > 65535U ? 65535U : now - app.received;
         app.status.step = (uint8_t)app.session.action.a;
         app.status.arm = app.session.arm_state;

@@ -56,7 +56,7 @@ namespace Gongxun.Host
         public static bool IsPulse(string line)
         {
             var f = new Frame(line);
-            return (f.Type == "pwm" && !(f.Words.Length == 2 && f.Word(1) == "off")) ||
+            return (f.Type == "pwm" && !(f.Words.Length == 2 && (f.Word(1) == "off" || f.Word(1) == "status"))) ||
                    (f.Type == "cfg" && (f.Word(1) == "pulse" || f.Word(1) == "hold"));
         }
     }

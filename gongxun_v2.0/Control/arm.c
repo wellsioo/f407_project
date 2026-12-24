@@ -44,6 +44,16 @@ bool Arm_Valid(const ArmRequest *r)
     return r->action != ARM_GOTO || r->point <= 2U;
 }
 
+const char *Arm_ErrorName(ArmError error)
+{
+    static const char *const name[] = {
+        "ok","args","busy","offline","protocol","config","mode","response",
+        "fault","limit","moving","range","speed","unreferenced","unmarked",
+        "changed","timeout","lease","reversed","stalled","tx","uart","canceled","ack","brake"
+    };
+    return (unsigned)error < sizeof(name)/sizeof(name[0]) ? name[error] : "unknown";
+}
+
 ArmError Arm_Health(const ArmSample *s)
 {
     /* 3C high byte: calibrated, encoder ready, no homing/protection.
@@ -129,11 +139,10 @@ ArmError Arm_CheckRun(const ArmRequest *r, const ArmMove *m, const ArmSample *s)
     return remaining <= buffer + SETTLED_COUNTS ? ARM_BRAKE : ARM_OK;
 }
 
-static void calibrated_target(const ArmRequest *r, const ArmSample *s,
-                              const ArmTeaching *t, ArmMove *m)
+static void position_pulses(const ArmSample *s, ArmMove *m)
 {
-    m->target = (int32_t)from_zero(t->point[0], r->target, s->ppr);
     m->pulses = as_pulses(m->target, m->origin, s->ppr);
+    if (!m->bounded) return;
     /* 就近取整可能多走半个脉冲。若正好贴边，向内收一脉冲。 */
     if (from_zero(m->origin, m->pulses, s->ppr) > m->upper) --m->pulses;
     if (from_zero(m->origin, m->pulses, s->ppr) < m->lower) ++m->pulses;
@@ -195,13 +204,14 @@ ArmError Arm_Prepare(const ArmRequest *r, const ArmSample *s,
         return Arm_CheckRun(r, m, s);
     }
     if (r->action == ARM_TARGET) {
-        calibrated_target(r, s, t, m);
+        m->target = (int32_t)from_zero(t->point[0], r->target, s->ppr);
+        position_pulses(s, m);
         if (!m->pulses) return (s->flags & 2U) ? ARM_OK : ARM_MOVING;
     } else if (r->action == ARM_GOTO) {
         if (!(t->valid & (1U << r->point))) return ARM_UNMARKED;
         m->target = t->point[r->point];
         if (m->bounded && (m->target < m->lower || m->target > m->upper)) return ARM_LIMIT;
-        m->pulses = as_pulses(m->target, m->origin, s->ppr);
+        position_pulses(s, m);
         /* Do not silently skip a short taught return just because it
          * falls inside the driver's configurable arrival window. */
         if (!m->pulses) return (s->flags & 2U) ? ARM_OK : ARM_MOVING;

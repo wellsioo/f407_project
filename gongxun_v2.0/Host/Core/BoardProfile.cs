@@ -9,7 +9,9 @@ namespace Gongxun.Host
         public uint Generation, Hash;
         public int Mode, Mask;
         public int VerifiedInput = -1;
-        internal static readonly string[] Modes = { "只恢复参数", "恢复参数并认标记", "认标记并整场待赛" };
+        internal const int TeachMarks = 3;
+        internal static readonly string[] Modes = { "只恢复参数", "恢复参数并认标记",
+            "认标记并整场待赛", "示教范围并认标记" };
 
         public void Reset()
         {

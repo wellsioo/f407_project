@@ -109,7 +109,8 @@ namespace Gongxun.Host
             expected = profile.Hash;
             afterUpload = follow;
             teachUpload = bench;
-            if ((profile.Synced && follow == Operation.Save) || (profile.BenchSynced && follow == Operation.Datum)) {
+            bool readyToSave = bench ? profile.BenchSynced && !profile.Synced : profile.Synced;
+            if ((readyToSave && follow == Operation.Save) || (profile.BenchSynced && follow == Operation.Datum)) {
                 Begin(follow);
                 FollowUp();
                 return;
@@ -134,7 +135,7 @@ namespace Gongxun.Host
             if (problem != null) { report(problem, true); return; }
             boot = mode;
             mask = profile.MeasuredMask;
-            ApplyThen(Operation.Save);
+            ApplyThen(Operation.Save, mode == BoardProfile.TeachMarks);
         }
 
         public void Datum() { ApplyThen(Operation.Datum); }
@@ -159,7 +160,7 @@ namespace Gongxun.Host
                 End("传输中草稿已改变，已停止后续操作。请核对后重试。", true);
                 return;
             }
-            if (teachUpload) {
+            if (teachUpload && operation != Operation.Save) {
                 End("手动示教范围已应用。请确认三轴参考点。此模式只在 RAM 生效，不能待赛。", false);
                 return;
             }
@@ -254,9 +255,13 @@ namespace Gongxun.Host
             if (operation == Operation.Save) {
                 if (state != "saved") return;
                 Board.Read(f);
-                if (!Header(f, out hash) || f.Get("applied") != "1" || hash != expected ||
+                bool benchSave = boot == BoardProfile.TeachMarks;
+                bool correctMode = benchSave ? f.Get("teach") == "1" && f.Get("applied") == "0" :
+                    f.Get("teach") != "1" && f.Get("applied") == "1";
+                if (!Header(f, out hash) || !correctMode || hash != expected ||
                     !Board.Matches(expected) || Board.Mode != boot || Board.Mask != mask || Board.Recovered) {
                     profile.BoardHash = null;
+                    profile.BenchHash = null;
                     Board.Reset();
                     End("保存回执与请求不符，请读回核对。", true);
                 } else End("板上第 " + Board.Generation + " 版校验通过。下次冷启动将" + BoardProfile.Modes[boot] + "。", false);
@@ -309,7 +314,7 @@ namespace Gongxun.Host
             } else if (writing) Request((teachUpload ? "cfg bench " : "cfg apply ") + expected);
             else if (incoming.Hash != expected) End("主控参数读取不完整，编辑内容保持不变。", true);
             else {
-                if ((readApplied || incoming.WiringMismatch) && Board.Matches(expected)) incoming.MeasuredMask = Board.Mask;
+                if ((readApplied || readBench || incoming.WiringMismatch) && Board.Matches(expected)) incoming.MeasuredMask = Board.Mask;
                 profile.CopyFrom(incoming);
                 if (profile.WiringMismatch) {
                     End(RaceMessages.Text("wiring"), true);

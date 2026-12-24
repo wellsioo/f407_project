@@ -60,8 +60,8 @@ bool FpArm_Prepare(const RaceConfig *cfg, uint32_t now)
     if (FpArm_Busy() || !MotorBus_Idle() || Servo_Busy()) return false;
     memset(&arm, 0, sizeof(arm));
     if (!cfg || cfg->chassis_only || RaceConfig_Check(cfg) ||
-        cfg->servo[CLAW].port != PWM_CN2 + 1 || cfg->servo[TRAY].port != PWM_CN3 + 1 ||
-        cfg->servo[SCANNER].port != PWM_CN13 + 1) {
+        cfg->servo[CLAW].port != PWM_CLAW + 1 || cfg->servo[TRAY].port != PWM_TRAY + 1 ||
+        cfg->servo[SCANNER].port != PWM_RADAR + 1) {
         arm.error = "arm_config";
         return false;
     }

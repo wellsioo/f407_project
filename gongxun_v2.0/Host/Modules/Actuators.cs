@@ -9,21 +9,32 @@ namespace Gongxun.Host
         private static readonly string[] labels={"版本","电压","编码器","速度","位置","状态","回零标志"};
         private static readonly string[] commands={"ver","mv","enc","speed","pos","flags","homeflags"};
         private static readonly string[] codes={"1F","24","31","35","36","3A","3B"};
-        private readonly CheckBox raised = new CheckBox { Content="四轮已架空，允许单轮点动" };
+        private readonly CheckBox raised = new CheckBox { Content="四轮已架空，允许单轮测试" };
         private readonly ComboBox wheel = UI.Select(106, "1 左前", "2 右前", "3 左后", "4 右后");
         private readonly ComboBox pulses = UI.Select(84,"32","64","128","256");
         private int jogging;
         private bool queued, stopped;
         public void Disarm()
         {
+            ReleaseSpin();
+            spinDelta = null;
+            UpdateEncoderButtons();
             if (Scanning) FinishScan("巡检已取消。未发送后续查询。");
+            CancelEncoderCheck();
             raised.IsChecked = false;
             jogging = 0;
             queued = stopped = false;
         }
-        public override void Reset() { Disarm(); base.Reset(); scanList.Visibility = Visibility.Collapsed; }
+        public override void Reset()
+        {
+            Disarm();
+            base.Reset();
+            scanList.Visibility = Visibility.Collapsed;
+            ResetEncoderResults();
+        }
 
-        public StepperPage(Func<string,bool> send, Func<bool> live, Action<int,bool> setSign)
+        public StepperPage(Func<string,bool> send, Func<bool> live, Action<int,bool> setSign,
+                           RaceProfile profile, Func<long> clock)
             : base(send,"步进电机","\uE713",470,
             "先逐台读地址与配置。单轮点动只用于架空核对轮向，观察轮毂顶部，确认停稳后再记录。")
         {
@@ -61,7 +72,7 @@ namespace Gongxun.Host
             raised.Margin = new Thickness(0,0,10,0);
             controls.Children.Add(raised);
             jogButton = UI.Button("本轮正向点动",delegate {
-                if (Scanning) return;
+                if (Scanning || EncoderCheckActive) return;
                 if (!live() || raised.IsChecked != true || jogging != 0) {
                     Note.Text="请连实车，架空后勾选允许。需要重试时先切换轮位。";
                     return;
@@ -90,12 +101,15 @@ namespace Gongxun.Host
                 }));
             }
             View.Children.Add(controls);
+            BuildEncoderCheck(live, profile, clock);
             Footer();
             BuildScanList();
         }
         public override void Receive(Frame f,long now)
         {
+            if (Spinning) { SpinReply(f,now); return; }
             if (Scanning) { ScanReply(f, now); return; }
+            if (EncoderReadReply(f, now)) return;
             if (jogging > 0 && f.Type=="ERR") {
                 Disarm();
                 Note.Text="点动未确认，检查回包和实物后重试。";
@@ -198,7 +212,7 @@ namespace Gongxun.Host
         private int Port { get { return profile[Prefix + "port"].Value; } }
 
         public ServoPage(Func<string,bool> send, RaceProfile profile, Func<long> clock) : base(send,"舵机测试","\uE9E9",294,
-            "本车 PB4 夹爪、PB5 雷达、PB6 料盘。先核对安全脉宽。U17 预留，信号与地线顺序反向。")
+            "本车 PB4 雷达、PB5 夹爪、PB6 料盘。先核对安全脉宽。U17 预留，信号与地线顺序反向。")
         {
             this.profile = profile;
             this.clock = clock;
@@ -229,8 +243,10 @@ namespace Gongxun.Host
         {
             return UI.Button((delta > 0 ? "+" : "") + delta, delegate {
                 int n;
-                if (!int.TryParse(width.Text, out n) || n < 500 || n > 2500 || n+delta < 500 || n+delta > 2500) {
-                    Note.Text = "请输入 500 至 2500 μs 以内的数值，仍须遵守本舵机安全范围。";
+                var field = profile[keys[target.SelectedIndex]];
+                if (!int.TryParse(width.Text, out n) || n < field.Min || n > field.Max ||
+                    n+delta < field.Min || n+delta > field.Max) {
+                    Note.Text = "请输入 " + field.Min + " 至 " + field.Max + " µs 以内的数值。";
                     return;
                 }
                 width.Text = (n+delta).ToString();

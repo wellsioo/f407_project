@@ -11,8 +11,14 @@ static float reference;
 static uint32_t start_ms, last_step, settle_ms;
 static Wheels velocity;
 static ChassisVector pose;
+static ChassisVector estimate; /* 闭环采用的坐标。pose 始终保留独立轮算。 */
+static const float fusion_imu_weight = 0.30f;
 static float move_yaw_origin;
 static bool move_settling;
+static struct {
+    float x, y, trim;
+    int32_t peak_mm;
+} line;
 static struct {
     float origin, delta, peak;
     uint32_t generation, first_ms;
@@ -31,6 +37,15 @@ bool Drive_Prepare(const DriveGoal *g, const DriveSettings *settings, DriveReque
     memset(r, 0, sizeof(*r));
     memcpy(r->polarity, settings->polarity, sizeof(r->polarity));
     r->strafe_scale = scale;
+    if (g->line_xy) {
+        if ((unsigned)g->direction > RIGHT ||
+            !(g->mode == DRIVE_LOCK || (g->mode == DRIVE_MOVE && g->lock))) return false;
+        r->line_xy = true;
+    }
+    if ((unsigned)g->source.mode > LOC_FUSED) return false;
+    if (g->source.mode != LOC_ENCODER &&
+        (!g->line_xy || g->source.mount < 1 || g->source.mount > 4)) return false;
+    r->source = g->source;
     r->travel = settings->travel;
     if (!r->travel.ramp) {
         const ChassisGeometry bench = {
@@ -46,7 +61,7 @@ bool Drive_Prepare(const DriveGoal *g, const DriveSettings *settings, DriveReque
     switch (g->mode) {
     case DRIVE_TURN:
         if ((g->direction != CCW && g->direction != CW) ||
-            g->degrees < 5U || g->degrees > 180U ||
+            g->degrees < 5U || g->degrees > BENCH_TURN_MAX_DEG ||
             g->rpm < 5U || g->rpm > BENCH_TURN_MAX_RPM)
             return false;
         r->turn_deg = g->direction == CW ? -(int16_t)g->degrees : (int16_t)g->degrees;
@@ -103,12 +118,9 @@ bool Drive_Prepare(const DriveGoal *g, const DriveSettings *settings, DriveReque
     return true;
 }
 
-static float move_traveled(const DriveRequest *r)
+static float traveled(const DriveRequest *r, const ChassisVector *p)
 {
-    if (r->target.x > 0.0f) return pose.x;
-    if (r->target.x < 0.0f) return -pose.x;
-    if (r->target.y > 0.0f) return pose.y / r->strafe_scale;
-    return -pose.y / r->strafe_scale;
+    return r->target.x * p->x + r->target.y * p->y;
 }
 
 static bool begin(const DriveCycle *cycle)
@@ -119,9 +131,12 @@ static bool begin(const DriveCycle *cycle)
     last_step = start_ms - 20U;
     settle_ms = 0U;
     move_settling = false;
+    memset(&line, 0, sizeof(line));
+    line.peak_mm = -1;
     move_yaw_origin = s->phase;
     memset(&velocity, 0, sizeof(velocity));
     memset(&pose, 0, sizeof(pose));
+    memset(&estimate, 0, sizeof(estimate));
     memset(&travel, 0, sizeof(travel));
     travel.valid = r->telemetry && !r->turn_deg && !r->target.yaw && Heading_Fresh(s, start_ms);
     travel.origin = s->phase;
@@ -138,6 +153,75 @@ static bool begin(const DriveCycle *cycle)
     }
     reference = s->yaw;
     return !r->hold || (s->has_angle && start_ms - s->angle_ms <= IMU_CONTROL_AGE_MS);
+}
+
+/* 定距用最新行程，横偏用整组对齐值。保留轮算独立检查漂移，禁止失效后换源。 */
+static DriveStatus locate(const DriveCycle *cycle, DriveReport *report)
+{
+    const DriveRequest *r = &cycle->request;
+    float wheel = traveled(r,&pose);
+    float x, y, weight, tolerance;
+    estimate = pose;
+    report->wheel_delta_mm = (int32_t)roundf(wheel);
+    report->wheel_cross_mm = (int32_t)roundf(r->target.x ? pose.y : pose.x);
+    if (r->source.mode == LOC_ENCODER) return DRIVE_OK;
+    if (!cycle->inertial_valid) return DRIVE_XY_INVALID;
+    if (cycle->now-start_ms >= 7500U) return DRIVE_XY_LIMIT;
+    x = (float)cycle->inertial_x;
+    y = (float)cycle->inertial_y;
+    switch (r->source.mount) {
+    case 1: break;
+    case 2: x = -(float)cycle->inertial_y; y = (float)cycle->inertial_x; break;
+    case 3: x = -x; y = -y; break;
+    case 4: x = (float)cycle->inertial_y; y = -(float)cycle->inertial_x; break;
+    default: return DRIVE_XY_INVALID;
+    }
+    /* 轮子分时读数有延迟，给运动中的比较留余量。定距另设独立轮算上限。 */
+    tolerance = fminf(200.0f, 80.0f + 0.18f*fabsf(wheel));
+    if (fabsf(x-pose.x)>tolerance || fabsf(y-pose.y)>tolerance ||
+        wheel < -40.0f || (r->distance_mm && wheel > r->distance_mm + fmaxf(50.0f,0.15f*r->distance_mm)))
+        return DRIVE_XY_DISAGREE;
+    weight = r->source.mode == LOC_IMU ? 1.0f : fusion_imu_weight;
+    estimate.x = (1.0f-weight)*pose.x + weight*x;
+    estimate.y = (1.0f-weight)*pose.y + weight*y;
+    return DRIVE_OK;
+}
+
+static void line_feedback(const DriveCycle *cycle, DriveReport *report)
+{
+    const DriveRequest *r = &cycle->request;
+    if (cycle->complete_frame) {
+        ChassisVector ahead = {0,0,0};
+        float turns[WHEEL_COUNT];
+        unsigned w;
+        ahead.yaw = pose.yaw;
+        for (w=0; w<WHEEL_COUNT; ++w)
+            turns[w] = cycle->ahead_counts[w] * r->polarity[w] / ZDT_COUNTS_PER_TURN;
+        if (Chassis_IntegrateScaled(&r->travel.geometry,turns,&pose.yaw,r->strafe_scale,&ahead)) {
+            line.x = pose.x - ahead.x;
+            line.y = pose.y - ahead.y;
+            if (line.peak_mm < 0) line.peak_mm = 0;
+        }
+    }
+    if (r->source.mode == LOC_IMU) {
+        line.x = estimate.x;
+        line.y = estimate.y;
+        if (line.peak_mm < 0) line.peak_mm = 0;
+    }
+    /* 保存对齐后的轮算，融合时只取一次加权，避免重复混入上一拍估计。 */
+    {
+        float x = line.x, y = line.y;
+        if (r->source.mode == LOC_FUSED) {
+            x = estimate.x + (1.0f-fusion_imu_weight)*(line.x-pose.x);
+            y = estimate.y + (1.0f-fusion_imu_weight)*(line.y-pose.y);
+        }
+        report->sampled_cross_mm = (int32_t)roundf(r->target.x ? y : x);
+        report->along_mm = (int32_t)roundf(r->target.x ? x : y);
+        if (line.peak_mm >= 0 && fabsf((float)report->sampled_cross_mm) > line.peak_mm)
+            line.peak_mm = (int32_t)fabsf((float)report->sampled_cross_mm);
+    }
+    report->max_cross_mm = line.peak_mm;
+    report->trim_mrpm = (int32_t)(1000.0f * line.trim);
 }
 
 static void feedback(const DriveCycle *cycle, DriveOutput *out)
@@ -173,7 +257,8 @@ static void feedback(const DriveCycle *cycle, DriveOutput *out)
             float rel_yaw = 0.0f;
             if (Heading_Fresh(s, cycle->now))
                 rel_yaw = Chassis_Wrap(s->phase - move_yaw_origin);
-            Chassis_Integrate(&r->travel.geometry, turns, &rel_yaw, &pose);
+            /* 横移补偿属于车体系，先补偿，再按 IMU 航向投影到本段坐标。 */
+            Chassis_IntegrateScaled(&r->travel.geometry, turns, &rel_yaw, r->strafe_scale, &pose);
         }
     }
     if (r->lock_heading) {
@@ -189,18 +274,24 @@ static void feedback(const DriveCycle *cycle, DriveOutput *out)
         report->error_md = (int32_t)(1000.0f * control.error);
         if (r->turn_deg) report->delta_md = r->turn_deg * 1000 - report->error_md;
         report->output_mrpm = (int32_t)(1000.0f * control.output);
+        report->integral_mrpm = (int32_t)(1000.0f * control.integral.rpm);
         if (r->turn_deg && control.done) {
             out->status = DRIVE_DONE;
             return;
         }
     }
+    if (r->distance_mm || r->line_xy) {
+        out->status = locate(cycle,report);
+        if (out->status != DRIVE_OK) return;
+        line_feedback(cycle, report);
+    }
     if (r->distance_mm) {
-        float traveled = move_traveled(r);
-        float rem = (float)r->distance_mm - traveled;
-        float cross = r->target.x ? pose.y / r->strafe_scale : pose.x;
+        float progress = traveled(r,&estimate);
+        float rem = (float)r->distance_mm - progress;
+        float cross = r->target.x ? estimate.y : estimate.x;
         report->cross_mm = (int32_t)(cross < 0.0f ? cross - 0.5f : cross + 0.5f);
         report->goal_md = (int32_t)r->distance_mm;
-        report->delta_md = (int32_t)(traveled < 0.0f ? traveled - 0.5f : traveled + 0.5f);
+        report->delta_md = (int32_t)roundf(progress);
         report->error_md = (int32_t)(rem < 0.0f ? rem - 0.5f : rem + 0.5f);
         report->peak_md = travel.valid ? (int32_t)(1000.0f * travel.peak) : -1;
         if (cycle->now - start_ms >= 30000U) {
@@ -212,21 +303,33 @@ static void feedback(const DriveCycle *cycle, DriveOutput *out)
             move_settling = true;
             settle_ms = cycle->now;
         }
-        if (move_settling && cycle->now - settle_ms >= 200U)
-            out->status = DRIVE_DONE;
+        /* 停车命令与实际停止分开。总线先确认四轮速度，再读取最终位置。 */
+        if (move_settling) {
+            if (cycle->stopped_verified) out->status = DRIVE_DONE;
+            else if (cycle->now - settle_ms >= 1200U) out->status = DRIVE_STOP_TIMEOUT;
+        }
     }
 }
 
 static float move_speed(const DriveRequest *r)
 {
-    float rem = (float)r->distance_mm - move_traveled(r);
+    float rem = (float)r->distance_mm - traveled(r,&estimate);
     float speed = (float)r->position_rpm;
-    float brake, tail;
+    const float mm_per_rpm = DRIVE_PI_F * r->travel.geometry.diameter_mm /
+                             (60.0f * r->travel.geometry.motor_per_wheel);
+    float decel = fminf(r->travel.brake, r->travel.ramp);
+    float brake, tail, delay_rpm, short_limit;
     if (rem <= 0.0f) return 0.0f;
-    brake = sqrtf(2.0f * r->travel.brake * rem * r->travel.geometry.motor_per_wheel /
-                  (DRIVE_PI_F * r->travel.geometry.diameter_mm / 60.0f));
-    tail = rem * 1.5f;
-    if (tail < 6.0f) tail = 6.0f;
+    /* 四轮分时读数约 100 ms 一轮，加一拍速度更新。
+     * 解 s = v * delay + v² / (2a) 得到当前允许速度，横移也按未打折轮速预留。
+     * 短段另外限制峰速，末端低速逼近。发出停止后不反向追位置。 */
+    /* 空场调试允许更长的低速接近，另给驱动器和负载留 75 ms。 */
+    delay_rpm = decel * (r->travel.cautious_stop ? 0.200f : 0.125f);
+    brake = sqrtf(delay_rpm*delay_rpm + 2.0f*decel*rem/mm_per_rpm) - delay_rpm;
+    short_limit = r->distance_mm <= 250U ? sqrtf(0.36f*decel*r->distance_mm/mm_per_rpm) : speed;
+    tail = fmaxf(6.0f, rem * 1.35f);
+    brake = fmaxf(5.0f,brake);
+    if (short_limit < speed) speed = short_limit;
     if (brake < speed) speed = brake;
     if (tail < speed) speed = tail;
     return speed;
@@ -253,8 +356,28 @@ static bool position_targets(const DriveRequest *r, AxisTarget *axes)
     return true;
 }
 
-static bool speed_targets(const DriveCycle *cycle, AxisTarget *axes)
+/* 左右移压住 X，前后走压住 Y，再按 IMU 航向换算为车体速度。 */
+static void follow_line(const DriveRequest *r, ChassisVector *cmd, float cross)
 {
+    const ChassisGeometry *g = &r->travel.geometry;
+    float rpm_per_mm_s = 60.0f * g->motor_per_wheel / (DRIVE_PI_F * g->diameter_mm);
+    float theta = -control.error * DRIVE_PI_F / 180.0f;
+    float c = cosf(theta), s = sinf(theta);
+    float vy = cmd->y / r->strafe_scale;
+    float vx = cmd->x;
+    float bound = fminf(12.0f, 0.15f * fabsf(r->target.x ? cmd->x : cmd->y));
+    /* 3 mm 死区外每偏 1 mm 以 1 mm/s 拉回，修正量随剩余速度收小。 */
+    float trim = -copysignf(fmaxf(0, fabsf(cross)-3.0f),cross) * rpm_per_mm_s;
+    line.trim = fmaxf(-bound, fminf(bound,trim));
+    if (r->target.x) vy = line.trim;
+    else vx = line.trim;
+    cmd->x = c*vx + s*vy;
+    cmd->y = (-s*vx + c*vy) * r->strafe_scale;
+}
+
+static bool speed_targets(const DriveCycle *cycle, DriveOutput *out)
+{
+    AxisTarget *axes = out->axes;
     const DriveRequest *r = &cycle->request;
     ChassisVector cmd = r->target;
     Wheels target;
@@ -301,6 +424,10 @@ static bool speed_targets(const DriveCycle *cycle, AxisTarget *axes)
         if (cycle->now - start_ms >= 360U) cmd.x = cmd.y = cmd.yaw = 0.0f;
     }
 
+    if (r->line_xy) {
+        follow_line(r,&cmd,(float)out->report.sampled_cross_mm);
+        out->report.trim_mrpm = (int32_t)(1000.0f * line.trim);
+    }
     if (elapsed > max_elapsed || !Chassis_Mix(cmd, limit, &target) ||
         !Chassis_Ramp(&velocity, &target, ramp, (float)elapsed * 0.001f))
         return false;
@@ -332,6 +459,6 @@ void Drive_Update(const DriveCycle *cycle, DriveOutput *out)
     } else feedback(cycle, out);
     if (!cycle->emit || out->status != DRIVE_OK) return;
     valid = cycle->request.pulses ? position_targets(&cycle->request, out->axes)
-                                  : speed_targets(cycle, out->axes);
+                                  : speed_targets(cycle, out);
     if (!valid) out->status = DRIVE_INVALID;
 }

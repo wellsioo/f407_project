@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Text;
 using System.Threading;
@@ -25,17 +26,19 @@ namespace Gongxun.Host
             public bool Busy;
             public volatile bool Removed;
             public int Closes;
-            public readonly Queue<string> Input = new Queue<string>();
-            public readonly List<string> Writes = new List<string>();
+            public readonly ConcurrentQueue<string> Input = new ConcurrentQueue<string>();
+            private readonly List<string> writes = new List<string>();
+            // The WPF test thread enumerates while the serial worker is writing.
+            public List<string> Writes { get { lock (writes) return new List<string>(writes); } }
             public void Open() { if (Busy) throw new UnauthorizedAccessException("busy"); }
             public int ReadAvailable(byte[] buffer)
             {
                 if (Removed) throw new IOException("unplugged");
-                if (Input.Count == 0) return 0;
-                string data = Input.Dequeue();
+                string data;
+                if (!Input.TryDequeue(out data)) return 0;
                 return Encoding.ASCII.GetBytes(data, 0, data.Length, buffer, 0);
             }
-            public void Write(string text) { Writes.Add(text); }
+            public void Write(string text) { lock (writes) writes.Add(text); }
             public void Dispose() { Closes++; }
         }
 

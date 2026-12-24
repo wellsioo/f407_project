@@ -4,7 +4,6 @@
 #include <stdint.h>
 
 #define DEBUG_BAUD  115200U
-#define IMU_BAUD    9600U   /* initial trial only */
 #define ZDT_BAUD    115200U /* check drive configuration */
 
 #define BOARD_CORE_HZ  168000000U

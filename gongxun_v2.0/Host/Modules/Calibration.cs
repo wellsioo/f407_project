@@ -68,7 +68,7 @@ namespace Gongxun.Host
             bench = UI.Button("下发示教范围", Sync.Teach);
             bench.ToolTip = "使用本表手动限位和舵机范围，允许 13 个点尚未教完。仅写 RAM，暂时禁用比赛";
             restoreWiring = UI.Button("恢复实车插座", RestoreWiring);
-            restoreWiring.ToolTip = "只改草稿。旧 U10 屏幕改为 U14，旧舵机接线恢复为 PB4 夹爪、PB5 雷达、PB6 料盘";
+            restoreWiring.ToolTip = "只改草稿。旧 U10 屏幕改为 U14，舵机插座设为 PB4 雷达、PB5 夹爪、PB6 料盘";
             Row(UI.Label("启动输入"), key, check, keyStatus, bench, restoreWiring);
             var axis = UI.Select(110, "5 回转", "6 升降", "7 伸缩");
             axes.Children.Add(UI.Button("读三轴每圈脉冲", Sync.ReadMotorSetup));
@@ -102,6 +102,8 @@ namespace Gongxun.Host
             teach.Children.Add(HoldServoButton("转槽1", 1, "tray_us[0]"));
             teach.Children.Add(HoldServoButton("转槽2", 1, "tray_us[1]"));
             teach.Children.Add(HoldServoButton("转槽3", 1, "tray_us[2]"));
+            teach.Children.Add(HoldServoButton("雷达伸出并保持", 2, "scan_out_us"));
+            teach.Children.Add(HoldServoButton("雷达收回并保持", 2, "scan_in_us"));
             teach.Children.Add(UI.Button("释放舵机", () => Send("pwm off")));
             options.Children.Add(teach);
             View.Children.Add(options);
@@ -162,6 +164,7 @@ namespace Gongxun.Host
             string note = mode == 0 ? "上电仅恢复参数，三轴不建立参考点。" :
                 "每次冷启动前先对齐三轴收车标记。软件无法检查实际摆放，摆错会导致坐标错误。";
             if (mode == 2) note += "\n进入待赛后，短按并松开 KEY 会启动实车。请核对起点与所有实测项。";
+            if (mode == BoardProfile.TeachMarks) note += "\n上电后启用手动示教，比赛任务保持禁用。";
             string prompt = "保存当前整表和实测勾选到主控 Flash？\n下次上电将" + BoardProfile.Modes[mode] +
                 "。默认起点为 " + profile["zone"].Value + " 区。\n" + note +
                 "\n写入期间请保持车辆静止和供电，确认 PWM 已释放。";
@@ -305,7 +308,7 @@ namespace Gongxun.Host
             profile.RestorePorts();
             group.SelectedIndex = Array.IndexOf(profile.Groups, servos ? "夹爪舵机" : "车载显示");
             Draw();
-            Report("已改草稿，尚未下发。请复测" + (servos ? " PB4 夹爪、PB5 雷达、PB6 料盘" : "") +
+            Report("已改草稿，尚未下发。请复测" + (servos ? " PB4 雷达、PB5 夹爪、PB6 料盘" : "") +
                    (screen ? " U14 串口屏" : "") + "。", false);
         }
 

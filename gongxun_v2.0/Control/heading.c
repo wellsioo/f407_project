@@ -27,6 +27,8 @@ bool Heading_Start(HeadingControl *c, const HeadingSample *s, uint32_t now,
     c->start_ms = c->progress_ms = now;
     c->stabilizing = c->done = false;
     c->gains = gains;
+    c->integral.rpm = 0;
+    c->integral.sample_ms = s->angle_ms;
     return true;
 }
 
@@ -37,15 +39,42 @@ static float clamp(float value, float limit)
     return value;
 }
 
-/* Use unwrapped yaw so +180 and -180 select opposite directions. */
+float Heading_PID(HeadingIntegral *i, HeadingGains gains, float error, float rate,
+                  uint32_t sample_ms, float limit)
+{
+    uint32_t elapsed = sample_ms - i->sample_ms;
+    float pd = gains.kp * error - gains.kd * rate;
+    float bound = fminf(5.0f, limit * 0.30f);
+    i->sample_ms = sample_ms;
+    /* 只在目标附近消除持续偏差。大角度旋转和采样中断都不积累。 */
+    if (gains.ki <= 0 || fabsf(error) > 8.0f || elapsed > IMU_CONTROL_AGE_MS) {
+        i->rpm = 0;
+        return pd;
+    }
+    i->rpm = clamp(i->rpm, bound);
+    if (elapsed) {
+        float change = gains.ki * error * (0.001f * (float)elapsed);
+        /* 输出饱和时允许反向消积分，禁止继续推向饱和。 */
+        if (change > 0 && pd + i->rpm < limit)
+            i->rpm = fminf(bound, fminf(i->rpm + change, limit - pd));
+        else if (change < 0 && pd + i->rpm > -limit)
+            i->rpm = fmaxf(-bound, fmaxf(i->rpm + change, -limit - pd));
+    }
+    return pd + i->rpm;
+}
+
+/* Use unwrapped yaw to track the requested direction across full revolutions. */
 static HeadingStatus turn_update(HeadingControl *c, const HeadingSample *s,
                                uint32_t now, unsigned rpm)
 {
-    float magnitude, pd;
+    const unsigned angle = (unsigned)(c->relative_deg < 0 ? -c->relative_deg : c->relative_deg);
+    /* Keep the original 45 s through 180 degrees, and scale the budget for longer turns. */
+    const uint32_t timeout_ms = angle > 180U ? 45000U * angle / 180U : 45000U;
+    float magnitude, pid;
     c->error = c->target - s->phase;
     magnitude = fabsf(c->error);
-    if (now-c->start_ms >= 45000U) return TURN_TIMEOUT;
-    if (magnitude > fabsf((float)c->relative_deg)+5.0f)
+    if (now-c->start_ms >= timeout_ms) return TURN_TIMEOUT;
+    if (magnitude > angle+5.0f)
         return TURN_REVERSED;
     if (magnitude < c->best_error-0.5f) {
         c->best_error = magnitude;
@@ -53,6 +82,8 @@ static HeadingStatus turn_update(HeadingControl *c, const HeadingSample *s,
     }
     if (magnitude <= 1.0f) {
         c->output = 0;
+        c->integral.rpm = 0;
+        c->integral.sample_ms = s->angle_ms;
         if (fabsf(s->rate)>4.0f) {
             c->stabilizing = false;
         } else if (!c->stabilizing) {
@@ -67,11 +98,11 @@ static HeadingStatus turn_update(HeadingControl *c, const HeadingSample *s,
         }
     } else {
         c->stabilizing = false;
-        pd = c->gains.kp*c->error - c->gains.kd*s->rate;
+        pid = Heading_PID(&c->integral,c->gains,c->error,s->rate,s->angle_ms,(float)rpm);
         /* Brake instead of reversing solely because of derivative action. */
-        if (pd*c->error <= 0) c->output = 0;
-        else if (fabsf(pd)<4.0f) c->output = c->error<0 ? -4.0f : 4.0f;
-        else c->output = clamp(pd,(float)rpm);
+        if (pid*c->error <= 0) c->output = 0;
+        else if (fabsf(pid)<4.0f) c->output = c->error<0 ? -4.0f : 4.0f;
+        else c->output = clamp(pid,(float)rpm);
     }
     if (!c->done && now-c->progress_ms>=2000U) return TURN_STALLED;
     return HEADING_OK;
@@ -82,7 +113,7 @@ static HeadingStatus turn_update(HeadingControl *c, const HeadingSample *s,
 HeadingStatus Heading_Update(HeadingControl *c, const HeadingSample *s, uint32_t now,
                            unsigned rpm)
 {
-    float limit, proportional;
+    float limit, pid;
     if (!Heading_Fresh(s,now) || s->generation != c->generation)
         return HEADING_STALE;
     if (c->relative_deg) return turn_update(c,s,now,rpm);
@@ -90,7 +121,7 @@ HeadingStatus Heading_Update(HeadingControl *c, const HeadingSample *s, uint32_t
     if (fabsf(c->error)>30.0f) return HEADING_DEVIATION;
     limit = rpm*0.45f;
     if (limit>25.0f) limit = 25.0f;
-    proportional = c->gains.kp*c->error;
-    c->output = clamp(proportional-c->gains.kd*s->rate,limit);
+    pid = Heading_PID(&c->integral,c->gains,c->error,s->rate,s->angle_ms,limit);
+    c->output = clamp(pid,limit);
     return HEADING_OK;
 }

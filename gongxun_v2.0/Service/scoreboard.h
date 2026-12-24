@@ -17,6 +17,7 @@ void Screen_ShowFault(const RaceConfig *cfg, const char *code, unsigned picked,
                       unsigned placed, uint8_t fault_id, const char *stage);
 ScreenState Screen_Poll(uint32_t now);
 ScreenState Screen_State(void);
+bool Screen_StockLayout(void);
 const char *Screen_Error(void);
 void Screen_Cancel(void);
 #endif

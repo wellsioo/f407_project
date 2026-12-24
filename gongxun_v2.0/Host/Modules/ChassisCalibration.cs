@@ -12,13 +12,12 @@ namespace Gongxun.Host
         private readonly RaceSync sync;
         private readonly DistanceFit fit;
         private readonly TextBox signs = UI.Entry("+-+-", 65);
-        private TextBox lockP, lockD;
         private readonly TextBox tape = UI.Entry("", 75);
         private readonly TextBlock fitInfo = UI.Text("", 12, UI.Muted);
         private readonly TextBlock fitStatus = UI.Text("", 12, UI.Gold);
         private Button record, undo, applyFit, push;
         private bool uploading;
-        private string pendingScale, pendingP, pendingD;
+        private string pendingScale;
 
         private void BuildCalibration()
         {
@@ -85,12 +84,12 @@ namespace Gongxun.Host
                 if (uploading) UpdateFit("正在下发整表，请稍候。");
                 return;
             }
-            if (profile.Synced) {
+            if (profile.BenchSynced) {
                 string restored = String.Concat(Enumerable.Range(0,4).Select(i =>
                     profile["motor_sign[" + i + "]"].Value > 0 ? "+" : "-"));
                 if (signs.Text != restored) signs.Text = restored;
-                lockP.Text = RaceProfile.Display(profile["kp100"], profile["kp100"].Value);
-                lockD.Text = RaceProfile.Display(profile["kd100"], profile["kd100"].Value);
+                foreach (var entry in gainInputs)
+                    entry.Value.Text = RaceProfile.Display(profile[entry.Key],profile[entry.Key].Value);
                 strafeScale.Text = (profile["strafe_pct"].Value / 100m).ToString("0.00",
                     System.Globalization.CultureInfo.InvariantCulture);
             }
@@ -103,11 +102,11 @@ namespace Gongxun.Host
         private void UpdateFit(string note)
         {
             var sample = fit.Pending;
-            bool idle = held == null && !profile.Busy;
+            bool idle = held == null && !profile.Busy && !Experimental;
             record.IsEnabled = tape.IsEnabled = idle && sample != null && fit.Current;
             undo.IsEnabled = applyFit.IsEnabled = idle && sample == null && fit.Count > 0 && fit.Current;
             push.IsEnabled = idle && hasSerial();
-            fitStatus.Text = note ?? (sample != null ?
+            fitStatus.Text = Experimental ? "惯性和融合数据只进三模式对比。切回编码器定位后可标定轮径和补偿。" : note ?? (sample != null ?
                 "向" + sample.Direction + "  " + sample.Goal + " mm    编码器 " + sample.Encoder + " mm    横偏 " +
                 sample.Cross + " mm    " + (sample.Peak < 0 ? "无连续航向" : "最大偏角 " +
                 (sample.Peak/1000m).ToString("0.00") + "°") + "    填入卷尺读数后按回车。" :

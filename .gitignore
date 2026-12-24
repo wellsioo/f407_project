@@ -40,5 +40,6 @@ Thumbs.db
 __pycache__/
 
 # Local tools / installers (do not commit large binaries)
+现场记录/
 tools/
 docs/manuals/*.pdf

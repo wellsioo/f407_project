@@ -217,6 +217,8 @@ static void check_boot(void)
     command("ping\r\n", "PONG");
     command("help\n", "move <f/b/l/r>");
     assert(strstr((char *)bytes, "screen test") && strstr((char *)bytes, "arm <5..7>"));
+    assert(strstr((char *)bytes,"spin 1..4") && strstr((char *)bytes,"fold <hash>"));
+    assert(strstr((char *)bytes,"chassis/stop") && Serial_Stats(PORT_DEBUG).tx_rejected == 0);
     command("status\n", "clock=PLL sys=168000000");
     tick = 500;
     command("", "");
@@ -352,7 +354,7 @@ static void check_emm(void)
 
 
 /* Answer the read-only preflight using actual USART3 IRQ bytes. */
-static void preflight(unsigned count, unsigned hb)
+static void preflight_stream(unsigned count, unsigned hb, void (*sample)(void))
 {
     static const uint8_t commands[] = {0x1a,0x3c,0x16,0x36};
     unsigned wheel,q;
@@ -373,9 +375,15 @@ static void preflight(unsigned count, unsigned hb)
             command("",bad_hb?"heartbeat":"");
             if (bad_hb) return;
             tick+=6;
+            if (sample && (q%2U)) sample();
             command("","");
         }
     }
+}
+
+static void preflight(unsigned count, unsigned hb)
+{
+    preflight_stream(count,hb,NULL);
 }
 
 static void verify_stop(void)
@@ -438,6 +446,93 @@ static const uint8_t emm_config[] = {
     0x00,0x04,0xB0,0x0B,0x80,0x0F,0xA0,0x05,0x07,0x01,0x00,
     0x01,0x01,0x00,0x08,0x08,0x98,0x07,0xD0,0x00,0x08,0x6B
 };
+
+static void spin_begin(bool bad_cfg)
+{
+    uint8_t cfg[sizeof(emm_config)];
+    const uint8_t replies[][8] = {
+        {2,0x1a,6,0x6b}, {2,0x3c,3,3,0x6b}, {2,0x16,0,0,0,0,0x6b},
+        {2,0x35,0,0,0,0x6b}, {2,0x36,0,0,0,0,0,0x6b}
+    };
+    const uint8_t sizes[] = {4,5,7,6,8};
+    unsigned i;
+    memcpy(cfg,emm_config,sizeof(cfg));
+    cfg[0]=cfg[20]=2;
+    if (bad_cfg) cfg[9]=8;
+    tick+=15;
+    command("spin 2 - 1 60\n","");
+    assert(drain(PORT_MOTOR)==4 && bytes[0]==2 && bytes[1]==0x42);
+    inject(PORT_MOTOR,cfg,sizeof(cfg));
+    command("","");
+    tick+=7;
+    command("",bad_cfg ? "ERR SPIN" : "");
+    if (bad_cfg) { assert(!drain(PORT_MOTOR)); return; }
+    for (i=0;i<5;i++) {
+        assert(drain(PORT_MOTOR)==3 && bytes[0]==2 && bytes[1]==replies[i][1]);
+        inject(PORT_MOTOR,replies[i],sizes[i]);
+        command("","");
+        tick+=7;
+        command("",i==4 ? "SPIN begin id=2 dir=- turns=1 rpm=60 ppr=3200 pos=0" : "");
+    }
+    assert(drain(PORT_MOTOR)==13);
+    assert(!memcmp(bytes,"\x02\xfd\x01\x00\x3c\x64\x00\x00\x0c\x80\x02\x00\x6b",13));
+    inject(PORT_MOTOR,"\x02\xfd\x02\x6b",4);
+    command("","");
+}
+
+static void spin_stop(void)
+{
+    unsigned count=0;
+    for (unsigned i=0;i<15;++i) {
+        size_t n=drain(PORT_MOTOR);
+        if (n) {
+            assert(n==5 && !memcmp(bytes,"\x02\xfe\x98\x00\x6b",5));
+            ++count;
+        }
+        ++tick;
+        command("","");
+    }
+    assert(count==1 && MotorBus_Idle());
+}
+
+static void check_spin(void)
+{
+    command("spin 5 + 1 30\n","ERR");
+    command("spin 0 + 1 30\n","ERR");
+    command("spin 2 + 0 30\n","ERR");
+    command("spin 2 + 21 30\n","ERR");
+    command("spin 2 + 1 201\n","ERR");
+    command("spin 2 + 1 9\n","ERR");
+    assert(!drain(PORT_MOTOR));
+    spin_begin(true);
+    spin_begin(false);
+    for (unsigned pair=1;pair<=23;++pair) {
+        uint32_t mag=pair<20 ? pair*65536U/20U : 65536U;
+        uint8_t speed[6]={2,0x35,1,0,pair<20 ? 60 : 0,0x6b};
+        uint8_t pos[8]={2,0x36,1,0,(uint8_t)(mag>>16),(uint8_t)(mag>>8),(uint8_t)mag,0x6b};
+        tick+=25; command("keep\n","");
+        assert(drain(PORT_MOTOR)==3 && bytes[0]==2 && bytes[1]==0x35);
+        inject(PORT_MOTOR,speed,sizeof(speed)); command("","WHEEL id=2 rpm=");
+        tick+=25; command("","");
+        assert(drain(PORT_MOTOR)==3 && bytes[0]==2 && bytes[1]==0x36);
+        inject(PORT_MOTOR,pos,sizeof(pos));
+        command("",pair==23 ? "SPIN end id=2 dir=- turns=1 rpm=60 ppr=3200 pos=-65536" : "WHEEL id=2 pos=");
+    }
+    spin_stop();
+    spin_begin(false);
+    command("stop\n","");
+    spin_stop();
+    spin_begin(false);
+    tick+=301; command("keep\n","ERR MANUAL keep timeout");
+    spin_stop();
+    spin_begin(false);
+    tick+=25; command("","");
+    assert(drain(PORT_MOTOR)==3 && bytes[1]==0x35);
+    command("","");
+    tick+=46; command("","ERR SPIN feedback");
+    spin_stop();
+    puts("PASS single wheel: limits, config rejection, unicast, signed position, stop, lease, feedback loss");
+}
 
 static void check_drive(void)
 {
@@ -523,7 +618,7 @@ static void check_drive(void)
 static void check_manual(void)
 {
     unsigned i, wheel;
-    command("manual ccw 181\n","ERR");
+    command("manual ccw 201\n","ERR");
     assert(!drain(PORT_MOTOR));
     command("manual ccw\n","");
     preflight(3,0);
@@ -578,7 +673,8 @@ static void check_manual(void)
 static void check_manual_telemetry(void)
 {
     unsigned slot;
-    command("manual l 180 live\n","");
+    command("manual l 201 live\n","ERR command");
+    command("manual l 200 live\n","");
     preflight(3,0);
     for (slot=0;slot<9U;++slot) {
         uint8_t addr = (uint8_t)(slot%8U / 2U + 1U);
@@ -609,7 +705,7 @@ static void check_sensors(void)
 {
     static const uint8_t angle[] = {0x55,0x53,0,0x40,0,0xe0,0,0x7f,0x55,0,0x9c};
     static const uint8_t gyro[]  = {0x55,0x52,0,0x40,0,0xc0,0,0,0,0,0xa7};
-    command("imu on\n", "baud=9600");
+    command("imu on\n", "baud=115200");
     assert(!(USART6->CR1 & USART_CR1_TE) && GPIOC->MODER == (2U << 14) && GPIOC->AFR[0] == (8U << 28));
     inject(PORT_IMU,angle,sizeof(angle));
     command("imu\n", "angle_fresh=1 gyro_fresh=0 roll_md=90000");
@@ -667,6 +763,15 @@ static void check_heading_lock(void)
     sample.angle_ms = 0U;
     assert(!Heading_Fresh(&sample,IMU_CONTROL_AGE_MS+1U));
     command("manual cw 20 lock\n","ERR");
+    command("manual f 20 xy\n","ERR");
+    command("move b 100 30 xy\n","ERR");
+    command("gain lock 2000 501 16\n","ERR");
+    command("gain lock 2000 15 16\n","GAIN lock p100=2000 i100=15 d100=16");
+    command("gain turn 160 5 18\n","GAIN turn p100=160 i100=5 d100=18");
+    command("xy start\n","IMUXY xy=");
+    command("xy read\n","IMUXY xy=");
+    command("xy end\n","IMUXY xy=");
+    assert(!drain(PORT_MOTOR));
     command("gain lock 140 16\n","GAIN lock");
     command("manual f 20 lock\n","");
     preflight(3,0);
@@ -738,10 +843,11 @@ static void check_unlocked_dropout(void)
 
 static void check_turn(void)
 {
+    static const int yaw_samples[] = {16384,-32768,-16384,0,16384,-32768,-16384,0};
     unsigned i;
     command("turn ccw 0 20\n","ERR");
-    command("turn cw 90 181\n","ERR");
-    command("turn ccw 181 30\n","ERR");
+    command("turn cw 90 201\n","ERR");
+    command("turn ccw 721 30\n","ERR");
     command("gain turn 160 18\n","GAIN turn");
     push_attitude(31744,0); /* 174.375 degrees */
     command("turn ccw 45 30\n","");
@@ -770,9 +876,182 @@ static void check_turn(void)
     push_attitude(2000,0);
     command("","ERR TURN wrong direction");
     verify_stop();
+
+    push_attitude(0,0);
+    command("turn ccw 720 25\n","");
+    preflight(3,0);
+    assert(drain(PORT_MOTOR)==37 && bytes[5]==0xf6 && bytes[6]==1);
+    command("","");
+    for (i=0;i<sizeof(yaw_samples)/sizeof(yaw_samples[0]);++i) {
+        size_t transmitted;
+        tick+=25;
+        push_attitude(yaw_samples[i],0);
+        Attitude_Poll(tick);
+        Bench_Poll();
+        command("keep\n","");
+        if (i==3) {
+            command("nav\n","delta=360000");
+            assert(strstr((char *)bytes,"NAV turn"));
+        }
+        transmitted = drain(PORT_MOTOR);
+        if (transmitted!=(i==7 ? 25U : 37U))
+            fprintf(stderr,"720 degree turn sample %u transmitted %u bytes\n",i,(unsigned)transmitted);
+        assert(transmitted==(i==7 ? 25U : 37U));
+        command("","");
+    }
+    for (i=1;i<=8;++i) {
+        tick+=25;
+        push_attitude(0,0);
+        Attitude_Poll(tick);
+        Bench_Poll();
+        command("keep\n",i==8 ? "TURN done delta=720000 err=0" : "");
+        if (i!=8) {
+            assert(drain(PORT_MOTOR)==25 && bytes[5]==0xfe);
+            command("","");
+        }
+    }
+    verify_stop();
 }
 
-static void check_move(void)
+static void stationary_sample(void)
+{
+    const uint8_t accel[11]={0x55,0x51,0,0,0,0,0,8,0,0,0xae}; /* +1 g */
+    inject(PORT_IMU,accel,sizeof(accel));
+    push_attitude(0,0);
+    Attitude_Poll(tick);
+}
+
+static void check_manual_xy(void)
+{
+    unsigned i;
+    assert(Attitude_Open(115200));
+    for (i=0;i<=830;i++) {
+        tick+=10;
+        stationary_sample();
+        if (i==80) command("xy start\n","IMUXY xy=live ms=0");
+        if (i==180) command("xy read\n","IMUXY xy=live ms=1000 rawx=0 rawy=0");
+    }
+    command("xy read\n","IMUXY xy=ok ms=7500");
+    assert(strstr((char*)bytes,"px=0 py=0"));
+    command("xy start\n","IMUXY xy=live ms=0");
+    command("xy end\n","IMUXY xy=ok");
+    assert(!drain(PORT_MOTOR));
+    puts("PASS independent IMU XY: 100 Hz, progress, auto finish, manual finish, no motor TX");
+    command("locmove l 500 60 imu 0\n","ERR");
+    command("locmanual l 60 typo 1\n","ERR");
+    assert(!drain(PORT_MOTOR));
+    command("locmove l 500 60 fuse 1\n","");
+    preflight_stream(4,0,stationary_sample);
+    assert(drain(PORT_MOTOR)==37);
+    command("nav\n","loc=fuse lateral=1 wheel=0");
+    tick+=26;
+    command("","ERR LOC invalid");
+    verify_stop();
+    command("locmanual f 60 imu 1\n","ERR LOC");
+    assert(!drain(PORT_MOTOR));
+    puts("PASS XY command preflight, missing orientation, missing samples and stop");
+}
+
+static void check_position_modes(void)
+{
+    DriveSettings settings={.polarity={1,-1,1,-1},.lock=ROBOT_LOCK_GAINS,.strafe_scale=1.0f};
+    DriveGoal g={.mode=DRIVE_MOVE,.direction=FORWARD,.rpm=60,.distance_mm=50,.lock=true,.line_xy=true};
+    const int raw_x[]={50,20,-50,-20}, raw_y[]={20,-50,-20,50};
+    const int along[]={0,50,15}, cross[]={0,20,6};
+    unsigned mode, mount, k;
+    DriveOutput out;
+    DriveCycle c={.now=0};
+    c.sample.has_angle=c.sample.has_gyro=true;
+    c.complete_frame=c.emit=c.inertial_valid=true;
+    for (mode=LOC_ENCODER;mode<=LOC_FUSED;mode++) for (mount=1;mount<=4;mount++) {
+        g.source.mode=(PositionMode)mode;
+        g.source.mount=(uint8_t)mount;
+        assert(Drive_Prepare(&g,&settings,&c.request));
+        for (k=0;k<=9;k++) {
+            c.start=!k;
+            c.stopped_verified=k==9;
+            c.sample.angle_ms=c.sample.gyro_ms=c.now=k*25;
+            c.inertial_x=k ? raw_x[mount-1] : 0;
+            c.inertial_y=k ? raw_y[mount-1] : 0;
+            Drive_Update(&c,&out);
+            if (!k) { assert(out.status==DRIVE_OK); continue; }
+            assert(out.report.delta_md==along[mode] && out.report.cross_mm==cross[mode]);
+            assert(out.report.wheel_delta_mm==0 && out.report.wheel_cross_mm==0);
+            if (mode==LOC_IMU && k==9) assert(out.status==DRIVE_DONE);
+            else {
+                assert(out.status==DRIVE_OK);
+                if (mode==LOC_IMU) assert(out.axes[0].mode==AX_STOP);
+                else assert(out.axes[0].mode==AX_SPEED);
+                if (mode==LOC_FUSED) assert(out.report.trim_mrpm<0);
+            }
+        }
+    }
+    g.distance_mm=500;
+    g.source.mode=LOC_IMU;
+    g.source.mount=1;
+    assert(Drive_Prepare(&g,&settings,&c.request));
+    c.start=true;
+    c.inertial_x=50;
+    c.inertial_y=-20;
+    Drive_Update(&c,&out);
+    assert(out.status==DRIVE_OK && out.report.trim_mrpm>0);
+    c.inertial_x=100;
+    Drive_Update(&c,&out);
+    assert(out.status==DRIVE_XY_DISAGREE);
+    c.inertial_valid=false;
+    Drive_Update(&c,&out);
+    assert(out.status==DRIVE_XY_INVALID);
+    c.inertial_valid=true;
+    c.start=c.emit=false;
+    c.sample.angle_ms=c.sample.gyro_ms=c.now+=7500;
+    Drive_Update(&c,&out);
+    assert(out.status==DRIVE_XY_LIMIT);
+    puts("PASS XY encoder / IMU / fused: four mountings, cross trim, stop, timeout, drift and missing samples");
+}
+
+static void check_line_xy(void)
+{
+    DriveSettings settings = {.polarity={1,-1,1,-1},.lock=ROBOT_LOCK_GAINS,.strafe_scale=1.10f};
+    DriveGoal g = {.mode=DRIVE_MOVE,.rpm=60,.distance_mm=1000,.lock=true,.line_xy=true};
+    int direction, drift;
+    for (direction=-1; direction<=1; direction+=2) for (drift=-1; drift<=1; ++drift) {
+        DriveCycle cycle = {.now=0};
+        DriveOutput out;
+        unsigned k,w;
+        int32_t sum=0;
+        g.direction = direction>0 ? LEFT : RIGHT;
+        assert(Drive_Prepare(&g,&settings,&cycle.request));
+        cycle.sample.has_angle=cycle.sample.has_gyro=true;
+        cycle.emit=true;
+        for (k=0;k<=16;++k) {
+            cycle.start=k==0;
+            cycle.sample.angle_ms=cycle.sample.gyro_ms=cycle.now=k*25;
+            cycle.complete_frame=k==2;
+            for (w=0;w<4;++w) {
+                int side = w==0 || w==3 ? -direction : direction;
+                cycle.encoder_delta[w]= k==1 ? settings.polarity[w]*(side*30000+drift*6000) : 0;
+            }
+            Drive_Update(&cycle,&out);
+            assert(out.status==DRIVE_OK);
+            if (k==1) assert(out.report.max_cross_mm==-1);
+        }
+        for (w=0;w<4;++w) sum+=settings.polarity[w]*out.axes[w].target;
+        assert(out.report.along_mm*direction>90 && out.report.along_mm*direction<105);
+        assert(drift ? (sum*drift<0 && out.report.trim_mrpm*drift<0) : sum==0);
+        assert(abs(out.report.trim_mrpm)<=9000);
+    }
+    push_attitude(0,0);
+    command("manual l 60 xy\n","");
+    preflight(4,0);
+    assert(drain(PORT_MOTOR)==37);
+    command("nav\n","line=1");
+    command("stop\n","");
+    verify_stop();
+    puts("PASS XY: lateral left/right, signed fore/aft correction, lock preflight, stop");
+}
+
+typedef enum { COAST, STUCK_RPM, LOST_FINAL_POSITION } StopScenario;
+static void check_move(StopScenario scenario)
 {
     unsigned i;
     bool settled = false;
@@ -809,15 +1088,41 @@ static void check_move(void)
         else assert(drain(PORT_MOTOR)==37 && bytes[5]==0xf6);
     }
     command("nav\n","goal=100 err=0 out=0 delta=100");
-    for (i=0;i<10U;++i) {
-        tick+=25;
-        command("keep\n","");
+    /* 复现车停下时 1 号轮仍报 -11 RPM。不得跳过读回或提前成功。 */
+    unsigned speeds=0, positions=0;
+    for (i=0;i<1400U;++i) {
+        size_t n;
+        ++tick;
+        command(i%100U ? "" : "keep\n","");
+        if (strstr((char *)bytes,"ERR MOVE stop_verify_timeout")) {
+            assert(speeds>=9);
+            if (scenario==STUCK_RPM) assert(!positions && strstr((char *)bytes,"id=1 check=rpm"));
+            else assert(scenario==LOST_FINAL_POSITION && positions && strstr((char *)bytes,"id=3 check=pos"));
+            settled=true;
+            break;
+        }
         if (strstr((char *)bytes,"MOVE done goal=100 delta=100 err=0")) {
+            assert(scenario==COAST);
+            assert(strstr((char *)bytes,"xy=frames"));
+            assert(speeds>=9 && positions==4);
             settled = true;
             break;
         }
-        assert(drain(PORT_MOTOR)==25 && bytes[5]==0xfe);
-        command("","");
+        n=drain(PORT_MOTOR);
+        if (!n) continue;
+        if (n==25) { assert(bytes[5]==0xfe); continue; }
+        assert(n==3);
+        if (bytes[1]==0x35) {
+            uint8_t rpm[]={bytes[0],0x35,0,0,0,0x6b};
+            if (!speeds++ || scenario==STUCK_RPM) { rpm[2]=1; rpm[4]=11; }
+            inject(PORT_MOTOR,rpm,sizeof(rpm));
+        } else {
+            uint8_t pos[]={bytes[0],0x36,bytes[0]<=2,0,0,0x86,0x07,0x6b};
+            assert(bytes[1]==0x36 && speeds>=9);
+            ++positions;
+            if (scenario==LOST_FINAL_POSITION && bytes[0]==3) continue;
+            inject(PORT_MOTOR,pos,sizeof(pos));
+        }
     }
     assert(settled);
     verify_stop();
@@ -826,20 +1131,32 @@ static void check_move(void)
 
 static void check_probe(void)
 {
+    static const uint8_t accel[] = {0x55,0x51,0,0,0,0,0,8,0,0,0xae};
     static const uint8_t angle[] = {0x55,0x53,0,0,0,0,0,0,0,0,0xa8};
     static const uint8_t gyro[] = {0x55,0x52,0,0,0,0,0,0,0,0,0xa7};
     unsigned i;
     command("imu test\n","PROBE stale");
-    for (i=0;i<=50;++i) {
-        tick+=100;
+    for (i=0;i<=500;++i) {
+        tick+=10;
         inject(PORT_IMU,angle,sizeof(angle));
         inject(PORT_IMU,gyro,sizeof(gyro));
         if (!i) command("imu test\n","PROBE running");
-        else command("", i==50 ? "peak_mdps=0 angles=50 gyros=50 bad=0" : "");
+        else command("", i==500 ? "peak_mdps=0 angles=500 gyros=500 bad=0" : "");
     }
     command("imu\n","IMUSTAT ready=1");
     tick+=151;
     command("imu\n","IMUSTAT ready=0");
+    for (i=0;i<=600;++i) {
+        tick+=10;
+        inject(PORT_IMU,accel,sizeof(accel));
+        inject(PORT_IMU,gyro,sizeof(gyro));
+        inject(PORT_IMU,angle,sizeof(angle));
+        if (i==100) command("imu test\n","PROBE running");
+        else command("",i==600 ? "xy=ok ix=0 iy=0 rawx=0 rawy=0" : "");
+    }
+    command("imu\n","accels=601 acc_ms=0 xy=ready");
+    command("nav\n","xy=ready");
+    tick+=151;
 }
 
 /* Drive the application through its two simulated serial links. The ARM
@@ -1323,6 +1640,39 @@ static void check_bounded_arm(void)
     assert(Arm_Prepare(&req,&sample,&t,&m) == ARM_OK);
     sample.position = m.upper + 1;
     assert(Arm_Observe(&m,&sample,10,&done) == ARM_LIMIT && !done);
+
+    /* 7 号轴现场复现：参考点与下限重合，直接四舍五入会多走一点。 */
+    sample.position = -34975;
+    req.id = 7;
+    req.action = ARM_ZERO;
+    req.lower = 0;
+    req.upper = 3298;
+    assert(Arm_Prepare(&req,&sample,&t,&m) == ARM_OK);
+    sample.position = t.last = 32559;
+    req.action = ARM_GOTO;
+    req.point = 0;
+    assert(Arm_Prepare(&req,&sample,&t,&m) == ARM_OK);
+    assert(m.lower == -34975 && m.upper == 32568 && m.target == m.lower);
+    assert(m.pulses == -3297); /* -3298 会让编码器预测位置落到下限之外 */
+    sample.position = m.lower + 11;
+    assert(Arm_Observe(&m,&sample,6185,&done) == ARM_OK && !done);
+    assert(Arm_Observe(&m,&sample,6225,&done) == ARM_OK && done);
+    sample.position = m.lower - 1;
+    assert(Arm_Observe(&m,&sample,6265,&done) == ARM_LIMIT && !done);
+
+    /* 上限为参考点时也向内取整。确实越界的起点依旧拦截。 */
+    sample.position = 34975;
+    req.action = ARM_ZERO;
+    req.lower = -3298;
+    req.upper = 0;
+    assert(Arm_Prepare(&req,&sample,&t,&m) == ARM_OK);
+    sample.position = t.last = -32559;
+    req.action = ARM_GOTO;
+    assert(Arm_Prepare(&req,&sample,&t,&m) == ARM_OK);
+    assert(m.target == m.upper && m.pulses == 3297);
+    sample.position = t.last = m.lower - 1;
+    assert(Arm_Prepare(&req,&sample,&t,&m) == ARM_RANGE);
+    puts("PASS arm reference at soft limits: inward pulse rounding, limits still enforced");
     puts("PASS manual arm limits: origin, pulse scale, speed guard, both directions, overshoot");
 }
 
@@ -1377,7 +1727,13 @@ int main(void)
     check_travel();
     check_unlocked_dropout();
     check_turn();
-    check_move();
+    check_move(COAST);
+    check_move(STUCK_RPM);
+    check_move(LOST_FINAL_POSITION);
+    check_line_xy();
+    check_position_modes();
+    check_manual_xy();
+    check_spin();
     check_control_timeout();
     check_lease_boundary();
     check_arm_limits();
@@ -1388,8 +1744,11 @@ int main(void)
     check_screen();
     check_pi_diag();
     check_automatic();
+    check_offline_chassis();
+    check_long_bench_strafe();
     check_boot_modes();
     check_fp_vehicle();
+    check_fp_drive_only();
     check_tx_queue();
     check_tx_stall();
     puts("Bench integration passed (mock registers, real IRQs and command handlers)");

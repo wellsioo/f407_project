@@ -6,6 +6,12 @@ namespace Gongxun.Host
     internal static class RaceMessages
     {
         private static readonly Dictionary<string,string> Names = new Dictionary<string,string> {
+            {"host_lost","上位机续发超时，空场底盘已中止，请确认停稳"},
+            {"xy_invalid","惯性积分中断，检查 IMU 三种帧和振动"},
+            {"xy_limit","惯性单段超过 7.5 秒"},
+            {"xy_disagree","轮算与惯性差异过大或轮程越界，检查安装方向与打滑"},
+            {"xy_rest","未能重新建立静止基准，检查 IMU 和车身振动"},
+            {"chassis_not_ready","本轮未就绪或编号不符，请确认停稳并重新准备"},
             {"key_unverified","请在参数与示教页通过对应输入的 KEY 自检，再准备实车或保存整场待赛"},
             {"no_press","没有收到按下信号，请核对 KEY 引脚与极性"},
             {"no_release","未检测到松手，请检查按键和输入极性"},
@@ -22,7 +28,7 @@ namespace Gongxun.Host
             {"verify","落位确认"}, {"show","刷新车载显示"}, {"no_route","有工位不可达"},
             {"vision_limit","纠偏超出范围"}, {"vision_timeout","目标超时或图像不稳定"},
             {"need_zero","请核对三轴参考点"}, {"not_folded","未到收车姿态"},
-            {"wheel_feedback","车轮反馈丢失或停滞"}, {"wheel_not_stopped","停轮检查失败"},
+            {"wheel_feedback","车轮反馈丢失或停滞"}, {"wheel_not_stopped","未确认四轮停稳，请检查轮速和回包"},
             {"pi_lost","树莓派心跳丢失"}, {"imu_stale","姿态数据过期"}, {"canceled","已中止"},
             {"screen_port","屏幕接 U14 选 4，备选 U12 选 2，委托树莓派选 0"}, {"screen_tx","屏串口发送失败"},
             {"screen_uart","屏串口接收异常"}, {"screen_page","未收到第 0 页应答"},

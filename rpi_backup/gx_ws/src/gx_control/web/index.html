@@ -9,7 +9,7 @@
 <aside><section><h3>雷达控制</h3><nav><select id="port"></select><select id="zone"><option value="1">启停区 1</option><option value="2">启停区 2</option></select></nav>
 <nav><button class="go" onclick="run('live')">连续扫描</button><button onclick="run('once')">单次 14 圈</button><button class="stop" onclick="run('stop')">停止</button></nav>
 <div class="stat"><small>转速 Hz<b id="hz">—</b></small><small>累计圈数<b id="rounds">—</b></small><small>末圈点数<b id="count">—</b></small><small>异常帧<b id="bad">—</b></small></div><div id="warn"></div><small id="msg"></small></section>
-<section><h3>随车定位与避障</h3><p id="pose"></p><div id="why"></div><p>点击地图设置目标。黄色工位按参考图示意，未计入实车障碍。联调只输出路径建议。</p><nav><button onclick="clearGoal()">清除目标</button><button onclick="save()">导出快照</button></nav></section>
+<section><h3>随车定位与避障</h3><p id="pose"></p><div id="why"></div><p id="goalHelp"></p><nav><button onclick="clearGoal()">清除目标</button><button onclick="save()">导出快照</button></nav></section>
 <section><h3 id="title">障碍物</h3><table><thead><tr><th>编号</th><th>X / mm</th><th>Y / mm</th><th>格</th><th>置信度</th></tr></thead><tbody id="rows"></tbody></table></section></aside></main>
 <script>
 const $=id=>document.getElementById(id),c=$('map').getContext('2d'),txt=(id,v)=>$(id).textContent=v
@@ -46,12 +46,14 @@ function draw(){
  if(car){c.save();c.translate(X(car[1]),Y(car[0]));dot(0,0,s*(a.radius||220),'#1461f42a');c.rotate(car[2]*Math.PI/18000);c.fillStyle='#234bbc';c.beginPath();c.moveTo(0,-39);c.lineTo(29,30);c.lineTo(0,18);c.lineTo(-29,30);c.fill();c.restore()}
  else if(a.pos)label('雷达参考位',X(a.pos[1]),Y(a.pos[0]),'white',21)
  if(sim)label('离线试走 · 不改变后台任务',736,32,'#af5f14')
+ else if(a.drive_check)label('实车底盘测试 · 点击目标会下发航点',736,32,'#a42a1f')
  txt('pose',sim?'模拟车位 '+at.slice(0,2).join(' / '):'F407 · '+(a.link||'未连接')+(car?'　'+car.slice(0,2).join(' / ')+' mm　'+car[2]/100+'°':'　无有效车位'))
  txt('why',sim?(path.length?'点击空白格选择目标，自动试走':'目标被占用'):(a.why||'等待数据')+(g?'　目标 '+g.join(', '):''))
+ txt('goalHelp',!sim&&a.drive_check?'授权后点地图会驱动实车。清除目标会请求停车。黄色工位未计入实车障碍。':'点击地图预览路径。黄色工位按参考图示意。')
  txt('title',!sim&&a.mobile&&a.car?'随车避障使用末圈点云':sim?'模拟障碍物':'模块识别结果 · '+targets.length)
  $('rows').innerHTML=targets.map(([x,y,_,v,k,n],i)=>'<tr>'+[i+1,x,y,n==255?'—':n,v+'%'].map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')
 }
-async function post(url,v){let r=await fetch(url,{method:'POST',headers:{'X-Pi':'scan'},body:JSON.stringify(v)});if(!r.ok)alert('请求未接受，请检查串口')}
+async function post(url,v){let r=await fetch(url,{method:'POST',headers:{'X-Pi':'scan'},body:JSON.stringify(v)});if(!r.ok)alert(a.drive_check?'请求未接受。检查车辆是否停稳、主控是否授权、雷达是否连续扫描，以及目标是否有路。':'请求未接受，请检查串口')}
 function run(m){if(!sim||m=='stop')post('/run',[$('port').value,+$('zone').value,m])}
 function clearGoal(){if(sim){moving=false;goal=null}else post('/goal',[])}
 function save(){let d=document.createElement('a');d.download='field.json';d.href=URL.createObjectURL(new Blob([JSON.stringify(a)]));d.click();setTimeout(()=>URL.revokeObjectURL(d.href),500)}

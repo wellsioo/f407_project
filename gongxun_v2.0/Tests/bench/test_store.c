@@ -4,6 +4,33 @@
 #include <string.h>
 #include <assert.h>
 
+static void check_legacy_pid(void)
+{
+    uint32_t words[137] = {0x32505847UL,7,1,129,0,0,0};
+    uint32_t crc=UINT32_MAX;
+    unsigned i, bit;
+    RaceConfig c,restored;
+    MockFlash_Reset();
+    RaceConfig_Default(&c);
+    c.strafe_pct=110;
+    c.kp100=2000;
+    words[4]=RaceConfig_HashPrefix(&c,129);
+    for (i=0;i<129;i++) words[7+i]=(uint32_t)RaceConfig_Get(&c,&race_fields[i]);
+    for (i=1;i<136;i++) {
+        crc^=words[i];
+        for (bit=0;bit<32;bit++) crc=(crc>>1)^((crc&1)?0xEDB88320UL:0);
+    }
+    words[136]=~crc;
+    assert(FlashStore_Program(PROFILE_SECTOR_A,0,words,137));
+    assert(Profile_Load(&restored) && !memcmp(&restored,&c,sizeof(c)));
+    assert(Profile_Saved()->hash==RaceConfig_Hash(&c) && !restored.ki100 && !restored.turn_ki100);
+    restored.ki100=15;
+    restored.turn_ki100=5;
+    assert(!Profile_Save(&restored,0,BOOT_MANUAL));
+    assert(Profile_Load(&c) && !memcmp(&restored,&c,sizeof(c)));
+    puts("PASS legacy Flash 129 fields and PID round trip");
+}
+
 static void check_power_cuts(void)
 {
     RaceConfig first, second, restored;
@@ -75,6 +102,7 @@ static void check_rollover(void)
 int main(void)
 {
     check_power_cuts();
+    check_legacy_pid();
     check_rollover();
     return 0;
 }

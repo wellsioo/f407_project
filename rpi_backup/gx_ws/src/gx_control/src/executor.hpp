@@ -13,6 +13,7 @@ struct Executor {
     std::map<std::string,P> stations;
     B input;
     int flags=0, arm_id=0, arm_state=0, stable=0, last_seq=-1;
+    int check_heading=0;
     bool issued=false, running=false, locked=false;
     double feedback=-1;
     P anchor;
@@ -31,6 +32,7 @@ struct Executor {
             arm_id=u(input,5);
             arm_state=u(input,7);
             flags=input[11];
+            check_heading=u(input,9);
             feedback=now;
         }
         input.clear();
@@ -61,7 +63,7 @@ struct Executor {
         job.tick(ms);
         const Step* s=job.current();
         if (locked || !s) { issued=false; return packet(); }
-        if (!healthy || feedback<0 || now-feedback>.18 || (flags&7)!=3 ||
+        if (!healthy || feedback<0 || now-feedback>.18 || (flags&23)!=3 ||
             arm_state==3 || path.size()<2 || !stations.count(s->station))
             return abort();
         if (!running && (arm_id || arm_state)) return abort();
@@ -100,6 +102,10 @@ struct Executor {
         job.begin_action();
         issued=true;
         return packet(4,id,s->slot+256*s->ring,op.at(s->action)+256*s->lap,true);
+    }
+
+    bool drive_check_ready(double now) const {
+        return feedback >= 0 && now-feedback < .18 && (flags&23)==19 && check_heading<36000;
     }
 };
 } // namespace gx

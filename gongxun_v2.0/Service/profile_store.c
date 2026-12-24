@@ -32,7 +32,7 @@ static uint32_t checksum(const uint32_t *p, unsigned n)
 
 static bool permitted(const RaceConfig *c, unsigned mask, BootMode mode)
 {
-    if (mask > 0x3FFFU || (unsigned)mode > BOOT_MATCH) return false;
+    if (mask > 0x3FFFU || (unsigned)mode > BOOT_TEACH_MARKS) return false;
     if (mode == BOOT_MATCH)
         return (mask & MEASURED_HARDWARE) == MEASURED_HARDWARE && !c->chassis_only;
     return mode == BOOT_MANUAL || (mask & MEASURED_AXES) != 0;
@@ -40,17 +40,20 @@ static bool permitted(const RaceConfig *c, unsigned mask, BootMode mode)
 
 static bool decode(const volatile uint32_t *src, RaceConfig *candidate)
 {
-    unsigned i, tail = PAYLOAD + race_field_count;
+    unsigned i, count = src[COUNT], tail = PAYLOAD + count;
+    /* 旧版只缺末尾的 PID 参数，先按原来的长度校验，再用默认值补齐。 */
     if (src[COMMIT] != RECORD_TAG || src[FORMAT] != FORMAT_VERSION ||
-        src[COUNT] != race_field_count || tail >= SLOT_WORDS) return false;
+        (count != race_field_count && count != 129U) || tail >= SLOT_WORDS) return false;
     for (i = SEQUENCE; i <= tail; ++i) data[i] = src[i];
-    if (data[MODE] > BOOT_MATCH || checksum(data+SEQUENCE, tail-SEQUENCE) != data[tail])
+    if (data[MODE] > BOOT_TEACH_MARKS || checksum(data+SEQUENCE, tail-SEQUENCE) != data[tail])
         return false;
     RaceConfig_Default(candidate);
-    for (i = 0; i < race_field_count; ++i)
+    for (i = 0; i < count; ++i)
         if (!RaceConfig_Set(candidate, &race_fields[i], (int32_t)data[PAYLOAD+i])) return false;
-    if (RaceConfig_Hash(candidate) != data[HASH] ||
+    if (RaceConfig_HashPrefix(candidate, count) != data[HASH] ||
         !permitted(candidate, data[MASK], (BootMode)data[MODE])) return false;
+    if (count != race_field_count) data[HASH] = RaceConfig_Hash(candidate);
+    if (data[MODE] == BOOT_TEACH_MARKS) return !RaceConfig_CheckBench(candidate);
     /* 旧版 5 号屏口已交给树莓派。仅为读回保留原字段，禁止旧接线上电待赛。 */
     if (candidate->screen_port == 5) {
         const char *error;
@@ -113,7 +116,8 @@ const char *Profile_Save(const RaceConfig *cfg, unsigned measured, BootMode mode
     unsigned sector = active_sector, slot = next_slot;
     unsigned i, offset, tail = PAYLOAD + race_field_count;
     uint32_t hash = RaceConfig_Hash(cfg);
-    if (tail >= SLOT_WORDS || RaceConfig_Check(cfg)) return "profile_invalid";
+    const char *error = mode == BOOT_TEACH_MARKS ? RaceConfig_CheckBench(cfg) : RaceConfig_Check(cfg);
+    if (tail >= SLOT_WORDS || error) return "profile_invalid";
     if (!permitted(cfg, measured, mode)) return "profile_unmeasured";
     if (!saved.recovered && saved.generation && saved.hash == hash &&
         saved.measured == measured && saved.mode == mode) return NULL;

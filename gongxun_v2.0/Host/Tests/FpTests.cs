@@ -36,6 +36,12 @@ namespace Gongxun.Host
 
             Check(FpGuard.ReadyLine("252","2148","359.99",uint.MaxValue)=="fp ready 252 2148 35999 4294967295","limits");
             Check(FpGuard.ReadyLine(" 550 ","555","0",579)=="fp ready 550 555 0 579","zero heading");
+            Check(FpGuard.DriveCheckLine("500","600","90",1,5)=="fp drivecheck 500 600 9000 1 5" &&
+                FpGuard.DriveCheckLine("500","600","90",1,200)=="fp drivecheck 500 600 9000 1 200" &&
+                FpGuard.DriveCheckLine("500","600","90",1,4)==null &&
+                FpGuard.DriveCheckLine("500","600","90",1,201)==null,"adjustable test RPM bounds");
+            Check(Parse(Running+" drivecheck=1 test_rpm=200").DriveCheckRpm==200 &&
+                Parse(Running+" drivecheck=1 test_rpm=201").DriveCheckRpm==0,"F407 speed readback");
             Check(FpGuard.ReadyLine("","552","0",579)==null && FpGuard.ReadyLine("251","552","0",579)==null &&
                 FpGuard.ReadyLine("252","2149","0",579)==null, "missing or invalid pose");
             foreach (var yaw in new[] { "","-1","360","15.001","1e2" })

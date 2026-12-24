@@ -41,6 +41,7 @@ namespace Gongxun.Host
         private void ToggleScan(bool live)
         {
             if (Scanning) { Disarm(); return; }
+            if (EncoderCheckActive) return;
             if (!live || jogging != 0) {
                 Note.Text = "请连接实车，待点动停止并完成轮向记录后再巡检。";
                 return;
@@ -58,6 +59,7 @@ namespace Gongxun.Host
             Scanning = true;
             scanButton.Content = "取消巡检";
             Actions.IsEnabled = queries.IsEnabled = jogButton.IsEnabled = raised.IsEnabled = wheel.IsEnabled = false;
+            UpdateEncoderButtons();
             AskNext();
         }
 
@@ -66,7 +68,7 @@ namespace Gongxun.Host
             Scanning = false;
             wait.Reset();
             scanButton.Content = "七轴只读巡检";
-            Actions.IsEnabled = queries.IsEnabled = jogButton.IsEnabled = raised.IsEnabled = wheel.IsEnabled = true;
+            UpdateEncoderButtons();
             Note.Text = message;
         }
 
@@ -136,6 +138,9 @@ namespace Gongxun.Host
         public override void Tick(long now)
         {
             base.Tick(now);
+            if (Spinning) TickSpin(now);
+            if (CapturingEncoder && now >= encoderDeadline)
+                FinishEncoderRead("位置采集超时，检查串口后重新读数。");
             if (Scanning && wait.ElapsedMilliseconds >= 1700) {
                 cells[address,item+1].Text = "超时";
                 cells[address,5].Text = "未完成";

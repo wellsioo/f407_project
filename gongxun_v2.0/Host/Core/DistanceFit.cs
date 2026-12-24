@@ -58,6 +58,7 @@ namespace Gongxun.Host
         {
             string wanted = direction;
             direction = null;
+            if (f.Get("loc")!="—" && f.Get("loc")!="enc") return "仅编码器定位可标定轮径和横移补偿。";
             if (!Current) return "请先下发整表或读回已应用的档案，再跑定距。";
             var s = new Sample { Dir = f.Get("dir") };
             int err;

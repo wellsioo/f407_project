@@ -230,7 +230,7 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
     <a href="#servo">舵机脉宽 ↓</a>
     <a href="#field">场地与外廓 ↓</a>
     <a href="#vision">视觉三点 ↓</a>
-    <a href="#table">查 129 项参数 ↓</a>
+    <a href="#table">查 133 项参数 ↓</a>
   </div>
   <div class="roadmap" aria-label="标定路线图">
     <a href="#first"><b>01–02</b>接线 &amp; KEY 极性</a>
@@ -268,7 +268,7 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
 
       <rect x="14" y="96" width="210" height="62" rx="9" fill="#e5f5f2" stroke="#8ec8bf" stroke-width="1.5"/>
       <text x="26" y="119" font-size="13" font-weight="700" fill="#0b5f55">JY901S 姿态模块</text>
-      <text x="26" y="139" font-size="11.5" fill="#2c665f" class="mono">TX → PC7 · 仅读 · 9600 起</text>
+      <text x="26" y="139" font-size="11.5" fill="#2c665f" class="mono">TX → PC7 · 仅读 · 115200</text>
 
       <rect x="14" y="180" width="210" height="64" rx="9" fill="#fff5e3" stroke="#e4b572" stroke-width="1.5"/>
       <text x="26" y="203" font-size="13" font-weight="700" fill="#7d4300">车载串口屏（选 U14）</text>
@@ -283,7 +283,7 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
       <text x="410" y="134" font-size="11.5" fill="#dcecf2" text-anchor="middle" class="mono">KEY: PC1 · LED: PC0</text>
       <rect x="325" y="152" width="170" height="28" rx="6" fill="#1c4154"/>
       <text x="410" y="170" font-size="11.5" fill="#dcecf2" text-anchor="middle" class="mono">PWM: PB4/PB5/PB6/(PB7)</text>
-      <text x="410" y="203" font-size="11" fill="#9bc2cc" text-anchor="middle">双扇区 Flash 存 129 项参数</text>
+      <text x="410" y="203" font-size="11" fill="#9bc2cc" text-anchor="middle">双扇区 Flash 存 133 项参数</text>
 
       <!-- Right column: Motors, Pi, Servos -->
       <rect x="596" y="16" width="210" height="72" rx="9" fill="#e5f5f2" stroke="#8ec8bf" stroke-width="1.5"/>
@@ -298,7 +298,7 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
 
       <rect x="596" y="184" width="210" height="62" rx="9" fill="#fdeee9" stroke="#e0a290" stroke-width="1.5"/>
       <text x="608" y="206" font-size="13" font-weight="700" fill="#8b2816">3 路舵机（50 Hz PWM）</text>
-      <text x="608" y="224" font-size="11" fill="#8b2816" class="mono">1 夹爪CN2 · 3 料盘CN3 · 2 雷达CN13</text>
+      <text x="608" y="224" font-size="11" fill="#8b2816" class="mono">1 雷达CN2 · 2 夹爪CN13 · 3 料盘CN3</text>
       <text x="608" y="239" font-size="10.5" fill="#9a3e2c">⚠ 4 号 U17 留空（线序反向）</text>
 
       <!-- Connectors -->
@@ -465,7 +465,7 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
     </ol>
   </div>
   <details><summary>可选复核：IMU 静置 5 秒 &amp; 心跳保护</summary>
-    <p>电机断电/上电静止各测一次 5 秒，确认无突跳和持续丢帧（原测 9600 波特率约 10 Hz）。斜放时俯仰读数不作水平基准。心跳为 0 时驱动器无断线自停，台架允许，赛前建议按实际需要配置。</p>
+    <p>电机断电/上电静止各测一次 5 秒，确认无突跳和持续丢帧，两种帧接近 100 Hz（115200）。斜放时俯仰读数不作水平基准。心跳为 0 时驱动器无断线自停，台架允许，赛前建议按实际需要配置。</p>
   </details>
   <div class="verify">
     <label class="check"><input type="checkbox" id="c-seven">1–7 号地址唯一且无故障</label>
@@ -542,7 +542,7 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
   <details><summary>可选复核：为什么上位机不接收某趟测量 / 保向调参要点</summary>
     <ul>
       <li>必须按住定距按钮直至自动结束，目标 ≥ 100 mm，整表已同步；提前松手、打滑超 30% 或各趟极差超 5% 会被拦截。</li>
-      <li>保向 PD：先小幅调 P（如 1.40），出现来回晃再加 D；不晃就不用加大 D。默认 180 RPM 是软件上限，比赛速度按带载刹停余量分级测试。</li>
+      <li>保向 PID 先用 I=0 作对照，若有持续同向的角差再试 I=0.05。定距时对照途中最大横偏和地面实测，车头角度正常但路线偏斜时不要持续加大 I。200 RPM 是软件上限，比赛速度按带载刹停余量分级测试。</li>
     </ul>
   </details>
   <div class="verify">
@@ -627,6 +627,7 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
       <li>慢慢探到<b>留有余量</b>的软边界，点 <kbd>当前位置填下限 / 上限</kbd>；每次改完重新点 <kbd>下发示教范围</kbd>。</li>
     </ol>
   </div>
+  <p>三轴已有本次参考点，且示教范围已下发时，可在 <kbd>机械臂调试</kbd> 点 <kbd>一键回收车姿态</kbd>。按当前限速依次到安全高度、缩臂、回转。中途可按 Esc 停止。</p>
   <div class="warn-box"><b>记住：</b><b>断电后多圈位置不保留</b>，所以每次上电前把三轴摆到标线再上电。如果中途撞限位或外力拨动轴，重新摆齐点“三轴认标记”。想换上电标记位置时用 <kbd>记录收车姿态</kbd> 并同步重画标线。</div>
   <details><summary>可选复核：提前停车 <code>guard_ms</code> 与收拢容差</summary>
     <p>带载测试长按松手时的惯性滑行量，调整 <code>guard_ms</code>（默认 300 ms）。<code>start_tolerance</code> 按实际对标线重复误差设置，不靠放大容差掩盖错位。</p>
@@ -641,7 +642,7 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
 <section id="servo">
   <div class="sec-head">
     <h2 data-n="06">舵机脉宽与口号</h2>
-    <span class="goal">产出：核对 <b>1 夹爪 / 3 料盘 / 2 雷达</b> 口号 + 各目标安全 µs &amp; 等待 ms</span>
+    <span class="goal">产出：核对 <b>1 雷达 / 2 夹爪 / 3 料盘</b> 口号 + 各目标安全 µs &amp; 等待 ms</span>
   </div>
   <div class="g-fig-r">
     <figure class="fig">
@@ -650,7 +651,7 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
         <!-- Normal ports 1-3 -->
         <rect x="14" y="34" width="352" height="72" rx="9" fill="#e5f5f2" stroke="#8ec8bf"/>
         <text x="26" y="54" font-size="12" font-weight="700" fill="#0b5f55">1–3 号口：正常序</text>
-        <text x="26" y="74" font-size="11" fill="#14252f">1 夹爪 CN2 (PB4) · 2 雷达 CN13 (PB5) · 3 料盘 CN3 (PB6)</text>
+        <text x="26" y="74" font-size="11" fill="#14252f">1 雷达 CN2 (PB4) · 2 夹爪 CN13 (PB5) · 3 料盘 CN3 (PB6)</text>
         <rect x="26" y="83" width="90" height="16" rx="4" fill="#102937"/><text x="71" y="95" font-size="10" fill="#fff" text-anchor="middle" class="mono">1: GND</text>
         <rect x="122" y="83" width="90" height="16" rx="4" fill="#c0392b"/><text x="167" y="95" font-size="10" fill="#fff" text-anchor="middle" class="mono">2: 5V</text>
         <rect x="218" y="83" width="90" height="16" rx="4" fill="#d9821f"/><text x="263" y="95" font-size="10" fill="#fff" text-anchor="middle" class="mono">3: SIG</text>
@@ -664,13 +665,13 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
     </figure>
     <div class="pwm-list" aria-label="三路舵机示例脉宽区间条">
       <div class="pwm-row">
-        <div class="pwm-top"><b>1 · 夹爪 <span class="sub mono">CN2 · servo[0].port=1</span></b><span class="sub">等 <code>220 ms</code></span></div>
+        <div class="pwm-top"><b>2 · 夹爪 <span class="sub mono">CN13 · servo[0].port=2</span></b><span class="sub">等 <code>220 ms</code></span></div>
         <div class="pwm-track">
           <div class="pwm-safe" style="left:20%;width:60%"></div>
           <div class="pwm-dot" style="left:35%;background:#0c7266" title="张开示例 1200"></div>
           <div class="pwm-dot" style="left:65%;background:#a62f1a" title="夹紧示例 1800"></div>
         </div>
-        <div class="pwm-scale"><span>500</span><span>张 1200?</span><span>夹 1800?</span><span>2500 µs</span></div>
+        <div class="pwm-scale"><span>500</span><span>张 1200?</span><span>夹 1800?</span><span>3500 µs</span></div>
       </div>
       <div class="pwm-row">
         <div class="pwm-top"><b>3 · 旋转料盘 <span class="sub mono">CN3 · servo[1].port=3</span></b><span class="sub">等 <code>250 ms</code></span></div>
@@ -680,30 +681,30 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
           <div class="pwm-dot" style="left:50%;background:#1c568c" title="槽2 1500"></div>
           <div class="pwm-dot" style="left:75%;background:#1c568c" title="槽3 2000"></div>
         </div>
-        <div class="pwm-scale"><span>500</span><span>槽1 1000?</span><span>槽2 1500?</span><span>槽3 2000?</span><span>2500</span></div>
+        <div class="pwm-scale"><span>500</span><span>槽1 1000?</span><span>槽2 1500?</span><span>槽3 2000?</span><span>3500</span></div>
       </div>
       <div class="pwm-row">
-        <div class="pwm-top"><b>2 · 雷达伸缩 <span class="sub mono">CN13 · servo[2].port=2</span></b><span class="sub">等 <code>350 ms</code></span></div>
+        <div class="pwm-top"><b>1 · 雷达伸缩 <span class="sub mono">CN2 · servo[2].port=1</span></b><span class="sub">等 <code>350 ms</code></span></div>
         <div class="pwm-track">
           <div class="pwm-safe" style="left:20%;width:60%"></div>
           <div class="pwm-dot" style="left:30%;background:#d9821f" title="收回 1100"></div>
           <div class="pwm-dot" style="left:67.5%;background:#0c7266" title="伸出 1850"></div>
         </div>
-        <div class="pwm-scale"><span>500</span><span>收 1100?</span><span>伸 1850?</span><span>2500 µs</span></div>
+        <div class="pwm-scale"><span>500</span><span>收 1100?</span><span>伸 1850?</span><span>3500 µs</span></div>
       </div>
       <div class="pwm-legend"><span><i style="background:#0c7266"></i>张开/伸出</span><span><i style="background:#a62f1a"></i>夹紧</span><span><i style="background:#1c568c"></i>料盘槽 1–3</span><span><i style="background:#d9821f"></i>收回（带问号均为示例初值）</span></div>
     </div>
   </div>
   <ol class="steps">
-    <li>若旧档案显示 <code>4、2、1</code>，先点 <kbd>参数与示教 → 恢复实车插座</kbd> 改为 <b>夹爪 1、料盘 3、雷达 2</b>。</li>
-    <li>卸连杆或留安全空间，填保守范围后点 <kbd>下发示教范围</kbd>。在 <kbd>舵机测试</kbd> 用 <code>±10 / ±50</code> 点 <kbd>单路测试 1 s</kbd> 试位置（可勾 <kbd>本目标微调 45 秒</kbd> 省弹窗）。</li>
+    <li>若旧档案的插座与现车接法不符，先点 <kbd>参数与示教 → 恢复实车插座</kbd> 改为 <b>雷达 1、夹爪 2、料盘 3</b>。</li>
+    <li>新档默认允许 500–3500 µs，旧档沿用已保存的范围。实测前核对舵机规格，从已知位置小步试。<br>卸连杆或留安全空间，填保守范围后点 <kbd>下发示教范围</kbd>。在 <kbd>舵机测试</kbd> 用 <code>±10 / ±50</code> 点 <kbd>单路测试 1 s</kbd> 试位置（可勾 <kbd>本目标微调 45 秒</kbd> 省弹窗）。</li>
     <li>不顶死、不震颤后点 <kbd>记录已测试值</kbd>；带载实测最慢到位时间再加余量作等待时间 <code>wait_ms</code>。</li>
   </ol>
   <details><summary>可选复核：持续保持与释放</summary>
     <p>需要带料试夹时再点“张爪保持 / 夹紧保持 / 转槽”。保存参数或重新下表前必须先托稳物料再点“释放舵机”。</p>
   </details>
   <div class="verify">
-    <label class="check"><input type="checkbox" id="c-servo">夹爪 1 / 料盘 3 / 雷达 2 口号及全部 µs、wait_ms 已实测</label>
+    <label class="check"><input type="checkbox" id="c-servo">雷达 1 / 夹爪 2 / 料盘 3 口号及全部 µs、wait_ms 已实测</label>
     <label class="check"><input type="checkbox" id="c-grip">带载不滑落、不堵转，雷达收回无干涉</label>
   </div>
 </section>
@@ -824,13 +825,13 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
       <div class="info" style="font-size:12.5px">长宽余量只有约 <b>3 mm</b>，实测务必包含线束、螺钉头和带载突出！<br><span class="sub">坐标系区分：CAD 用 +X 车头、Y 向上、+Z 车右；场地/控制用 +X 车头、+Y 车左。</span></div>
       <ol class="steps">
         <li>实测 4 个停靠点的<b>车体中心</b>坐标填入 <code>dock[0..3]</code>（25 mm 网格）。</li>
-        <li>在 <kbd>整车比赛 → 树莓派自检</kbd> 点 <kbd>一键自检</kbd>，核实 <code>pi=1</code>、柱数、任务码原文与空环号。</li>
+        <li>在 <kbd>整车比赛 → 树莓派 FP</kbd> 点 <kbd>只读监听 60 s</kbd>。两端均看到 FP 帧后，在树莓派端分别核对柱数、任务码原文与空环号。</li>
       </ol>
     </div>
   </div>
   <details><summary>给树莓派同学的核对项（雷达光心 / 扫码 / 夹爪摄）</summary>
     <ul>
-      <li><b>CY-Lidar01</b>（CAD 外壳 Ø66×40.5，包络中心 <code>113 / 90.25 / −93</code> mm）：光心相对车中心偏移、盲区、扫描耗时需实测；当前 <a href="树莓派备份与实机核查.md">备份程序</a> 尚未接好 <a href="树莓派联调.md">Q/R 协议</a>。</li>
+      <li><b>CY-Lidar01</b>（CAD 外壳 Ø66×40.5，包络中心 <code>113 / 90.25 / −93</code> mm）。实测光心相对车中心的偏移、盲区和扫描耗时。雷达数据在树莓派端核对，按<a href="../../rpi_backup/gx_ws/操作手册.md#与-f407-做静态通信测试">树莓派手册</a>验收，F407 的 FP 链路单独测试。</li>
       <li><b>前摄扫码</b>：用四段码 <code>156+123+516+231</code> 验证；<b>夹爪摄</b>：区分转盘停稳、放前和放后，遮挡/错色不可报成功。</li>
     </ul>
   </details>
@@ -998,7 +999,7 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
     <div class="mode-card">
       <b class="mtitle">只恢复参数</b>
       <p class="sub" style="margin:0 0 6px">联调阶段</p>
-      <p style="margin:0;font-size:13px">上电仅载入 129 项参数到 RAM，不认标记、不待赛。</p>
+      <p style="margin:0;font-size:13px">上电仅载入 133 项参数到 RAM，不认标记、不待赛。</p>
     </div>
     <div class="mode-card mid">
       <b class="mtitle">恢复参数并认标记</b>
@@ -1070,7 +1071,7 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
 <!-- 14 -->
 <section id="table">
   <div class="sec-head">
-    <h2 data-n="14">参数与记录（129 项）</h2>
+    <h2 data-n="14">参数与记录（133 项）</h2>
     <span class="goal">本地打开 <code>.gx2</code> 离线核对范围与校验值，不连串口</span>
   </div>
   <div class="tools">
@@ -1123,7 +1124,7 @@ FIELD(dock[3].y, 1200, 150, 2250)                 /* 场地与车道 | 暂存中
 FIELD(qr_search_mm, 100, 0, 200)                  /* 场地与车道 | 扫码失败时两侧搜索偏移 | mm，25 的倍数 */
 
 /* 底盘与保向 */
-FIELD(travel_rpm, 100, 10, 180)                   /* 底盘与保向 | 行驶限速 | RPM */
+FIELD(travel_rpm, 100, 10, 200)                   /* 底盘与保向 | 行驶限速 | RPM */
 FIELD(diameter_um, 76000, 30000, 150000)          /* 底盘与保向 | 有效轮径 | µm */
 FIELD(track_um, 213134, 50000, 400000)            /* 底盘与保向 | 左右轮中心距 | µm */
 FIELD(base_um, 216000, 50000, 400000)             /* 底盘与保向 | 前后轮中心距 | µm */
@@ -1160,7 +1161,7 @@ FIELD(folded_reach, 0, -100000, 100000)           /* 三轴软限位 | 7 收车�
 FIELD(start_tolerance, 8, 1, 100)                 /* 三轴软限位 | 收拢姿态容差 | 脉冲 */
 
 FIELD(guard_ms, 300, 150, 1500)                   /* 三轴软限位 | 按住移动提前停车量 | ms */
-FIELD(park_each, 0, 0, 1)                         /* 三轴软限位 | 同一工位每件都回行车角 | 1 是，0 否 */
+FIELD(park_each, 0, 0, 1)                        /* 三轴软限位 | 同一工位每件都回行车角 | 1 是，0 否 */
 
 /* 转盘与车槽 */
 FIELD(pose[0].rotate, 2400, -100000, 100000)      /* 转盘与车槽 | 原料抓取 · 5 回转 | 脉冲 */
@@ -1210,29 +1211,29 @@ FIELD(pose[12].lift, -1050, -100000, 100000)      /* 同色码垛 | 上层 3 · 
 FIELD(pose[12].reach, 1750, -100000, 100000)      /* 同色码垛 | 上层 3 · 7 伸缩 | 脉冲 */
 
 /* 夹爪舵机 */
-FIELD(servo[0].port, 1, 1, 4)                     /* 夹爪舵机 | 物理插座 | 1–4 */
-FIELD(servo[0].low, 900, 500, 2500)               /* 夹爪舵机 | 最小脉宽 | µs */
-FIELD(servo[0].high, 2100, 500, 2500)             /* 夹爪舵机 | 最大脉宽 | µs */
+FIELD(servo[0].port, 2, 1, 4)                     /* 夹爪舵机 | 物理插座 | 1–4 */
+FIELD(servo[0].low, 500, 500, 3500)               /* 夹爪舵机 | 最小脉宽 | µs */
+FIELD(servo[0].high, 3500, 500, 3500)             /* 夹爪舵机 | 最大脉宽 | µs */
 FIELD(servo[0].wait_ms, 220, 40, 2500)            /* 夹爪舵机 | 动作等待 | ms */
-FIELD(open_us, 1200, 500, 2500)                   /* 夹爪舵机 | 张开 | µs */
-FIELD(closed_us, 1800, 500, 2500)                 /* 夹爪舵机 | 夹紧 | µs */
+FIELD(open_us, 1200, 500, 3500)                   /* 夹爪舵机 | 张开 | µs */
+FIELD(closed_us, 1800, 500, 3500)                 /* 夹爪舵机 | 夹紧 | µs */
 
 /* 料盘舵机 */
 FIELD(servo[1].port, 3, 0, 4)                     /* 料盘舵机 | 物理插座 | 1–4，0 固定 */
-FIELD(servo[1].low, 900, 500, 2500)               /* 料盘舵机 | 最小脉宽 | µs */
-FIELD(servo[1].high, 2100, 500, 2500)             /* 料盘舵机 | 最大脉宽 | µs */
+FIELD(servo[1].low, 500, 500, 3500)               /* 料盘舵机 | 最小脉宽 | µs */
+FIELD(servo[1].high, 3500, 500, 3500)             /* 料盘舵机 | 最大脉宽 | µs */
 FIELD(servo[1].wait_ms, 250, 40, 2500)            /* 料盘舵机 | 动作等待 | ms */
-FIELD(tray_us[0], 1000, 500, 2500)                /* 料盘舵机 | 车槽 1 | µs */
-FIELD(tray_us[1], 1500, 500, 2500)                /* 料盘舵机 | 车槽 2 | µs */
-FIELD(tray_us[2], 2000, 500, 2500)                /* 料盘舵机 | 车槽 3 | µs */
+FIELD(tray_us[0], 1000, 500, 3500)                /* 料盘舵机 | 车槽 1 | µs */
+FIELD(tray_us[1], 1500, 500, 3500)                /* 料盘舵机 | 车槽 2 | µs */
+FIELD(tray_us[2], 2000, 500, 3500)                /* 料盘舵机 | 车槽 3 | µs */
 
 /* 雷达舵机 */
-FIELD(servo[2].port, 2, 0, 4)                     /* 雷达舵机 | 物理插座 | 1–4，0 固定 */
-FIELD(servo[2].low, 900, 500, 2500)               /* 雷达舵机 | 最小脉宽 | µs */
-FIELD(servo[2].high, 2100, 500, 2500)             /* 雷达舵机 | 最大脉宽 | µs */
+FIELD(servo[2].port, 1, 0, 4)                     /* 雷达舵机 | 物理插座 | 1–4，0 固定 */
+FIELD(servo[2].low, 500, 500, 3500)               /* 雷达舵机 | 最小脉宽 | µs */
+FIELD(servo[2].high, 3500, 500, 3500)             /* 雷达舵机 | 最大脉宽 | µs */
 FIELD(servo[2].wait_ms, 350, 40, 2500)            /* 雷达舵机 | 动作等待 | ms */
-FIELD(scan_out_us, 1850, 500, 2500)               /* 雷达舵机 | 伸出 | µs */
-FIELD(scan_in_us, 1100, 500, 2500)                /* 雷达舵机 | 收回 | µs */
+FIELD(scan_out_us, 1850, 500, 3500)               /* 雷达舵机 | 伸出 | µs */
+FIELD(scan_in_us, 1100, 500, 3500)                /* 雷达舵机 | 收回 | µs */
 
 /* 视觉纠偏 */
 FIELD(stable_frames, 3, 2, 10)                    /* 视觉纠偏 | 连续有效图像 | 帧 */
@@ -1251,7 +1252,7 @@ FIELD(screen_port, 4, 0, 5)                       /* 车载显示 | 串口屏接
 FIELD(screen_baud, 115200, 9600, 460800)          /* 车载显示 | 屏端实际波特率 | bps */
 
 /* 通信与超时 */
-FIELD(imu_baud, 9600, 4800, 115200)               /* 通信与超时 | USART6 姿态 | bps */
+FIELD(imu_baud, 115200, 4800, 115200)             /* 通信与超时 | USART6 姿态 | bps */
 FIELD(pi_baud, 115200, 9600, 460800)              /* 通信与超时 | UART5 树莓派 | bps */
 FIELD(scan_ms, 9000, 1000, 14000)                 /* 通信与超时 | 启停区扫描 | ms */
 FIELD(seek_ms, 18000, 500, 22000)                 /* 通信与超时 | 等待转盘抓取窗口 | ms */
@@ -1264,6 +1265,12 @@ FIELD(fault_screen, 1, 0, 2)                      /* 容错与联调 | 屏幕显
 FIELD(endgame_ms, 15000, 0, 45000)                /* 容错与联调 | 容错收尾保底回家余量 | ms，0 关闭 */
 FIELD(chassis_only, 0, 0, 1)                      /* 容错与联调 | 纯底盘巡航联调 | 1 跳过臂与舵机 */
 FIELD(key_input, 0, 0, 2)                         /* 容错与联调 | 实车启动键 | 0 PC1低 / 1 PC1高 / 2 外接PC13低 */
+
+/* 追加到旧表末尾，保持已有 129 项的存档顺序。 */
+FIELD(ki100, 0, 0, 500)                           /* 底盘与保向 | 保向 I | × 100 */
+FIELD(turn_kp100, 160, 1, 2000)                   /* 底盘与保向 | 定角 P | × 100 */
+FIELD(turn_ki100, 0, 0, 500)                      /* 底盘与保向 | 定角 I | × 100 */
+FIELD(turn_kd100, 18, 0, 1000)                    /* 底盘与保向 | 定角 D | × 100 */
 </script>
 <script>
 'use strict';
@@ -1346,7 +1353,7 @@ for (const line of byId('catalog').textContent.split(/\r?\n/)) {
   if (!m) throw Error('参数表格式错误');
   const [, key, initial, min, max, group, label, unit] = m;
   const factor = unit === 'µm' || key === 'ratio_milli' ? 1000 :
-    (key === 'kp100' || key === 'kd100' ? 100 : 1);
+    (unit === '× 100' ? 100 : 1);
   const shownUnit = unit === 'µm' ? 'mm' : key === 'ratio_milli' ? '倍' : factor === 100 ? '系数' : unit;
   fields.push({key, initial: +initial, min: +min, max: +max, group, label, factor, unit: shownUnit});
 }
@@ -1402,7 +1409,7 @@ function decodeProfile(text) {
     if (!pair || data.has(pair[1])) throw Error('存在重复字段或错误行');
     data.set(pair[1], Number(pair[2]));
   }
-  if (![124, 128, fields.length].includes(data.size)) throw Error('字段数量不符');
+  if (![124, 128, 129, fields.length].includes(data.size)) throw Error('字段数量不符');
   let h = 2166136261;
   const mix = b => { h = Math.imul(h ^ b, 16777619) >>> 0; };
   for (const f of fields.slice(0, data.size)) {

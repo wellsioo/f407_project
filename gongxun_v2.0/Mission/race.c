@@ -1,6 +1,7 @@
 #include "race.h"
 #include "vision_gate.h"
 #include <string.h>
+#include <stdlib.h>
 
 /* 本文件只编排动作和判定结果。串口、定时器、模拟器均在外层。 */
 static uint32_t next_ticket;
@@ -19,16 +20,21 @@ void Race_NoteWarning(Race *r, const char *warn)
     r->last_warn = warn;
 }
 
-bool Race_Begin(Race *r, const RaceConfig *c, uint32_t now,
-                unsigned number, const char *code)
+static void begin(Race *r, const RaceConfig *c, uint32_t now)
 {
-    const char *error = RaceConfig_Check(c);
     memset(r, 0, sizeof(*r));
     r->state = RACE_RUNNING;
     r->cfg = c;
     r->started = now;
     r->position = Route_Home(c);
     Match_Start(&r->match);
+}
+
+bool Race_Begin(Race *r, const RaceConfig *c, uint32_t now,
+                unsigned number, const char *code)
+{
+    const char *error = RaceConfig_Check(c);
+    begin(r, c, now);
     if (c->chassis_only && !number)
         r->parked[ARM_ROTATE] = r->parked[ARM_LIFT] = r->parked[ARM_REACH] = true;
     if (error) Race_Fail(r, error);
@@ -37,6 +43,42 @@ bool Race_Begin(Race *r, const RaceConfig *c, uint32_t now,
         else r->trial_check = true;
     }
     return r->state == RACE_RUNNING;
+}
+
+bool Race_BeginChassis(Race *r, const RaceConfig *c, uint32_t now)
+{
+    const char *error = RaceConfig_CheckRoute(c);
+    begin(r, c, now);
+    r->offline_drive = true;
+    if (error) Race_Fail(r, error);
+    else if (!Route_AllReachable(c, &r->map)) Race_Fail(r, "no_route");
+    return r->state == RACE_RUNNING;
+}
+
+static FieldPoint site_position(const RaceConfig *c, TestSite site)
+{
+    return site <= SITE_HOME2 ? Route_Home(c) : c->dock[site-SITE_QR];
+}
+
+bool Race_BeginSegment(Race *r, const RaceConfig *c, uint32_t now, TestSite from,
+                       TestSite to, bool advance, unsigned step_mm)
+{
+    const char *error = RaceConfig_CheckRoute(c);
+    begin(r,c,now);
+    r->offline_drive = true;
+    if (error || from < SITE_HOME1 || from > SITE_STORE || to < SITE_HOME1 || to > SITE_STORE ||
+        from == to || (from <= SITE_HOME2 && (int)from != c->zone) ||
+        (to <= SITE_HOME2 && (int)to != c->zone) || step_mm < 25U) {
+        Race_Fail(r,error ? error : "trial");
+        return false;
+    }
+    r->position = site_position(c,from);
+    r->test_target = to;
+    r->test_step_mm = step_mm;
+    if (advance)
+        r->test_next = to <= SITE_HOME2 ? SITE_QR :
+                       to == SITE_STORE ? (TestSite)c->zone : (TestSite)(to+1);
+    return true;
 }
 
 bool Race_BeginBlind(Race *r, const RaceConfig *c, uint32_t now,
@@ -79,11 +121,11 @@ static void plan_route(Race *r, FieldPoint destination)
         Race_Fail(r, "carrying");
         return;
     }
-    if (!Match_CanDrive(&r->match)) {
+    if (!r->offline_drive && !Match_CanDrive(&r->match)) {
         Race_Fail(r, "inventory");
         return;
     }
-    if (!r->parked[ARM_ROTATE] || !r->parked[ARM_LIFT] || !r->parked[ARM_REACH]) {
+    if (!r->offline_drive && (!r->parked[ARM_ROTATE] || !r->parked[ARM_LIFT] || !r->parked[ARM_REACH])) {
         Race_Fail(r, "not_folded");
         return;
     }
@@ -95,17 +137,35 @@ static void plan_route(Race *r, FieldPoint destination)
     r->leg = 0;
 }
 
+static bool route_stage(MatchStage stage)
+{
+    return stage == GO_QR || stage == GO_RAW || stage == GO_PROCESS ||
+           stage == GO_STORE || stage == RETURN_HOME || stage == FINISH;
+}
+
 static void plan_segment(Race *r)
 {
     const RaceConfig *c = r->cfg;
     Recipe *p = &r->recipe;
+    if (r->test_target) {
+        static const MatchStage stages[] = {CHECK_ROBOT, RETURN_HOME, RETURN_HOME,
+                                            GO_QR, GO_RAW, GO_PROCESS, GO_STORE};
+        r->segment = stages[r->test_target];
+        r->batch = 1U;
+        plan_route(r,site_position(c,r->test_target));
+        if (!r->route.count) Race_Fail(r,"no_route");
+        return;
+    }
+    /* 空场底盘联调复用正式工位顺序，扫码、抓放和计数均不参与。 */
+    if (r->offline_drive)
+        while (!route_stage(Match_Stage(&r->match))) Match_Advance(&r->match);
     r->batch = Match_Batch(&r->match);
     r->item = (uint8_t)(r->match.item + 1U);
     r->segment = r->trial_check ? CHECK_ROBOT : Match_Stage(&r->match);
     r->index = 0;
     r->verified = false;
     Recipe_Reset(p);
-    if (!r->trial_check && !r->holding && !r->match.trial && !r->observing &&
+    if (!r->offline_drive && !r->trial_check && !r->holding && !r->match.trial && !r->observing &&
         !r->endgame_home && c->tolerant_mode && c->endgame_ms > 0 &&
         r->segment >= GO_RAW && r->segment < RETURN_HOME &&
         r->elapsed + (uint32_t)c->endgame_ms >= (uint32_t)c->round_ms) {
@@ -132,7 +192,8 @@ static void plan_segment(Race *r)
     case GO_PROCESS: plan_route(r, c->dock[DOCK_PROCESS]); break;
     case GO_STORE:   plan_route(r, c->dock[DOCK_STORE]); break;
     case RETURN_HOME:
-        if (!r->parked[ARM_ROTATE] || !r->parked[ARM_LIFT] || !r->parked[ARM_REACH]) {
+        if (r->offline_drive) plan_route(r, Route_Home(c));
+        else if (!r->parked[ARM_ROTATE] || !r->parked[ARM_LIFT] || !r->parked[ARM_REACH]) {
             Recipe_Fold(p, c, r->parked);
         } else {
             plan_route(r, Route_Home(c));
@@ -162,6 +223,10 @@ static void plan_segment(Race *r)
         }
         break;
     case FINISH:
+        if (r->offline_drive) {
+            r->state = RACE_DONE;
+            break;
+        }
         if (!r->blind_trial) Recipe_Add(p, UPDATE_DISPLAY);
         r->final_display = true;
         if (r->blind_trial) {
@@ -175,6 +240,15 @@ static void plan_segment(Race *r)
 
 static void end_segment(Race *r)
 {
+    if (r->test_target) {
+        r->test_target = r->test_next;
+        r->test_next = SITE_NONE;
+        if (!r->test_target) {
+            r->state = RACE_DONE;
+            r->segment = FINISH;
+        }
+        return;
+    }
     if (r->final_display) {
         Inventory *a = &r->match.actual;
         if (r->holding || (!r->match.trial && !r->cfg->tolerant_mode && !r->endgame_home &&
@@ -240,7 +314,9 @@ static bool time_left(Race *r, uint32_t now)
         r->pending = false;
         return false;
     }
-    if (!r->observing && r->elapsed >= (uint32_t)c->round_ms) Race_Fail(r, "round_timeout");
+    /* 空场底盘由电脑续期，计时仅用于记录。单动作超时和断联保护仍独立执行。 */
+    if (!r->offline_drive && !r->observing && r->elapsed >= (uint32_t)c->round_ms)
+        Race_Fail(r, "round_timeout");
     else if (r->align.active) {
         const Action *a = &r->recipe.actions[r->index];
         int32_t limit = a->where.place == RAW ? c->seek_ms : c->vision_ms;
@@ -276,7 +352,7 @@ static void issue(Race *r, Action a, uint32_t now)
     switch (a.type) {
     case SCAN_MAP: r->duration = (uint32_t)r->cfg->scan_ms; break;
     case SCAN_CODE:r->duration = (uint32_t)r->cfg->vision_ms; break;
-    case DRIVE_LINE: r->duration = 14500U; break;
+    case DRIVE_LINE: r->duration = r->offline_drive ? 29000U : 14500U; break;
     case MOVE_AXIS: r->duration = 12000U; break;
     case SET_SERVO: r->duration = 3000U; break;
     case COMMIT_ONLY: r->duration = 1000U; break;
@@ -347,6 +423,17 @@ const RaceOrder *Race_Next(Race *r, uint32_t now)
             Action a = {.type = READ_AXIS};
             a.type = DRIVE_LINE;
             a.end = r->route.end[r->leg];
+            /* 单段过长时沿已规划的直道分段。惯性控制受更短的单段上限约束。 */
+            if (r->test_step_mm) {
+                int32_t dx = a.end.x-r->position.x, dy = a.end.y-r->position.y;
+                unsigned length = (unsigned)(labs(dx)+labs(dy));
+                if (length > r->test_step_mm) {
+                    unsigned parts = (length+r->test_step_mm-1U)/r->test_step_mm;
+                    int32_t step = (int32_t)(((length/25U+parts-1U)/parts)*25U);
+                    a.end.x = r->position.x + (dx>0 ? step : dx<0 ? -step : 0);
+                    a.end.y = r->position.y + (dy>0 ? step : dy<0 ? -step : 0);
+                }
+            }
             issue(r, a, now);
         } else if (r->index < r->recipe.count) {
             next_action(r, now);
@@ -442,7 +529,8 @@ bool Race_Reply(Race *r, const RaceReply *reply, uint32_t now)
     record_posture(r, a);
     if (a->type == DRIVE_LINE) {
         r->position = a->end;
-        ++r->leg;
+        if (r->route.end[r->leg].x == a->end.x &&
+            r->route.end[r->leg].y == a->end.y) ++r->leg;
     } else if (a->type == COMMIT_ONLY) {
         if (!Match_Commit(&r->match, &r->transfer)) {
             Race_Fail(r, "inventory");

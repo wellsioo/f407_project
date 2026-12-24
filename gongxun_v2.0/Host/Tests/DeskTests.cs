@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -57,7 +58,8 @@ namespace Gongxun.Host
             Check(!Protocol.IsCommand("ping\npwm 1 1500"),"embedded newline");
             Check(!Protocol.IsCommand("中文") && !Protocol.IsCommand(new string('x',80)),"ASCII length");
             Check(Protocol.IsCommand("ping")&& Protocol.IsCommand(new string('x',79)),"valid command");
-            Check(Protocol.IsPulse("  pwm   1 1500") && !Protocol.IsPulse("pwm off"),"pulse guard");
+            Check(Protocol.IsPulse("  pwm   1 1500") && !Protocol.IsPulse("pwm off") &&
+                !Protocol.IsPulse("pwm status"),"pulse guard");
             Check(Frame.RunTime("3601000")=="01:00:01","ms conversion");
             Check(new Frame("IMU yaw_md=-42005").Scaled("yaw_md",1000,"")=="-42.01","millidegrees");
             var queue=new Inbox();
@@ -68,6 +70,188 @@ namespace Gongxun.Host
             Check(error==null && rows[0].Kind=="ERR" && rows[0].Text.Contains("404"),"bounded inbox");
             while(error==null) queue.Take(out error);
             Check(error=="unplugged","inbox disconnect");
+        }
+
+        private static void TestChassisPidXY()
+        {
+            var p = new RaceProfile();
+            var sent = new List<string>();
+            Func<string,bool> send = s=>{ sent.Add(s); return true; };
+            var page = new ChassisPage(send,()=>true,p,new RaceSync(p,send,(s,failed)=>{}));
+            Func<string,Button> button = label=>Child<Button>(page.View,b=>(string)b.Content==label);
+            Func<string,TextBox> gain = key=>Child<TextBox>(page.View,b=>(string)b.Tag==key);
+            gain("kp100").Text="20";
+            gain("ki100").Text="0.05";
+            Click(button("应用平移保向"));
+            Check(sent.Single()=="gain lock 2000 5 16" && p["ki100"].Value==0,"PID waits for ACK");
+            page.Receive(new Frame("GAIN lock p100=2000 i100=6 d100=16"),1);
+            Check(p["ki100"].Value==0,"wrong I rejected");
+            page.Receive(new Frame("GAIN lock p100=2000 i100=5 d100=16"),2);
+            Check(p["ki100"].Value==5 && p["kp100"].Value==2000,"PID applied");
+            gain("turn_ki100").Text="0.1";
+            Click(button("应用定角转动"));
+            Check(sent.Last()=="gain turn 160 10 18","turn gain");
+            page.Receive(new Frame("GAIN turn p100=160 i100=10 d100=18"),3);
+            Check(p["turn_ki100"].Value==10 && p["ki100"].Value==5,"independent gain draft");
+            sent.Clear();
+            Click(button("IMU 测 X/Y"));
+            page.Receive(new Frame("IMUXY xy=live ms=10 rawx=0 rawy=0 vx=0 vy=0"),10);
+            page.Tick(170);
+            page.Receive(new Frame("IMUXY xy=live ms=180 rawx=-3 rawy=24 vx=-15 vy=50"),180);
+            Check(Child<TextBlock>(page.View,b=>b.Text.Contains("原始位移 (-3, 24)"))!=null,"live IMU XY");
+            Click(button("结束测量"));
+            page.Receive(new Frame("IMUXY xy=ok ms=1500 rawx=-2 rawy=36 vx=2 vy=8 ix=-4 iy=30"),1500);
+            Check(Child<TextBlock>(page.View,b=>b.Text.Contains("停车修正后 (-4, 30)"))!=null,"IMU endpoint");
+            page.Receive(new Frame("IMUXY xy=ok ms=7510 rawx=31 rawy=3 vx=4 vy=-7 ix=14 iy=31"),1510);
+            Check(Child<TextBlock>(page.View,b=>b.Text.Contains("实时积分 (31, 3)") && b.Text.Contains("停车修正后 (14, 31)"))!=null,"static trial separates control estimate and endpoint");
+            page.Receive(new Frame("WHEEL id=3 rpm=28"),1520);
+            page.Tick(2200);
+            Check(HasReadout(page.View,"上次转速 28 RPM"),"mark old wheel speeds");
+            Check(sent.SequenceEqual(new[]{"xy start","xy read","xy end"}),"only IMU measurement commands");
+            page.Receive(new Frame("NAV move ok=1 goal=500 delta=120 err=380 out=0 line=1 cross=-20 maxcross=25 along=-120 trim=4200 i_mrpm=500"),1700);
+            Check(Child<TextBlock>(page.View,b=>b.Text.Contains("轮算 X -20 / Y -120") && b.Text.Contains("X 修正 4.2 RPM"))!=null,"signed wheel estimate");
+            Check(Child<TextBlock>(page.View,b=>b.Text.Contains("积分修正 0.5 RPM"))!=null,"integral telemetry");
+            var mode=Child<ComboBox>(page.View,b=>b.Items.Contains("纯 IMU 定位"));
+            var mount=Child<ComboBox>(page.View,b=>b.Items.Contains("朝车右"));
+            sent.Clear();
+            mode.SelectedIndex=1;
+            Check(page.MotionCommand("l",false,true)==null,"unknown mount blocks experimental motion");
+            mount.SelectedIndex=2;
+            Check(page.MotionCommand("l",false,true)=="locmove l 1000 60 imu 2","IMU distance command");
+            mode.SelectedIndex=2;
+            Check(page.MotionCommand("f",false,false)=="locmanual f 20 fuse 2","fusion manual command");
+            Check(page.MotionCommand("ccw",true,false)=="turn ccw 30 25","turn unaffected");
+            mode.SelectedIndex=0;
+            Check(page.MotionCommand("r",false,true)=="locmove r 1000 60 enc 2" && sent.Count==0,"encoder switch does not start motors");
+            var travel=Child<TextBox>(page.View,b=>(string)b.Tag=="moveDistance");
+            Click(button("3000"));
+            Check(travel.Text=="3000" && page.MotionCommand("r",false,true)=="locmove r 3000 60 enc 2",
+                  "long right strafe keeps encoder control");
+            page.Receive(new Frame("DXY live ex=4 ey=-1430 ix=364 iy=-1420"),1721);
+            Check(HasReadout(page.View,"相对本次起点    编码器 X 4 mm    Y -1430 mm\nIMU    X 364 mm    Y -1420 mm"),"live independent displacement");
+            page.Receive(new Frame("DXY last ex=5 ey=-3001 xy=gap"),1722);
+            Check(HasReadout(page.View,"末次相对位移    编码器 X 5 mm    Y -3001 mm\nIMU    采样中断或校验错误"),"encoder position survives IMU loss");
+            page.Receive(new Frame("NAV move ok=1 line=1 lateral=0 along=300 cross=7 maxcross=8 trim=-1000 loc=fuse"),1720);
+            Check(Child<TextBlock>(page.View,b=>b.Text.Contains("融合 X 300 / Y 7") && b.Text.Contains("Y 修正 -1 RPM"))!=null,"front travel corrects Y");
+            string done="MOVE done goal=500 rpm=60 line=1 maxcross=23 delta=501 wheel=480 wcross=12 loc=";
+            page.Receive(new Frame(done+"imu dir=l"),1800);
+            Check(Child<TextBlock>(page.View,b=>b.Text.Contains("轮算 (12, 480)"))!=null,"independent wheel reference");
+            gain("along_imu").Text="470";
+            gain("cross_imu").Text="-40";
+            page.Receive(new Frame(done+"fuse dir=l"),1900);
+            Check(Child<TextBlock>(page.View,b=>b.Text=="终点误差 50 mm")!=null,"compare ground truth across modes");
+            page.Receive(new Frame(done+"enc dir=r"),2000);
+            Check(!gain("along_imu").IsEnabled && gain("along_imu").Text=="" && gain("along_enc").IsEnabled,"reset on direction change");
+            page.Receive(new Frame("ERR LOC disagree"),2100);
+            page.Receive(new Frame("TRAVEL lock loc=imu dir=f rpm=20 peak=30 delta=4"),2101);
+            page.Receive(new Frame("STOP frames sent"),2102);
+            Check(Child<TextBlock>(page.View,b=>b.Text.StartsWith("定位测试中止"))!=null,"show location fault");
+            mode.SelectedIndex=1;
+            page.Reset();
+            Check(mode.SelectedIndex==0 && mount.SelectedIndex==0,"reset experimental selection");
+            System.Console.WriteLine("PASS WPF XY mode switch, orientation, travel command, wheel comparison, tape error and reset");
+            System.Console.WriteLine("PASS WPF PID, IMU-only XY no motion, lateral feedback");
+        }
+
+        private static void TestWheelEncoder()
+        {
+            var sent = new List<string>();
+            long now = 10;
+            var page = new StepperPage(s=>{sent.Add(s);return true;},()=>true,(i,forward)=>{},new RaceProfile(),()=>now);
+            var start = Child<Button>(page.View,b=>(string)b.Content=="读编码器起点");
+            var end = Child<Button>(page.View,b=>(string)b.Content=="读编码器终点");
+            var wheel = Child<ComboBox>(page.View,b=>b.Items.Contains("1 左前"));
+            Click(start);
+            Check(sent.Last()=="zdt 1 speed" && !end.IsEnabled, "start waits for wheel speed");
+            page.Receive(new Frame("ZDT id=2 cmd=35 raw=0"),now);
+            Check(sent.Count==1,"wrong wheel ignored");
+            page.Receive(new Frame("ZDT id=1 cmd=35 raw=1"),now);
+            Check(!end.IsEnabled && start.IsEnabled,"moving wheel cannot set position baseline");
+            Click(start);
+            page.Receive(new Frame("ZDT id=1 cmd=35 raw=0"),now);
+            Check(sent.Last()=="zdt 1 pos","read cumulative position");
+            page.Receive(new Frame("ZDT id=1 cmd=36 raw=10000"),now);
+            Check(end.IsEnabled,"second read enabled after baseline");
+            Click(end);
+            page.Receive(new Frame("ZDT id=1 cmd=35 raw=0"),now);
+            page.Receive(new Frame("ZDT id=1 cmd=36 raw=-317680"),now);
+            Check(HasReadout(page.View,"1 左前    65536 计数/轮圈    偏差 0.0%"),"five wheel turns across signed zero");
+            wheel.SelectedIndex=1;
+            Click(start);
+            page.Receive(new Frame("ZDT id=2 cmd=35 raw=0"),now);
+            page.Receive(new Frame("ZDT id=2 cmd=36 raw=0"),now);
+            wheel.SelectedIndex=2;
+            Check(!end.IsEnabled,"never pair reads across wheel selection");
+            Click(start);
+            now+=1501;
+            page.Tick(now);
+            Check(start.IsEnabled && !end.IsEnabled && sent.All(s=>s.StartsWith("zdt ") &&
+                (s.EndsWith(" speed") || s.EndsWith(" pos"))),"timeout exits cleanly and no motor write is sent");
+            System.Console.WriteLine("PASS single-wheel encoder check: stationary samples, signed delta, stale and wrong wheel guards");
+            var raised=Child<CheckBox>(page.View,b=>((string)b.Content).Contains("四轮已架空"));
+            var profile=new RaceProfile();
+            var confirm=Child<Button>(page.View,b=>(string)b.Content=="按实转圈数核算");
+            wheel.SelectedIndex=1;
+            Check(!page.BeginSpin(true,true,profile),"spin must be armed");
+            raised.IsChecked=true;
+            Check(!page.BeginSpin(true,false,profile),"no demo spin");
+            Check(page.BeginSpin(true,true,profile) && sent.Last()=="spin 2 - 1 30" && !start.IsEnabled &&
+                !wheel.IsEnabled && raised.IsChecked==false && !confirm.IsEnabled,"mirrored wheel, lock inputs");
+            page.Receive(new Frame("SPIN begin id=2 dir=- turns=1 rpm=30 ppr=3200 pos=100"),now);
+            page.Receive(new Frame("WHEEL id=2 rpm=-30"),now);
+            page.Receive(new Frame("WHEEL id=2 pos=-32668"),now);
+            Check(page.Spinning && !confirm.IsEnabled,"intermediate position cannot be recorded");
+            page.Receive(new Frame("SPIN end id=2 dir=- turns=1 rpm=30 ppr=3200 pos=-65436"),now);
+            page.Receive(new Frame("STOP frames sent; verify wheel speed"),now);
+            Check(!page.Spinning && confirm.IsEnabled && wheel.IsEnabled &&
+                HasReadout(page.View,"2 右前    指令 1 圈    反馈 1.0000 圈    Δ -65536"),"automatic delta");
+            Click(confirm);
+            Check(HasReadout(page.View,"2 右前    65536 计数/轮圈    偏差 0.0%"),"physical turn confirmation");
+            raised.IsChecked=true;
+            Check(page.BeginSpin(false,true,profile) && sent.Last()=="spin 2 + 1 30","reverse");
+            page.Receive(new Frame("SPIN begin id=1 dir=+ turns=1 rpm=30 ppr=3200 pos=0"),now);
+            Check(!page.Spinning && sent.Last()=="stop" && !confirm.IsEnabled,"foreign wheel stops measurement");
+            raised.IsChecked=true;
+            Check(page.BeginSpin(false,true,profile),"test partial travel");
+            page.Receive(new Frame("SPIN begin id=2 dir=+ turns=1 rpm=30 ppr=3200 pos=0"),now);
+            page.Receive(new Frame("SPIN end id=2 dir=+ turns=1 rpm=30 ppr=3200 pos=32768"),now);
+            Check(!page.Spinning && !confirm.IsEnabled,"short run cannot calibrate");
+            raised.IsChecked=true;
+            Check(page.BeginSpin(false,true,profile),"start before release");
+            page.Tick(now+60);
+            Check(!page.Spinning && sent.Last()=="stop","no mouse capture stops motor");
+            System.Console.WriteLine("PASS powered wheel check: arming, direction, signed readings, confirmation, cancel");
+        }
+
+        private static void TestSurvey()
+        {
+            var commands=new List<string>();
+            var page=new SurveyPage(s=>{commands.Add(s);return true;},()=>true,()=>100,new RaceProfile());
+            var actions=(WrapPanel)page.View.Children[1];
+            var save=actions.Children.OfType<Button>().Single(b=>(string)b.Content=="采点并保存");
+            var kind=actions.Children.OfType<ComboBox>().First();
+            Click(save);
+            page.Receive(new Frame("ZDT id=1 cmd=35 raw=12"),1);
+            Check(commands.SequenceEqual(new[] {"zdt 1 speed"}) && save.IsEnabled,"survey rejects moving wheel");
+            commands.Clear();
+            Click(save);
+            for (int i=1;i<=4;i++) {
+                Check(commands.Last()=="zdt "+i+" speed","survey speed request");
+                page.Receive(new Frame("ZDT id="+i+" cmd=35 raw=0"),2*i);
+                Check(commands.Last()=="zdt "+i+" pos","survey position request");
+                page.Receive(new Frame("ZDT id="+i+" cmd=36 raw="+(10*i)),2*i+1);
+            }
+            page.Receive(new Frame("IMU angle_fresh=1 yaw_md=-42000"),10);
+            kind.SelectedIndex=2;
+            Click(save);
+            Check(commands.Last()=="pwm status","survey PWM read only");
+            page.Receive(new Frame("PWMSTAT mask=2 claw=1220 radar=1850 tray=0"),11);
+            var csv=Directory.GetFiles(Path.Combine(Folder,"现场记录"),"*.csv")
+                .OrderByDescending(File.GetLastWriteTimeUtc).First();
+            var rows=File.ReadAllLines(csv);
+            Check(rows.Length==3 && rows[1].Contains("\"10\",\"20\",\"30\",\"40\",\"-42000\"") &&
+                rows[2].Contains("\"1220\",\"1850\",\"\",\"2\""),"survey saves raw positions and last PWM");
+            System.Console.WriteLine("PASS field survey: stopped wheels, raw encoder tags and PWM CSV");
         }
 
         private static void Exercise(Desk d)
@@ -89,7 +273,7 @@ namespace Gongxun.Host
             Check(Has(d,"UART6 baud="),"port rows");
             Render(d,"ports");
             d.ShowPage(2); ActionButton(d,"开启并跟踪");
-            Check(Has(d,"imu on 9600"),"IMU default rate");
+            Check(Has(d,"imu on 115200"),"IMU default rate");
             for(int n=0;n<36;n++) d.Accept(DateTime.Now,"RX","IMU baud=115200 frames=37 angles="+n+
                 " bad=0 angle_fresh=1 gyro_fresh=1 roll_md=1600 pitch_md=-1700 yaw_md="+(int)(82000*Math.Sin(n*0.3))+
                 " gyro_z_mdps=2590 epoch=1");
@@ -115,6 +299,8 @@ namespace Gongxun.Host
             Check(!d.Send("fp listen") && !Child<Button>(d.Pages[8].View,b=>(string)b.Content=="只读监听 60 s").IsEnabled,
                 "no FP data in demo");
             d.ShowPage(9);
+            Check(!Child<Button>(d.Pages[9].View,b=>(string)b.Content=="空场底盘准备").IsEnabled,
+                "offline demo does not arm the real chassis");
             ActionButton(d,"电脑演练");
             WaitUntil(d,()=>Has(d,"RACE mode=dry"));
             d.Accept(DateTime.Now, "RX", "RACE mode=dry state=running stage=put_process batch=1 item=2 action=aim color=5 from=tray2 to=process2 pick=3 put=1 ms=23000 code=156+123+516+231 error=- x=1200 y=350 posts=1 budget_ms=60400");
@@ -325,6 +511,19 @@ namespace Gongxun.Host
             fake.Input.Enqueue("ARM id=7 state=clear\r\n");
             WaitUntil(d,()=>find("读取状态").IsEnabled && !unlock.IsEnabled);
             Check(!HasReadout(view,"65536") && !go.IsEnabled,"clear retained stale arm data");
+
+            var fold=find("一键回收车姿态");
+            Check(fold!=null && fold.IsEnabled && !d.Send("fold 0 10"),"fold requires the applied profile");
+            int keepBefore=fake.Writes.Count(v=>v=="keep\r\n");
+            const long foldAt=10000000;
+            arm.BeginFold(foldAt);
+            arm.Receive(new Frame("FOLD state=moving id=7 reason=-"),foldAt+120);
+            arm.Tick(foldAt+120);
+            WaitUntil(d,()=>fake.Writes.Count(v=>v=="keep\r\n")>keepBefore);
+            Check(arm.Moving && !fold.IsEnabled && !find("读取状态").IsEnabled,"fold must hold control");
+            arm.Receive(new Frame("FOLD state=done id=0 reason=-"),foldAt+160);
+            Check(!arm.Moving && fold.IsEnabled && HasReadout(view,"主控已确认三轴到达收车姿态。"),
+                "fold completion did not restore controls");
         }
 
         private static void TestRaceUi(Desk d, LinkTests.Fake fake)
@@ -382,6 +581,64 @@ namespace Gongxun.Host
             }
             fake.Input.Enqueue(sample.Replace("state=running","state=done"));
             WaitUntil(d,()=>Child<Button>(d.Pages[9].View,b=>(string)b.Content=="整场准备").IsEnabled);
+            var chassis = Child<Button>(d.Pages[9].View,b=>(string)b.Content=="空场底盘准备");
+            var go = Child<Button>(d.Pages[9].View,b=>(string)b.Content=="上位机发车");
+            Check(chassis.IsEnabled,"real chassis test entry");
+            Check(!d.Send("race chassis "+profile.Hash),"reject legacy KEY preparation");
+            Check(!go.IsEnabled && !d.Send("race go "+profile.Hash+" 2"),"no unarmed start");
+            fake.Input.Enqueue("RACE mode=chassis state=armed stage=check ready=1 pi=0 imu=1 release=1 screen=off error=- zone=2 boot=0\r\n");
+            WaitUntil(d,()=>!chassis.IsEnabled && !go.IsEnabled && HasReadout(d.Pages[9].View,"本轮 2 区    请更新主控固件，当前版本不支持上位机发车"));
+            string armed="RACE mode=chassis state=armed stage=check ready=1 pi=0 imu=1 screen=off error=- zone=1 hash="+profile.Hash+" ticket=17\r\n";
+            fake.Input.Enqueue(armed.Replace("ready=1","ready=0").Replace("imu=1","imu=0"));
+            WaitUntil(d,()=>!go.IsEnabled && HasReadout(d.Pages[9].View,"本轮 1 区    等待 IMU 在线"));
+            fake.Input.Enqueue(armed);
+            WaitUntil(d,()=>go.IsEnabled && HasReadout(d.Pages[9].View,"本轮 1 区    IMU 在线，清空车道后点“上位机发车”"));
+            Check(!fake.Writes.Any(x=>x.StartsWith("race go ")),"prepare cannot launch");
+            Click(go);
+            Check(!go.IsEnabled,"no repeated launch");
+            WaitUntil(d,()=>fake.Writes.Contains("race go "+profile.Hash+" 17\r\n"));
+            fake.Input.Enqueue("RACE mode=chassis state=running stage=go_qr x=2250 y=2250\r\n");
+            WaitUntil(d,()=>fake.Writes.Contains("race beat 17\r\n"));
+            fake.Input.Enqueue("RACE mode=chassis state=done stage=finish batch=2 pick=0 put=0 ms=62000 error=- x=2250 y=150\r\n");
+            WaitUntil(d,()=>chassis.IsEnabled && HasReadout(d.Pages[9].View,"最近完成路径点  (2250, 150) mm"));
+            fake.Input.Enqueue(armed.Replace("ticket=17","ticket=18"));
+            WaitUntil(d,()=>go.IsEnabled);
+            Click(go);
+            WaitUntil(d,()=>fake.Writes.Contains("race go "+profile.Hash+" 18\r\n"));
+            int stopCount=fake.Writes.Count(x=>x=="stop\r\n");
+            d.ShowPage(11);
+            WaitUntil(d,()=>fake.Writes.Count(x=>x=="stop\r\n")>stopCount);
+            fake.Input.Enqueue("RACE mode=chassis state=fault stage=go_qr error=canceled\r\n");
+            d.ShowPage(9);
+            WaitUntil(d,()=>chassis.IsEnabled && !go.IsEnabled);
+            System.Console.WriteLine("PASS WPF chassis host start, old firmware guard, heartbeat and page exit");
+            Render(d,"segment");
+            Check(!d.Send("race segment "+profile.Hash+" 1 3 60 0 0 0"),"reject raw segment");
+            var requests=new List<string>();
+            profile.BenchHash=profile.Hash;
+            var routePage=new RacePage(s=>{requests.Add(s);return true;},()=>true,profile,s=>{},()=>100L);
+            var prepareLeg=Child<Button>(routePage.View,b=>(string)b.Content=="分段准备");
+            var launchLeg=Child<Button>(routePage.View,b=>(string)b.Content=="上位机发车");
+            Child<ComboBox>(routePage.View,b=>(string)b.Tag=="segmentMode").SelectedIndex=1;
+            Click(prepareLeg);
+            Check(requests.Count==0,"require IMU mounting");
+            Child<ComboBox>(routePage.View,b=>(string)b.Tag=="segmentMount").SelectedIndex=1;
+            Click(prepareLeg);
+            Check(requests.Single()=="race segment "+profile.Hash+" 1 3 60 1 1 0","segment preparation");
+            routePage.Receive(new Frame(armed.Trim()+" leg=1-3-60-2-1-0"),100);
+            Check(!launchLeg.IsEnabled,"reject stale route");
+            routePage.Receive(new Frame(armed.Trim()+" leg=1-3-60-1-1-0"),100);
+            Check(launchLeg.IsEnabled,"match segment");
+            Click(launchLeg);
+            Check(requests.Count==2 && requests.Last()=="race go "+profile.Hash+" 17","segment launch");
+            routePage.Receive(new Frame("MOVE done dir=b goal=125 delta=127 err=-2 loc=imu cross=0 wheel=126"),101);
+            Check(HasReadout(routePage.View,"最近一段  后退   纯 IMU   目标 125 mm   估计 127 mm   超出 2 mm   上限 "+profile["arrival_mm"].Value+" mm   横偏 0 mm   轮算 126 mm"),"segment results");
+            routePage.Receive(new Frame("RACE mode=chassis state=running stage=go_qr x=2125 y=2250 ex=2130 ey=1700 ix=2134 iy=1712"),102);
+            Check(HasReadout(routePage.View,"估算位置    编码器 X 2130 mm    Y 1700 mm\nIMU    X 2134 mm    Y 1712 mm"),"live sensor coordinates");
+            Check(HasReadout(routePage.View,"最近完成路径点  (2125, 2250) mm"),"planned waypoint retained");
+            routePage.Receive(new Frame("RACE mode=chassis state=running stage=go_qr ex=2130 ey=1670 ixy=gap"),103);
+            Check(HasReadout(routePage.View,"估算位置    编码器 X 2130 mm    Y 1670 mm\nIMU    采样中断或校验错误"),"no stale IMU position");
+            System.Console.WriteLine("PASS WPF segment mode, IMU mount, ticket, motion and arrival feedback");
             Click(Child<Button>(d.Pages[9].View,b=>(string)b.Content=="整场准备"));
             Check(!d.Send("race ready "+profile.Hash) && !d.Send("race trial 22 "+code+" "+profile.Hash),
                   "terminal obeys the same calibration checklist");
@@ -503,7 +760,7 @@ namespace Gongxun.Host
             var save = button("记录已测试值");
             var socket = Child<ComboBox>(s.View,c=>c.Items.Count==4);
             var target = Child<ComboBox>(s.View,c=>c.Items.Count==7);
-            int[] expectedPorts = { 1, 1, 3, 3, 3, 2, 2 };
+            int[] expectedPorts = { 2, 2, 3, 3, 3, 1, 1 };
             for (int i = 0; i < expectedPorts.Length; ++i) {
                 target.SelectedIndex = i;
                 Check(socket.SelectedIndex+1 == expectedPorts[i], "servo role selects the real socket");
@@ -511,7 +768,7 @@ namespace Gongxun.Host
             target.SelectedIndex = 0;
             Check(confirms == 0, "selecting an endpoint must not produce PWM");
             Click(test);
-            s.Receive(new Frame("PARAM state=pulse port=1 us=1200"),now);
+            s.Receive(new Frame("PARAM state=pulse port=2 us=1200"),now);
             now = 990;
             s.Tick(now);
             Check(!test.IsEnabled && !save.IsEnabled && confirms==1, "one second test");
@@ -520,19 +777,19 @@ namespace Gongxun.Host
             Click(button("+10"));
             Click(test);
             Check(confirms==1,"nearby step after explicit confirmation");
-            s.Receive(new Frame("PARAM state=pulse port=1 us=1210"),now);
+            s.Receive(new Frame("PARAM state=pulse port=2 us=1210"),now);
             now = 2200;
             s.Tick(now);
             Click(button("+50"));
             Click(button("+10"));
             Click(test);
             Check(confirms==2,"large step requires approval");
-            s.Receive(new Frame("PARAM state=pulse port=1 us=1270"),now);
+            s.Receive(new Frame("PARAM state=pulse port=2 us=1270"),now);
             now += 46000;
             s.Tick(now);
             Click(test);
             Check(confirms==3,"expired session");
-            s.Receive(new Frame("PARAM state=pulse port=1 us=1270"),now);
+            s.Receive(new Frame("PARAM state=pulse port=2 us=1270"),now);
             now += 1010;
             s.Tick(now);
             Click(save);
@@ -541,10 +798,10 @@ namespace Gongxun.Host
             now += 2300;
             s.Tick(now);
             Check(test.IsEnabled && !save.IsEnabled,"ack timeout");
-            s.Receive(new Frame("PARAM state=pulse port=1 us=1270"),now);
+            s.Receive(new Frame("PARAM state=pulse port=2 us=1270"),now);
             s.Tick(now+1200);
             Check(!save.IsEnabled,"late reply cannot be saved");
-            socket.SelectedIndex=1;
+            socket.SelectedIndex=0;
             Click(test);
             Check(confirms==4,"foreign socket refused");
             System.Console.WriteLine("PASS servo timed capture, incremental tuning, timeout and socket checks");
@@ -593,6 +850,7 @@ namespace Gongxun.Host
             Click(Child<Button>(d.Pages[3].View,b=>(string)b.Content=="本轮正向点动"));
             Check(!fake.Writes.Any(s=>s.StartsWith("jog ")), "jog needs explicit check");
             var raised=Child<CheckBox>(d.Pages[3].View,b=>((string)b.Content).Contains("四轮已架空"));
+            Check(!d.Send("spin 1 + 1 30") && !d.Send("  spin 2 - 2 60"),"terminal cannot bypass wheel hold");
             raised.IsChecked=true;
             Click(Child<Button>(d.Pages[3].View,b=>(string)b.Content=="本轮正向点动"));
             WaitUntil(d,()=>fake.Writes.Contains("jog 1 + 32\r\n"));
@@ -607,15 +865,22 @@ namespace Gongxun.Host
             fake.Input.Enqueue("SIGNS FL FR RL RR +-+- RAM only\r\n");
             WaitUntil(d,()=>Has(d,"SIGNS FL FR RL RR +-+- RAM only"));
             Check(!fake.Writes.Any(s=>s.StartsWith("manual ")), "applying polarity must not move motors");
+            Check(!d.Send("locmove l 500 60 imu 2") && !d.Send("locmanual f 60 fuse 1"),"location tests require hold");
             fake.Input.Enqueue("WHEEL id=3 rpm=-24\r\nWHEEL id=4 pos=-123\r\n");
             WaitUntil(d,()=>HasReadout(d.Pages[6].View,"转速 -24 RPM") &&
                             HasReadout(d.Pages[6].View,"位置 -123"));
             ActionButton(d,"开启 IMU");
-            WaitUntil(d,()=>fake.Writes.Contains("imu on 9600\r\n") && fake.Writes.Contains("nav\r\n"));
+            WaitUntil(d,()=>fake.Writes.Contains("imu on 115200\r\n") && fake.Writes.Contains("nav\r\n"));
             fake.Input.Enqueue("NAV turn ok=1 yaw=-165000 rate=510 goal=-160000 err=5000 out=7000 delta=25000\r\n");
             WaitUntil(d,()=>HasReadout(d.Pages[6].View,"目标 -160°     已转 25°     误差 5°     旋转分量 7 RPM"));
             fake.Input.Enqueue("TURN done delta=29750 err=250\r\nSTOP frames sent; verify wheel speed\r\nNAV idle ok=1 yaw=0 rate=0\r\n");
             WaitUntil(d,()=>HasReadout(d.Pages[6].View,"定角完成    已转 29.75°    到位误差 0.25°"));
+            Click(Child<Button>(d.Pages[6].View,b=>(string)b.Content=="720"));
+            Check(Child<TextBox>(d.Pages[6].View,b=>b.Text=="720")!=null, "720 degree preset");
+            fake.Input.Enqueue("NAV turn ok=1 yaw=10000 rate=7000 goal=10000 err=360000 out=25000 delta=360000\r\n");
+            WaitUntil(d,()=>HasReadout(d.Pages[6].View,"累计目标 720°     已转 360°     误差 360°     旋转分量 25 RPM"));
+            fake.Input.Enqueue("TURN done delta=720000 err=0\r\nSTOP frames sent; verify wheel speed\r\n");
+            WaitUntil(d,()=>HasReadout(d.Pages[6].View,"定角完成    已转 720°    到位误差 0°"));
             Click(Child<Button>(d.Pages[6].View,b=>(string)b.Content=="应用横移补偿"));
             WaitUntil(d,()=>fake.Writes.Contains("scale 100\r\n"));
             fake.Input.Enqueue("SCALE pct=100 next run\r\n");
@@ -624,6 +889,16 @@ namespace Gongxun.Host
             WaitUntil(d,()=>HasReadout(d.Pages[6].View,"目标 1000 mm     已走 650 mm     剩余 350 mm     旋转分量 0 RPM"));
             fake.Input.Enqueue("MOVE done goal=1000 delta=998 err=2\r\nSTOP frames sent; verify wheel speed\r\n");
             WaitUntil(d,()=>HasReadout(d.Pages[6].View,"定距完成    目标 1000 mm    已走 998 mm    到位误差 2 mm"));
+            var sample = "MOVE done goal=500 delta=501 err=-1 cross=-32 dir=l xy=ok ix=490 iy=29 rawx=480 rawy=31 peak=410";
+            fake.Input.Enqueue(sample+"\r\n");
+            WaitUntil(d,()=>HasReadout(d.Pages[6].View,"轮算 (-32, 501) mm    模块轴实时积分 (480, 31)    停车修正后 (490, 29) mm    最大偏航 0.41°"));
+            var mount=Child<ComboBox>(d.Pages[6].View,b=>b.Text=="方向待核对");
+            mount.SelectedIndex=2;
+            Check(HasReadout(d.Pages[6].View,"轮算 (-32, 501) mm    车体轴实时积分 (-31, 480)    停车修正后 (-29, 490) mm    最大偏航 0.41°"),"mount left");
+            Check(InertialComparison.Summary(new Frame("MOVE done delta=498 cross=25 dir=r xy=gap"),1)==
+                "轮算 (25, -498) mm    惯性未采纳 · 采样中断或校验错误","gap, right");
+            Check(InertialComparison.Summary(new Frame("MOVE done delta=498 cross=-12 dir=b xy=ok"),1)==
+                "轮算 (-498, -12) mm    惯性数据不完整","malformed, reverse");
             fake.Input.Enqueue("TRAVEL free dir=f rpm=30 peak=4000 delta=-3500\r\nTRAVEL lock dir=f rpm=30 peak=1250 delta=-750\r\n");
             WaitUntil(d,()=>HasReadout(d.Pages[6].View,"前进 30 RPM    最近最大偏角    未保向 4°    保向 1.25°    本次保向末偏 -0.75°"));
             fake.Input.Enqueue("TRAVEL lock dir=l rpm=30 peak=2000 delta=500\r\n");
@@ -639,8 +914,8 @@ namespace Gongxun.Host
             WaitUntil(d,()=>HasReadout(d.Pages[2].View,"点击记为零点，手动左转时相对角应增加。"));
             ActionButton(d,"静置测试 5 秒");
             WaitUntil(d,()=>fake.Writes.Contains("imu test\r\n"));
-            fake.Input.Enqueue("PROBE done drift_md=60 span_md=120 peak_mdps=1050 angles=50 gyros=50 bad=0\r\n");
-            WaitUntil(d,()=>HasReadout(d.Pages[2].View,"5 秒漂移 0.06°    峰峰值 0.12°    角速度峰值 1.05°/s    角度 / 角速度 10 / 10 Hz    校验错误 0"));
+            fake.Input.Enqueue("PROBE done drift_md=60 span_md=120 peak_mdps=1050 angles=500 gyros=500 bad=0\r\n");
+            WaitUntil(d,()=>HasReadout(d.Pages[2].View,"5 秒漂移 0.06°    峰峰值 0.12°    角速度峰值 1.05°/s    角度 / 角速度 100 / 100 Hz    校验错误 0"));
             TestArm(d,fake);
             TestRaceUi(d,fake);
             TestPiUi(d,fake);
@@ -668,6 +943,9 @@ namespace Gongxun.Host
                 var app=new Application {ShutdownMode=ShutdownMode.OnExplicitShutdown};
                 SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(app.Dispatcher));
                 TestServoTuning();
+                TestWheelEncoder();
+                TestChassisPidXY();
+                TestSurvey();
                 TestSerialUi();
                 System.Console.WriteLine("PASS mock COM42 -> SerialLink -> WPF open, split frame, command and unplug");
                 var desk=new Desk();

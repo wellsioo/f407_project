@@ -166,8 +166,9 @@ namespace Gongxun.Host
         {
             if (WiringMismatch) return RaceMessages.Text("wiring");
             if (Invalid.Count != 0) return InvalidMessage();
-            if (mode < 0 || mode > 2) return "请选择上电方式。";
-            if (mode == 1 && !Measured.Contains("三轴软限位")) return "请先实测三轴软限位和收车标记。";
+            if (mode < 0 || mode >= BoardProfile.Modes.Length) return "请选择上电方式。";
+            if ((mode == 1 || mode == BoardProfile.TeachMarks) && !Measured.Contains("三轴软限位"))
+                return "请先实测并勾选三轴软限位，确认收车标记。";
             if (mode == 2) {
                 if (this["chassis_only"].Value != 0) return "请关闭纯底盘巡航再保存整场待赛。";
                 string missing = Missing(0);
@@ -179,7 +180,7 @@ namespace Gongxun.Host
         public static int Factor(RaceField f)
         {
             if (f.Unit == "µm" || f.Key == "ratio_milli") return 1000;
-            if (f.Key == "kp100" || f.Key == "kd100") return 100;
+            if (f.Unit == "× 100") return 100;
             return 1;
         }
 
@@ -328,7 +329,7 @@ namespace Gongxun.Host
                     throw new InvalidDataException("档案字段有误  " + pair[0]);
                 f.Value = n;
             }
-            if (!foundHash || (keys.Count != 124 && keys.Count != 128 && keys.Count != Fields.Count) ||
+            if (!foundHash || (keys.Count != 124 && keys.Count != 128 && keys.Count != 129 && keys.Count != Fields.Count) ||
                 !keys.SetEquals(Fields.Take(keys.Count).Select(f => f.Key)) ||
                 other.HashPrefix(keys.Count) != expected || other.Measured.Except(Groups).Any())
                 throw new InvalidDataException("档案不完整或校验值不一致。当前参数保持不变。");

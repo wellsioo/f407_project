@@ -62,6 +62,7 @@ typedef struct {
 
 bool Arm_Valid(const ArmRequest *request);
 bool Arm_IsMotion(const ArmRequest *request);
+const char *Arm_ErrorName(ArmError error);
 ArmError Arm_Health(const ArmSample *sample);
 /* 设置当前姿态在本次坐标系中的读数。只做计算，不给驱动器下发指令。 */
 ArmError Arm_Reference(const ArmSample *sample, uint32_t ppr, int32_t offset,

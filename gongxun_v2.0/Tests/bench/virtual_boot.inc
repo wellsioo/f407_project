@@ -27,6 +27,55 @@ static void idle_for(unsigned milliseconds, uint8_t press)
     }
 }
 
+static void check_teach_boot(void)
+{
+    static const int32_t positions[ARM_AXES] = {71025, -11234, 634};
+    RaceConfig c;
+    MotorOutcome out;
+    unsigned long hash;
+    unsigned i;
+    char line[80];
+
+    MockFlash_Reset();
+    boot_as(true, 0);
+    RaceConfig_Default(&c);
+    c.axis[ARM_ROTATE].min = -464; /* 实测限位内仍留着尚未示教的默认任务点。 */
+    assert(!RaceConfig_CheckBench(&c) && !strcmp(RaceConfig_Check(&c), "pose_range"));
+    hash = (unsigned long)RaceConfig_Hash(&c);
+    command("cfg begin\n", "state=begin");
+    command("cfg set axis[0].min -464\n", "state=set");
+    sprintf(line, "cfg bench %lu\n", hash);
+    command(line, "state=bench");
+    sprintf(line, "cfg save %lu 0 3\n", hash);
+    command(line, "reason=profile_unmeasured");
+    sprintf(line, "cfg save %lu 4 3\n", hash);
+    command(line, "boot=3");
+    for (i = 0; i < ARM_AXES; ++i) encoder[5+i] = positions[i];
+    boot_as(false, 0);
+    assert(!FixedStart_Busy() && !RaceApp_Locked());
+    boot_as(true, 0);
+    assert(FixedStart_Busy());
+    idle_for(2500, 0);
+    assert(!FixedStart_Busy() && !RaceApp_Locked() && !strcmp(FixedStart_Last(), "ready"));
+    command("cfg info\n", "teach=1");
+    command("cfg get axis[0].min\n", "value=-464");
+    sprintf(line, "race ready %lu\n", hash);
+    command(line, "ERR RACE");
+    sprintf(line, "cfg save %lu 8191 2\n", hash);
+    command(line, "ERR PARAM");
+    for (i = 0; i < ARM_AXES; ++i) {
+        sprintf(line, "arm %u read\n", 5+i);
+        command(line, "");
+        idle_for(500, 0);
+        assert(MotorBus_Result(&out) && out.ok && out.arm.id == 5+i &&
+               out.arm.sample.position == positions[i] && (out.arm.valid & 1U) && out.arm.relative == 0);
+    }
+    MockFlash_Reset();
+    boot_as(true, 0);
+    for (i = 0; i < ARM_AXES; ++i) encoder[5+i] = 0;
+    puts("PASS saved teaching range: cold boot establishes three zero references without movement or race");
+}
+
 /* 独立仿造历史格式，确保新固件不会把 U10 当屏幕，也不改写旧参数。 */
 static void check_old_display_profile(void)
 {
@@ -73,26 +122,28 @@ static void check_boot_modes(void)
     unsigned long hash;
     char line[80];
     unsigned i, before;
+    check_teach_boot();
     check_old_display_profile();
     /* 模拟旧版待赛存档，仍可读回，但不能自动准备、试动或重新下发。 */
     MockFlash_Reset();
     boot_as(true, 0);
     RaceConfig_Default(&c);
-    c.servo[CLAW].port = 4;
-    c.servo[TRAY].port = 2;
-    c.servo[SCANNER].port = 1;
+    c.servo[CLAW].port = 1;
+    c.servo[TRAY].port = 3;
+    c.servo[SCANNER].port = 2;
     assert(!Profile_Save(&c, 8191, BOOT_MATCH));
     boot_as(true, 0);
     assert(!FixedStart_Busy() && !RaceApp_Locked());
     command("cfg info\n", "applied=0");
-    command("cfg get servo[0].port\n", "value=4");
+    command("cfg get servo[0].port\n", "value=1");
     command("cfg pulse 1 1500\n", "ERR PARAM");
     command("cfg begin\n", "state=begin");
     command("cfg bench 0\n", "reason=wiring");
     command("cfg apply 0\n", "reason=wiring");
     command("cfg discard\n", "state=discard");
     command("cfg begin\n", "state=begin");
-    command("cfg set servo[0].port 1\n", "state=set");
+    command("cfg set servo[0].port 2\n", "state=set");
+    command("cfg set servo[1].port 1\n", "state=set");
     command("cfg set servo[2].port 3\n", "state=set");
     command("cfg bench 0\n", "reason=wiring"); /* 1、2、3 也不能把料盘和雷达互换 */
     command("cfg discard\n", "state=discard");

@@ -12,8 +12,17 @@ typedef struct {
 } HeadingSample;
 
 typedef struct {
-    float kp, kd;
+    float kp, ki, kd;
 } HeadingGains;
+
+typedef struct {
+    float rpm;
+    uint32_t sample_ms;
+} HeadingIntegral;
+
+/* 返回未限幅的航向修正量，调用方保留各模式原有的限速和制动规则。 */
+float Heading_PID(HeadingIntegral *i, HeadingGains gains, float error, float rate,
+                  uint32_t sample_ms, float limit);
 
 typedef struct {
     float target, error, output, best_error;
@@ -22,6 +31,7 @@ typedef struct {
     bool stabilizing, done;
     uint32_t generation;
     HeadingGains gains;
+    HeadingIntegral integral;
 } HeadingControl;
 
 bool Heading_Fresh(const HeadingSample *s, uint32_t now);

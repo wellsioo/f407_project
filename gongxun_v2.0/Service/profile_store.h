@@ -3,7 +3,7 @@
 
 #include "race_config.h"
 
-typedef enum { BOOT_MANUAL, BOOT_MARKS, BOOT_MATCH } BootMode;
+typedef enum { BOOT_MANUAL, BOOT_MARKS, BOOT_MATCH, BOOT_TEACH_MARKS } BootMode;
 typedef struct {
     uint32_t generation, hash;
     unsigned measured;

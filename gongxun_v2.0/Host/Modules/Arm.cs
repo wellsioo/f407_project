@@ -22,13 +22,14 @@ namespace Gongxun.Host
         private readonly TextBlock info = UI.Text("", 13, UI.Muted);
         private readonly TextBlock points = UI.Text("", 13, UI.Accent);
         private readonly Button read, zero, a, b, clear, minus, plus, runMinus, runPlus, goZero, goA, goB;
+        private readonly Button fold;
         private Button held;
         private string pending;
         private bool ready, referenced, markedA, markedB, stoppingRun, postStopRead;
         private long started, feedback, nextKeep, autoReadAt;
         private int stopReadRetries;
         internal string Id { get { return (axis.SelectedIndex + 5).ToString(CultureInfo.InvariantCulture); } }
-        public bool Moving { get { return pending=="jog" || pending=="goto" || pending=="run"; } }
+        public bool Moving { get { return pending=="jog" || pending=="goto" || pending=="run" || pending=="fold"; } }
 
         public ArmPage(Func<string,bool> send, Func<bool> live)
             : base(send, "机械臂调试", "\uE7C2", 448, "先读取当前轴，确认驱动器就绪。升降轴须做好防坠支撑。")
@@ -47,7 +48,7 @@ namespace Gongxun.Host
             Row(info);
 
             pulses.ToolTip = "每次 1–256 脉冲，先用小步核对方向";
-            rpm.ToolTip = "点动和返回示教点的电机限速，5–30 RPM";
+            rpm.ToolTip = "点动和返回示教点、收车姿态的电机限速，5–30 RPM";
             minus = UI.Button("−  CCW", ()=>Move("jog","-"));
             plus = UI.Button("+  CW", ()=>Move("jog","+"));
             steps = Presets(pulses, 1, 8, 32, 128, 256);
@@ -65,7 +66,9 @@ namespace Gongxun.Host
             goZero = UI.Button("回参考点", ()=>Move("goto","0"));
             goA = UI.Button("到 A", ()=>Move("goto","a"));
             goB = UI.Button("到 B", ()=>Move("goto","b"));
-            Row(zero, a, b, clear, goZero, goA, goB);
+            fold = UI.Button("一键回收车姿态", RequestFold, true);
+            fold.ToolTip = "使用已下发的收车点和当前限速，依次升降、缩臂、回转";
+            Row(zero, a, b, clear, goZero, goA, goB, fold);
             Row(points);
             View.Children.Add(teaching);
             Footer();
@@ -205,6 +208,7 @@ namespace Gongxun.Host
             goZero.IsEnabled = canMove && referenced;
             goA.IsEnabled = goZero.IsEnabled && markedA;
             goB.IsEnabled = goZero.IsEnabled && markedB;
+            fold.IsEnabled = idle && held==null && profile!=null && live();
         }
 
         private static bool InRange(string text, int max, int min=1)
@@ -222,6 +226,40 @@ namespace Gongxun.Host
             }
             if (verb=="jog") target += pulses.Text;
             Send("arm "+Id+" "+verb+" "+target+" "+rpm.Text);
+        }
+
+        private void RequestFold()
+        {
+            if (profile==null) return;
+            Send("fold "+profile.Hash.ToString(CultureInfo.InvariantCulture)+" "+rpm.Text);
+        }
+
+        internal string FoldProblem(Frame command)
+        {
+            if (!live() || pending!=null || Transferring || held!=null) return "请连接实车并等机械臂空闲。";
+            if (profile==null || !profile.BenchSynced)
+                return "请先在参数与示教页下发示教范围或整表。";
+            if (command.Words.Length!=3 || command.Word(1)!=profile.Hash.ToString(CultureInfo.InvariantCulture) ||
+                !InRange(command.Word(2),30,5)) return "请核对档案和限速，收车速度范围为 5–30 RPM。";
+            return null;
+        }
+
+        internal string FoldConfirmation(Frame command)
+        {
+            return "请确认底盘已停稳，三轴参考点与本次上电位置对应，升降有防坠支撑，收车路径无干涉。\n\n"+
+                   "6 号到安全高度 "+profile["safe_lift"].Value+" → 7 号到收车伸缩位置 "+
+                   profile["folded_reach"].Value+" → 5 号到收车角度 "+profile["folded_rotate"].Value+
+                   "（脉冲）\n限速 "+command.Word(2)+" RPM。运行中按 Esc 可停止。";
+        }
+
+        internal void BeginFold(long now)
+        {
+            Reset();
+            pending = "fold";
+            started = feedback = now;
+            nextKeep = now+100;
+            Status("正在预检三轴参考点、驱动器和软限位。");
+            Update();
         }
 
         // Shared by page buttons and terminal input. Never turn a received
@@ -351,7 +389,8 @@ namespace Gongxun.Host
                 }
                 return;
             }
-            if (now-feedback>=1000 || now-started>=(pending=="run" ? 60000 : 13000)) {
+            long maxTime = pending=="run" ? 60000 : pending=="fold" ? 40000 : 13000;
+            if (now-feedback>=1000 || now-started>=maxTime) {
                 Fail("等待反馈超时。请检查机构是否停稳，再读取状态。");
                 return;
             }
@@ -364,7 +403,9 @@ namespace Gongxun.Host
         private static string Reason(string code)
         {
             switch(code) {
-                case "args": case "speed": return "检查动作参数、脉冲数和转速";
+                case "args": return "检查动作参数、脉冲数和转速";
+                case "speed": return "预计单轴行程用时超限，请核对行程并选择合适的限速";
+                case "profile": return "请先重新下发示教范围或整表";
                 case "busy": case "moving": return "总线忙或电机未停稳";
                 case "offline": case "uart": case "tx": case "protocol": case "ack": return "检查电机地址、供电和串口回包";
                 case "config": case "mode": return "核对 Emm 闭环、16 细分和速度倍率";
@@ -390,6 +431,19 @@ namespace Gongxun.Host
 
         public override void Receive(Frame f, long now)
         {
+            if (pending=="fold") {
+                if (f.Type!="FOLD") return;
+                string foldState = f.Get("state"), id = f.Get("id"), reason = f.Get("reason");
+                if (foldState=="checking" || foldState=="moving") {
+                    feedback = now;
+                    Status(foldState=="checking" ? "正在预检轴 "+id+"。" : "正在收车，轴 "+id+"。按 Esc 可停止。");
+                } else if (foldState=="done" || foldState=="canceled" || foldState=="fault" || foldState=="refused") {
+                    Reset();
+                    if (foldState=="done") Status("主控已确认三轴到达收车姿态。");
+                    else Status((id=="0" ? "收车" : "轴 "+id)+"   "+Reason(reason)+"   ·   "+reason, foldState!="canceled");
+                }
+                return;
+            }
             if (stoppingRun) {
                 if (f.Type=="STOP") {
                     autoReadAt = autoReadAt > 0 ? Math.Min(autoReadAt, now + 120) : -2;

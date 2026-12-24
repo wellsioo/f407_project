@@ -9,19 +9,33 @@
 #include <string.h>
 
 /* One in-flight transaction, one admission slot, independent stop latch. */
-typedef enum { IDLE, QUERY, CONFIG, CHECK, STILL, JOG, DRIVE, ARM_JOB, STOPPING } Job;
+typedef enum { IDLE, QUERY, CONFIG, CHECK, STILL, JOG, SPIN, DRIVE, ARM_JOB, STOPPING } Job;
 typedef struct {
     Job job;
     uint8_t id, code, reverse;
     uint16_t jog_pulses;
+    uint16_t spin_rpm;
+    uint8_t spin_turns;
+    bool confirm_distance;
     uint32_t at;
     DriveRequest drive;
     ArmRequest arm;
 } Request;
 static MotorNavigation navigation;
+static unsigned cross_mask;
+static uint32_t sample_interval[WHEEL_COUNT];
+static int32_t sample_delta[WHEEL_COUNT];
 static MotorOutcome working, completed;
 static uint32_t encoder_at[WHEEL_COUNT], progress_at[WHEEL_COUNT];
 static const uint8_t stationary_checks[] = {ZDT_BOTH_FLAGS, ZDT_SPEED};
+static struct {
+    uint32_t wait_since;
+    uint8_t wait_ms;
+    bool read_position;
+} stationary;
+#define STOP_RECHECK_WINDOW_MS 750U
+#define STOP_POSITION_DELAY_MS 100U
+#define STOP_POSITION_NOISE_COUNTS 16
 static Request pending, active;
 static bool occupied, stop_request;
 static bool manual_armed, bus_tolerant;
@@ -60,11 +74,30 @@ static bool tx_fault;
 static uint8_t ack[4], ack_count;
 static uint32_t ack_ms;
 static uint8_t telemetry_slot, telemetry_remaining;
+/* 定距停止后先读连续两轮零速，再读四轮位置。每一步只靠新回包推进。 */
+static struct {
+    bool active;
+    uint8_t samples, failed_id, failed_code;
+    uint32_t since;
+} settle;
+#define STOP_SPEED_SAMPLES (2U * WHEEL_COUNT)
+#define STOP_ALL_SAMPLES (STOP_SPEED_SAMPLES + WHEEL_COUNT)
 static uint32_t telemetry_last_query, telemetry_last_byte;
 static uint8_t cursor, stop_ids[AXIS_COUNT], stop_count;
 static bool stop_batch;
 static int32_t enc_last[WHEEL_COUNT], enc_delta[WHEEL_COUNT];
 static const uint8_t checks[] = {ZDT_OPTIONS, ZDT_BOTH_FLAGS, ZDT_HEARTBEAT, ZDT_POSITION};
+
+/* 单轮定圈仅用于架空测试。预检、单播相对位置、连续回读均由 bus 任务执行。 */
+static const uint8_t spin_checks[] = {ZDT_OPTIONS, ZDT_BOTH_FLAGS, ZDT_HEARTBEAT, ZDT_SPEED, ZDT_POSITION};
+static struct {
+    ZdtReply origin;
+    uint16_t ppr;
+    uint32_t limit_ms, progress_ms, last_query;
+    int32_t last;
+    uint8_t quiet;
+    bool stopped;
+} spin;
 
 static int32_t signed_reply(const ZdtReply *r)
 {
@@ -132,10 +165,29 @@ static void event(MotorEventKind kind, const ZdtReply *reply)
     /* Only this task advances head. Publish after populating every field. */
     memset(e, 0, sizeof(*e));
     e->kind = kind;
+    if (kind == MOTOR_STOP_TIMEOUT) {
+        e->reply.address=settle.failed_id ? settle.failed_id : axis_id[settle.samples % WHEEL_COUNT];
+        e->reply.command=settle.failed_code ? settle.failed_code :
+            (settle.samples < STOP_SPEED_SAMPLES ? ZDT_SPEED : ZDT_POSITION);
+    }
     if (kind == MOTOR_ARM) e->arm = *ArmLink_Report();
+    if (kind == MOTOR_SPIN_BEGIN || kind == MOTOR_SPIN_END) {
+        e->spin_ppr = spin.ppr;
+        e->spin_turns = active.spin_turns;
+        e->rpm = active.spin_rpm;
+        e->direction = active.reverse ? '-' : '+';
+    }
     if (kind == MOTOR_TURN_DONE) {
         e->delta_md = navigation.report.delta_md;
         e->error_md = navigation.report.error_md;
+    }
+    if (kind == MOTOR_MOVE_DONE || kind == MOTOR_TRAVEL_LOCK || kind == MOTOR_TRAVEL_FREE) {
+        e->source = active.drive.source;
+        e->line_xy = active.drive.line_xy;
+        e->automatic = active.drive.travel.yaw_limit != 0;
+        e->wheel_delta_mm = navigation.report.wheel_delta_mm;
+        e->wheel_cross_mm = navigation.report.wheel_cross_mm;
+        e->rpm = active.drive.position_rpm;
     }
     if (kind == MOTOR_MOVE_DONE) {
         ChassisVector v = active.drive.target;
@@ -145,18 +197,21 @@ static void event(MotorEventKind kind, const ZdtReply *reply)
         e->ratio_milli = (int32_t)(active.drive.travel.geometry.motor_per_wheel * 1000.0f + 0.5f);
         e->strafe_pct = (uint16_t)(active.drive.strafe_scale * 100.0f + 0.5f);
         e->cross_mm = navigation.report.cross_mm;
+        e->max_cross_mm = navigation.report.max_cross_mm;
         e->peak_md = navigation.report.peak_md;
         e->delta_md = navigation.report.delta_md;
         e->error_md = navigation.report.error_md;
     }
     if (kind == MOTOR_TRAVEL_FREE || kind == MOTOR_TRAVEL_LOCK) {
+        e->max_cross_mm = active.drive.line_xy ? navigation.report.max_cross_mm : -1;
+        e->cross_mm = navigation.report.sampled_cross_mm;
         ChassisVector v = active.drive.target;
         e->direction = v.x > 0 ? 'f' : v.x < 0 ? 'b' : v.y > 0 ? 'l' : 'r';
         e->rpm = active.drive.position_rpm;
         e->delta_md = navigation.report.delta_md;
         e->peak_md = navigation.report.peak_md;
     }
-    if (kind != MOTOR_REPLY && reply == &reader.reply) {
+    if (kind != MOTOR_REPLY && kind != MOTOR_SPIN_END && reply == &reader.reply) {
         e->rx_len = reader.used;
         memcpy(e->rx, reader.rx, reader.used);
     }
@@ -223,6 +278,10 @@ static bool submit(Request r)
     if (accepted) {
         occupied = true;
         pending = r;
+        if (r.job == DRIVE) {
+            navigation.distance_valid = false;
+            navigation.observer_mount = 0;
+        }
         if (r.job == DRIVE && r.drive.waypoint) {
             track_stop = false;
             track_target = r.drive.target;
@@ -231,7 +290,7 @@ static bool submit(Request r)
             memset(odom_counts, 0, sizeof(odom_counts));
             memset(&odometry, 0, sizeof(odometry));
         }
-        manual_armed = (r.job == DRIVE && r.drive.manual) ||
+        manual_armed = r.job == SPIN || (r.job == DRIVE && r.drive.manual) ||
                        (r.job == ARM_JOB && Arm_IsMotion(&r.arm));
         manual_last_keep = r.at;
     }
@@ -265,6 +324,14 @@ bool MotorBus_CheckStopped(uint32_t now)
     return submit(r);
 }
 
+/* 只用于定距已完成连续零速和最终位置读回之后。 */
+bool MotorBus_ConfirmDistanceStop(uint32_t now)
+{
+    Request r = {.job = STILL, .confirm_distance = true};
+    r.at = now;
+    return submit(r);
+}
+
 bool MotorBus_Scan(uint32_t now)
 {
     Request r = {.job = IDLE};
@@ -283,6 +350,19 @@ bool MotorBus_Jog(uint8_t id, bool reverse, uint16_t pulses, uint32_t now)
     r.id = id;
     r.reverse = reverse;
     r.jog_pulses = pulses;
+    return submit(r);
+}
+
+bool MotorBus_Spin(uint8_t id, bool reverse, uint8_t turns, uint16_t rpm, uint32_t now)
+{
+    Request r = {.job = SPIN};
+    if (!id || id > WHEEL_COUNT || axis_id[id-1U] != id || !turns || turns > 20U ||
+        rpm < 10U || rpm > BENCH_MANUAL_MAX_RPM) return false;
+    r.at = now;
+    r.id = id;
+    r.reverse = reverse;
+    r.spin_turns = turns;
+    r.spin_rpm = rpm;
     return submit(r);
 }
 
@@ -357,8 +437,22 @@ bool MotorBus_TrackFinal(uint32_t now)
     return submit(r);
 }
 
+/* 只读惯性记录与定位控制分开。定距结束或中止时冻结末次采样。 */
+static void finish_observation(void)
+{
+    if (navigation.observer_mount && !navigation.observer_status) {
+        XYResult sample = Attitude_ObservedXY(true, Board_Millis(), navigation.observer_mount, 0.0f);
+        Runtime_Lock();
+        navigation.observer_status = sample.status;
+        navigation.observer_x = sample.x;
+        navigation.observer_y = sample.y;
+        Runtime_Unlock();
+    }
+}
+
 static void finish(void)
 {
+    finish_observation();
     Runtime_Lock();
     navigation.mode = NAV_IDLE;
     Runtime_Unlock();
@@ -378,6 +472,7 @@ static void start_stop(void)
     unsigned i;
     bool arm = active.job == ARM_JOB;
     if (active.job == STOPPING) return;
+    finish_observation();
     /* Abort a moving arm first. An idle emergency stop covers all axes.
      * Preserve the established four-frame stop for chassis transactions. */
     stop_count = 0;
@@ -392,6 +487,10 @@ static void start_stop(void)
     for (i=0; i<((arm || active.job == IDLE) ? AXIS_COUNT : WHEEL_COUNT); ++i)
         if (axis_id[i] && (!arm || axis_id[i] != active.id))
             stop_ids[stop_count++] = axis_id[i];
+    if (active.job == SPIN) {
+        stop_count = 1;
+        stop_ids[0] = active.id;
+    }
     stop_batch = !arm && stop_count == WHEEL_COUNT;
     Runtime_Lock();
     manual_armed = false;
@@ -439,7 +538,7 @@ static bool check_safe(const ZdtReply *reply)
     }
 }
 
-static void read_done(void)
+static void read_done(uint32_t now)
 {
     const ZdtReply *r = &reader.reply;
     bool ok = reader.state == ZDT_READY;
@@ -471,9 +570,32 @@ static void read_done(void)
                     finish();
                 }
             }
+        } else if (active.confirm_distance && ok &&
+                   (stationary.read_position || (r->command == ZDT_SPEED && r->magnitude))) {
+            unsigned wheel = cursor/2U;
+            bool stable = false;
+            if (stationary.read_position && r->command == ZDT_POSITION) {
+                int32_t change = (int32_t)((uint32_t)signed_reply(r) - (uint32_t)enc_last[wheel]);
+                stable = change >= -STOP_POSITION_NOISE_COUNTS && change <= STOP_POSITION_NOISE_COUNTS;
+            }
+            stationary.read_position = r->command == ZDT_SPEED && r->magnitude == 1U;
+            if (stable) {
+                if (++cursor == 2U * WHEEL_COUNT) {
+                    working.ok = true;
+                    finish();
+                }
+            } else if (now-active.at < STOP_RECHECK_WINDOW_MS) {
+                /* 单个 ±1 RPM 可能是测速量化。用 100 ms 后的位置确认轮子没继续转。 */
+                stationary.wait_since = now;
+                stationary.wait_ms = stationary.read_position ? STOP_POSITION_DELAY_MS : 50U;
+            } else {
+                event(MOTOR_CHECK_FAILED, r);
+                start_stop();
+            }
         } else if (!ok || !check_safe(r)) {
             event(ok ? MOTOR_CHECK_FAILED : error, r);
-            finish();
+            if (active.confirm_distance) start_stop();
+            else finish();
         } else if (++cursor == 2U * WHEEL_COUNT && !final) {
             working.ok = true;
             finish();
@@ -484,6 +606,14 @@ static void read_done(void)
         else event(ok ? MOTOR_CHECK_FAILED : error,r);
         finish();
     } else {
+        if (active.job == SPIN) {
+            if (r->command == ZDT_OPTIONS && cfg_data[4] != ((r->magnitude & 1U) ? 0x32U : 0x19U)) {
+                event(MOTOR_SPIN_CONFIG,NULL);
+                finish();
+                return;
+            }
+            if (r->command == ZDT_POSITION) spin.origin = *r;
+        }
         if (active.job == DRIVE && r->command == ZDT_POSITION) {
             unsigned w = cursor / 4U;
             if (w < WHEEL_COUNT) {
@@ -523,6 +653,17 @@ static void config_step(uint32_t now)
         if (now-cfg_start<60U && cfg_data[0]==active.id &&
             zdt_parse_emm_config(cfg_data,cfg_used,&cfg)) {
             ZdtReply r = {0};
+            if (active.job == SPIN) {
+                cfg_wait = false;
+                if (cfg.microsteps != 16U || cfg.response != 1U || cfg_data[5] > 5U) {
+                    event(MOTOR_SPIN_CONFIG,NULL);
+                    finish();
+                } else {
+                    spin.ppr = (cfg_data[4] == 0x32U ? 400U : 200U) * cfg.microsteps;
+                    ++cursor;
+                }
+                return;
+            }
             r.address = active.id;
             r.command = 0x42U;
             r.magnitude = ((uint32_t)cfg.microsteps<<8) | cfg.response;
@@ -539,7 +680,7 @@ static void config_step(uint32_t now)
  * The AA response can carry the subcommand. Reject faults or foreign traffic. */
 static bool receipt(uint8_t byte, uint32_t now)
 {
-    uint8_t expected = active.job == JOG ? active.id : axis_id[0];
+    uint8_t expected = (active.job == JOG || active.job == SPIN) ? active.id : axis_id[0];
     uint8_t code = active.job == DRIVE && !active.drive.pulses ? 0xF6U : 0xFDU;
     if (!ack_count) ack_ms = now;
     ack[ack_count++] = byte;
@@ -557,7 +698,7 @@ static bool receipt(uint8_t byte, uint32_t now)
  * either decoder. A late readback must never be treated as a motion ACK. */
 static bool motor_reply(uint8_t byte, uint32_t now)
 {
-    if (active.job == DRIVE && active.drive.telemetry) {
+    if (active.job == SPIN || (active.job == DRIVE && active.drive.telemetry)) {
         if (telemetry_remaining && now-telemetry_last_byte>=5U) telemetry_remaining = 0U;
         if (telemetry_remaining) {
             zdt_feed(&reader,byte,now);
@@ -577,23 +718,48 @@ static bool motor_reply(uint8_t byte, uint32_t now)
     return receipt(byte,now);
 }
 
+static void restart_stop_check(void)
+{
+    settle.failed_id=axis_id[settle.samples % WHEEL_COUNT];
+    settle.failed_code=settle.samples < STOP_SPEED_SAMPLES ? ZDT_SPEED : ZDT_POSITION;
+    settle.samples=0;
+}
+
 static void record_telemetry(const ZdtReply *r, uint32_t now)
 {
     unsigned w;
     event(MOTOR_WHEEL, r);
-    if (active.job != DRIVE || (!active.drive.distance_mm && !active.drive.waypoint) ||
+    if (settle.active && active.job == DRIVE && active.drive.distance_mm) {
+        if (settle.samples >= STOP_ALL_SAMPLES ||
+            axis_id[settle.samples % WHEEL_COUNT] != r->address) return;
+        if (settle.samples < STOP_SPEED_SAMPLES) {
+            if (r->command != ZDT_SPEED) return;
+            if (r->magnitude) restart_stop_check();
+            else ++settle.samples;
+            return;
+        }
+        if (r->command != ZDT_POSITION) return;
+        ++settle.samples;
+    }
+    if (active.job != DRIVE || (!active.drive.distance_mm && !active.drive.waypoint && !active.drive.line_xy) ||
         r->command != ZDT_POSITION) return;
     for (w = 0U; w < WHEEL_COUNT; ++w) {
         if (axis_id[w] == r->address) {
             int32_t pos = signed_reply(r);
             int32_t delta = (int32_t)((uint32_t)pos - (uint32_t)enc_last[w]);
             /* 每轮预计约 100 ms 更新一次。突跳一整圈或从未更新都不能当里程。 */
-            if ((active.drive.travel.yaw_limit || active.drive.waypoint) && (delta < -65536 || delta > 65536)) {
+            if ((settle.active || active.drive.travel.yaw_limit || active.drive.waypoint || active.drive.line_xy) &&
+                (delta < -65536 || delta > 65536)) {
                 event(MOTOR_ENCODER_LOST, NULL);
                 start_stop();
                 return;
             }
             if (active.drive.waypoint) track_position(w, delta);
+            if (active.drive.distance_mm || active.drive.line_xy) {
+                sample_interval[w] = now - encoder_at[w];
+                sample_delta[w] = delta;
+                cross_mask |= 1U << w;
+            }
             encoder_at[w] = now;
             if (delta > 8 || delta < -8) progress_at[w] = now;
             enc_delta[w] = (int32_t)((uint32_t)enc_delta[w] + (uint32_t)delta);
@@ -608,13 +774,19 @@ static void telemetry_step(uint32_t now, uint32_t remaining_ms)
     uint8_t tx[3], id, code;
     zdt_poll(&reader,now);
     if (reader.state == ZDT_READY) record_telemetry(&reader.reply, now);
+    else if (settle.active && (reader.state == ZDT_TIMEOUT || reader.state == ZDT_REJECTED))
+        restart_stop_check(); /* 丢包后重新建立连续静止证据 */
     if (active.job != DRIVE) return;
     if (reader.state != ZDT_WAITING) zdt_cancel(&reader);
     if (reader.state != ZDT_IDLE || draining || ack_count || now-last_io<4U ||
         now-telemetry_last_query<TELEMETRY_POLL_MS ||
         remaining_ms<TELEMETRY_REPLY_MS+2U) return;
 
-    if (active.drive.distance_mm || active.drive.waypoint) {
+    if (settle.active && active.drive.distance_mm) {
+        if (now-settle.since < 25U || settle.samples >= STOP_ALL_SAMPLES) return;
+        id = axis_id[settle.samples % WHEEL_COUNT];
+        code = settle.samples < STOP_SPEED_SAMPLES ? ZDT_SPEED : ZDT_POSITION;
+    } else if (active.drive.distance_mm || active.drive.waypoint) {
         id = axis_id[telemetry_slot % WHEEL_COUNT];
         code = ZDT_POSITION;
     } else {
@@ -626,6 +798,88 @@ static void telemetry_step(uint32_t now, uint32_t remaining_ms)
         telemetry_slot = (uint8_t)((telemetry_slot + 1U) % limit);
         telemetry_last_query = now;
     } else zdt_cancel(&reader);
+}
+
+static void spin_start(uint32_t now)
+{
+    ZdtFrame f;
+    if (cursor == 0U) {
+        memset(&spin, 0, sizeof(spin));
+        config_step(now);
+        return;
+    }
+    if (cursor <= sizeof(spin_checks)) {
+        read_start(active.id, spin_checks[cursor-1U], now);
+        return;
+    }
+    /* A single finite command also bounds travel if the motor link fails. */
+    if (!zdt_pack_emm_position(&f, active.id, active.reverse != 0, active.spin_rpm,
+                               100U, (uint32_t)spin.ppr * active.spin_turns, ZDT_RELATIVE_TO_CURRENT) ||
+        !transmit(f.data, f.length, now)) {
+        event(MOTOR_JOG_TX, NULL);
+        finish();
+        return;
+    }
+    sent = true;
+    sent_ms = spin.progress_ms = spin.last_query = now;
+    spin.limit_ms = 60000U * active.spin_turns / active.spin_rpm + 3000U;
+    spin.last = signed_reply(&spin.origin);
+    telemetry_remaining = 0;
+    cursor = 0;
+    event(MOTOR_SPIN_BEGIN, &spin.origin);
+}
+
+/* Only accept repeated stopped-speed / stable-position pairs. A receipt ACK
+ * alone is never a sample. Keep the actual delta, even on short travel. */
+static void spin_poll(uint32_t now)
+{
+    uint8_t tx[3];
+    const ZdtReply *r = &reader.reply;
+    zdt_poll(&reader, now);
+    if (now - sent_ms > spin.limit_ms || now - spin.progress_ms > 900U ||
+        reader.state == ZDT_TIMEOUT || reader.state == ZDT_REJECTED) {
+        event(MOTOR_SPIN_FAULT, NULL);
+        start_stop();
+        return;
+    }
+    if (reader.state == ZDT_READY) {
+        if (r->command == ZDT_SPEED) {
+            spin.stopped = r->magnitude == 0U;
+        } else {
+            int32_t pos = signed_reply(r);
+            int32_t change = (int32_t)((uint32_t)pos - (uint32_t)spin.last);
+            int32_t delta = (int32_t)((uint32_t)pos - (uint32_t)signed_reply(&spin.origin));
+            int32_t limit = (int32_t)active.spin_turns * 65536 + 16384;
+            if (change < -65536 || change > 65536 || delta < -limit || delta > limit ||
+                (active.reverse ? delta > 2048 : delta < -2048)) {
+                event(MOTOR_SPIN_FAULT, NULL);
+                start_stop();
+                return;
+            }
+            if (change < -32 || change > 32) spin.progress_ms = now;
+            if (spin.stopped && change >= -64 && change <= 64 && (delta < -2048 || delta > 2048))
+                ++spin.quiet;
+            else spin.quiet = 0;
+            spin.last = pos;
+            if (spin.quiet >= 3U) {
+                event(MOTOR_SPIN_END, r);
+                start_stop();
+                return;
+            }
+        }
+        event(MOTOR_WHEEL, r);
+        zdt_cancel(&reader);
+    }
+    if (reader.state != ZDT_IDLE || draining || ack_count || now-last_io<4U ||
+        now-spin.last_query<25U) return;
+    if (!zdt_begin(&reader, active.id, cursor ? ZDT_POSITION : ZDT_SPEED, now, 45U, tx) ||
+        !transmit(tx, sizeof(tx), now)) {
+        event(MOTOR_SPIN_FAULT, NULL);
+        start_stop();
+        return;
+    }
+    cursor ^= 1U;
+    spin.last_query = now;
 }
 
 static uint32_t refresh_period(const DriveRequest *req)
@@ -669,10 +923,31 @@ static bool lease_valid(uint32_t now)
     return valid;
 }
 
+/* 四轮轮询，按各轮最近两次反馈线性插值到本组最早的时刻。 */
+static void align_wheels(DriveCycle *cycle)
+{
+    unsigned w;
+    uint32_t age = 0;
+    cycle->complete_frame = false;
+    if (cycle->start) cross_mask = 0;
+    if (cross_mask != (1U << WHEEL_COUNT)-1U) return;
+    cross_mask = 0;
+    for (w=0; w<WHEEL_COUNT; ++w) {
+        uint32_t t = cycle->now - encoder_at[w];
+        if (t > age) age = t;
+    }
+    for (w=0; w<WHEEL_COUNT; ++w) {
+        uint32_t ahead = age - (cycle->now - encoder_at[w]);
+        if (!sample_interval[w] || ahead > sample_interval[w]) return;
+        cycle->ahead_counts[w] = (float)sample_delta[w] * (float)ahead / (float)sample_interval[w];
+    }
+    cycle->complete_frame = true;
+}
+
 static bool control_step(uint32_t now, bool emit, DriveOutput *output)
 {
     const DriveRequest *req = &active.drive;
-    DriveCycle cycle;
+    DriveCycle cycle = {.now=now};
     cycle.request = *req;
     if (req->waypoint) {
         Runtime_Lock();
@@ -680,10 +955,13 @@ static bool control_step(uint32_t now, bool emit, DriveOutput *output)
         Runtime_Unlock();
     }
     cycle.sample = Attitude_Heading();
+    if (req->source.mode != LOC_ENCODER)
+        cycle.inertial_valid = Attitude_MoveSample(now,&cycle.inertial_x,&cycle.inertial_y);
     memcpy(cycle.encoder_delta, enc_delta, sizeof(cycle.encoder_delta));
     cycle.start = !sent;
+    cycle.stopped_verified = settle.active && settle.samples == STOP_ALL_SAMPLES;
     cycle.emit = emit;
-    cycle.now = now;
+    align_wheels(&cycle);
     if (!Dispatch_Control(&cycle, output)) {
         event(MOTOR_CONTROL_TIMEOUT, NULL);
         start_stop();
@@ -697,6 +975,16 @@ static bool control_step(uint32_t now, bool emit, DriveOutput *output)
     }
     Runtime_Lock();
     navigation.report = output->report;
+    if (req->distance_mm && (output->status == DRIVE_OK || output->status == DRIVE_DONE ||
+        output->status == DRIVE_STOP_TIMEOUT)) {
+        navigation.distance_along_mm = output->report.wheel_delta_mm;
+        navigation.distance_cross_mm = output->report.wheel_cross_mm;
+        navigation.distance_reverse = req->target.x < 0.0f || req->target.y < 0.0f;
+        navigation.distance_valid = true;
+    }
+    navigation.line_xy = req->line_xy;
+    navigation.lateral = req->target.y != 0;
+    navigation.source = req->source;
     if (req->distance_mm) navigation.mode = NAV_MOVE;
     else if (req->lock_heading) navigation.mode = req->turn_deg ? NAV_TURN : NAV_LOCK;
     Runtime_Unlock();
@@ -704,6 +992,10 @@ static bool control_step(uint32_t now, bool emit, DriveOutput *output)
     case DRIVE_OK: return true;
     case DRIVE_DONE: event(req->distance_mm ? MOTOR_MOVE_DONE : MOTOR_TURN_DONE, NULL); break;
     case DRIVE_FAULT: event(heading_error(output->fault), NULL); break;
+    case DRIVE_XY_INVALID: event(MOTOR_XY_INVALID,NULL); break;
+    case DRIVE_XY_DISAGREE: event(MOTOR_XY_DISAGREE,NULL); break;
+    case DRIVE_XY_LIMIT: event(MOTOR_XY_LIMIT,NULL); break;
+    case DRIVE_STOP_TIMEOUT: event(MOTOR_STOP_TIMEOUT,NULL); break;
     default: event(MOTOR_INVALID_FRAME, NULL); break;
     }
     start_stop();
@@ -713,8 +1005,9 @@ static bool control_step(uint32_t now, bool emit, DriveOutput *output)
 static void drive_step(uint32_t now)
 {
     const DriveRequest *req = &active.drive;
-    unsigned count = (req->distance_mm || req->waypoint) ? 4U : (req->pulses ? 2U : 3U);
-    uint32_t period = refresh_period(req);
+    unsigned count = (req->distance_mm || req->waypoint || req->line_xy) ? 4U : (req->pulses ? 2U : 3U);
+    /* 停车期间让出总线给速度与位置回读，同时定期重发停车批次。 */
+    uint32_t period = settle.active ? 120U : refresh_period(req);
     uint32_t elapsed = now - last_frame;
     DriveOutput output;
     ZdtBatch batch;
@@ -725,9 +1018,10 @@ static void drive_step(uint32_t now)
     }
     if (sent) {
         unsigned w;
-        if (req->travel.yaw_limit || req->waypoint) {
+        if (!settle.active && (req->travel.yaw_limit || req->waypoint || req->line_xy)) {
             uint32_t enc_limit = bus_tolerant ? 550U : 280U;
             uint32_t prog_limit = bus_tolerant ? 1400U : 850U;
+            if (req->line_xy && !req->distance_mm) enc_limit = 350U;
             for (w = 0; w < WHEEL_COUNT; ++w) {
                 if (now - encoder_at[w] > enc_limit || (!req->waypoint && now - progress_at[w] > prog_limit)) {
                     event(MOTOR_ENCODER_LOST, NULL);
@@ -766,10 +1060,23 @@ static void drive_step(uint32_t now)
         start_stop();
         return;
     }
+    if (!sent && req->distance_mm && req->source.mode==LOC_ENCODER &&
+        req->source.mount && !req->travel.yaw_limit) {
+        Attitude_BeginObservedXY();
+        Runtime_Lock();
+        navigation.observer_mount = req->source.mount;
+        navigation.observer_status = NULL;
+        Runtime_Unlock();
+    }
     if (!Axes_Pack(axis_id, output.axes, &batch) || !transmit(batch.data, batch.length, now)) {
         event(MOTOR_INVALID_FRAME, NULL);
         start_stop();
         return;
+    }
+    if (req->distance_mm && !settle.active && output.axes[0].mode == AX_STOP) {
+        settle.active = true;
+        settle.since = now;
+        settle.samples = 0;
     }
     if (!sent) {
         unsigned w;
@@ -825,6 +1132,8 @@ void MotorBus_Poll(uint32_t now)
     else if (pending.job != IDLE) {
         memset(&working, 0, sizeof(working));
         active = pending;
+        memset(&settle,0,sizeof(settle));
+        memset(&stationary,0,sizeof(stationary));
         new_arm = active.job == ARM_JOB;
         pending.job = IDLE;
         cursor = 0;
@@ -889,7 +1198,7 @@ void MotorBus_Poll(uint32_t now)
         working.track_sent = sent;
         start_stop();
     }
-    if (active.job == DRIVE && active.drive.manual) (void)lease_valid(now);
+    if (active.job == SPIN || (active.job == DRIVE && active.drive.manual)) (void)lease_valid(now);
     while (budget-- && Serial_Read(PORT_MOTOR,&b)) {
         last_io = now;
         guarded = true;
@@ -933,6 +1242,7 @@ void MotorBus_Poll(uint32_t now)
     }
     if (sent) {
         if (active.job == DRIVE) drive_step(now);
+        else if (active.job == SPIN) spin_poll(now);
         else if (now-sent_ms >= BENCH_POSITION_TIMEOUT_MS) start_stop();
         return;
     }
@@ -944,16 +1254,20 @@ void MotorBus_Poll(uint32_t now)
     if (cfg_wait) { config_step(now); return; }
     zdt_poll(&reader,now);
     if (reader.state == ZDT_WAITING) return;
-    if (reader.state != ZDT_IDLE) { read_done(); return; }
+    if (reader.state != ZDT_IDLE) { read_done(now); return; }
     if (draining || (guarded && now-last_io < 5U)) {
         if (active.job == QUERY) { event(MOTOR_BUSY,NULL); finish(); }
         return;
     }
     if (active.job == QUERY) read_start(active.id,active.code,now);
     else if (active.job == CONFIG) config_step(now);
+    else if (active.job == SPIN) spin_start(now);
     else if (active.job == DRIVE) drive_step(now);
     else if (active.job == STILL) {
-        if (cursor >= 2U*WHEEL_COUNT)
+        if (now-stationary.wait_since < stationary.wait_ms) return;
+        if (stationary.read_position)
+            read_start(axis_id[cursor/2U], ZDT_POSITION, now);
+        else if (cursor >= 2U*WHEEL_COUNT)
             read_start(axis_id[cursor - 2U*WHEEL_COUNT], ZDT_POSITION, now);
         else read_start(axis_id[cursor/2U], stationary_checks[cursor%2U], now);
     }

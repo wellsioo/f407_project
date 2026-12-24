@@ -1,16 +1,20 @@
 <launch>
+  <arg name="config" default="$(find-pkg-share gx_control)/control.yaml"/>
   <arg name="radar" default="/dev/not-configured-radar"/>
   <arg name="mcu" default="disabled"/>
   <arg name="zone" default="1"/>
   <arg name="calibrated" default="false"/>
   <arg name="advisory" default="false"/>
+  <arg name="execute" default="false"/>
+  <arg name="drive_check" default="false"/>
   <arg name="ref_deg" default="0.0"/>
   <arg name="dx_mm" default="0.0"/>
   <arg name="dy_mm" default="0.0"/>
   <arg name="clearance_mm" default="260.0"/>
   <node pkg="gx_control" exec="field" output="screen">
-    <param from="$(find-pkg-share gx_control)/control.yaml"/>
-    <param name="execute" value="false"/>
+    <param from="$(var config)"/>
+    <param name="execute" value="$(var execute)"/>
+    <param name="drive_check" value="$(var drive_check)"/>
     <param name="radar" value="$(var radar)"/>
     <param name="mcu" value="$(var mcu)"/>
     <param name="zone" value="$(var zone)"/>

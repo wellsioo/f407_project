@@ -414,6 +414,11 @@
               <FilePath>./App/fixed_start.c</FilePath>
             </File>
             <File>
+              <FileName>arm_fold.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>./App/arm_fold.c</FilePath>
+            </File>
+            <File>
               <FileName>key_check.c</FileName>
               <FileType>1</FileType>
               <FilePath>./App/key_check.c</FilePath>
@@ -427,6 +432,11 @@
               <FileName>fixed_start.h</FileName>
               <FileType>5</FileType>
               <FilePath>./App/fixed_start.h</FilePath>
+            </File>
+            <File>
+              <FileName>arm_fold.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>./App/arm_fold.h</FilePath>
             </File>
             <File>
               <FileName>key_check.h</FileName>
@@ -887,6 +897,16 @@
               <FileName>chassis.c</FileName>
               <FileType>1</FileType>
               <FilePath>./Control/chassis.c</FilePath>
+            </File>
+            <File>
+              <FileName>imu_xy.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>./Control/imu_xy.c</FilePath>
+            </File>
+            <File>
+              <FileName>imu_xy.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>./Control/imu_xy.h</FilePath>
             </File>
             <File>
               <FileName>chassis.h</FileName>

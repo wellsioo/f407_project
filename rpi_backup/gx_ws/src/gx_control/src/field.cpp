@@ -47,7 +47,7 @@ struct Field : rclcpp::Node {
     // 硬件链路与网页服务
     using Vision = std_msgs::msg::UInt8MultiArray;
     Executor exec;
-    bool execute=false;
+    bool execute=false, drive_check=false;
     rclcpp::Publisher<Text>::SharedPtr report;
     rclcpp::Subscription<Vision>::SharedPtr vision;
     rclcpp::Subscription<Text>::SharedPtr halt;
@@ -121,6 +121,9 @@ struct Field : rclcpp::Node {
         statePub = create_publisher<Text>("field/state", 1);
 
         execute=declare_parameter<bool>("execute",false);
+        drive_check=declare_parameter<bool>("drive_check",false);
+        if (drive_check && (execute || advisory || !calibrated || adapter=="disabled"))
+            throw std::runtime_error("drive_check requires calibration, MCU and exclusive mode");
         if (execute) {
             if (!calibrated || advisory || adapter=="disabled" ||
                 !std::isfinite(radius+dx+dy+angle))
@@ -143,7 +146,7 @@ struct Field : rclcpp::Node {
                 if (exec.locked || !fresh() || once || !mapped || !valid()) return;
                 auto ms=int64_t(tick()*1000);
                 if (exec.job.state()=="idle") {
-                    if ((exec.flags&15)==3 && tick()-exec.feedback<.18 && !exec.arm_id)
+                    if ((exec.flags&31)==3 && tick()-exec.feedback<.18 && !exec.arm_id)
                         exec.job.start(task_code(m->data),ms);
                 }
                 else if (!exec.issued) exec.job.observe(m->data,ms);
@@ -151,7 +154,7 @@ struct Field : rclcpp::Node {
         }
         // ROS map 使用米，场地使用毫米，两个坐标系的 Y 轴方向相反。
         goalSub = create_subscription<Pose>("goal_pose", 1, [this](Pose::ConstSharedPtr p) {
-            if (execute) return;
+            if (execute || drive_check) return;
             auto v = p->pose.position;
             if (p->header.frame_id == "map" && v.x >= 0 && v.x <= 2.4 && v.y <= 0 &&
                 v.y >= -2.4) {
@@ -459,7 +462,7 @@ struct Field : rclcpp::Node {
                 }
                 if (mcu.fd >= 0)
                     mcu.read_some([this](uint8_t v) {
-                        if(execute) exec.receive(v,tick());
+                        if (execute || drive_check) exec.receive(v,tick());
                         fp.feed(v, [this](P p, bool ok) {
                             car = p;
                             located = ok;
@@ -468,8 +471,14 @@ struct Field : rclcpp::Node {
                                 posePub->publish(pose(p));
                         });
                     });
-                if (mcu.fd >= 0)
-                    link = valid() ? "位姿在线" : "等定位";
+                if (mcu.fd >= 0) {
+                    if (fp.last < 0)
+                        link = "串口已打开，等待 FP1";
+                    else if (tick() - poseTime >= .30)
+                        link = "FP1 接收超时";
+                    else
+                        link = located ? "位姿在线" : "FP1 在线，等待有效位姿";
+                }
             } catch (const std::exception &e) {
                 link = e.what();
                 located = false;
@@ -526,6 +535,25 @@ struct Field : rclcpp::Node {
             msg.data=exec.status();
             report->publish(msg);
         }
+        if (drive_check) {
+            auto b=exec.packet();
+            if (goal) {
+                if (!drive_check_available() || line.size()<2) {
+                    goal.reset();
+                    why="底盘测试已停车，定位、雷达、路径或主控许可失效";
+                } else if (dist(car,*goal)<=12) {
+                    goal.reset();
+                    why="已到目标附近，正在停车";
+                } else {
+                    b=exec.packet(3,std::lround(line[1].x),std::lround(line[1].y),exec.check_heading,true);
+                    why="底盘测试 · 固定初始朝向";
+                }
+            }
+            if (mcu.fd >= 0) {
+                try { mcu.send(b); }
+                catch (...) { goal.reset(); located=false; mcu.reset(); }
+            }
+        }
         if (advisory && mcu.fd >= 0) {
             bool ok = fresh() && valid() && mapped && line.size() > 1 && dist(car, *goal) > 40;
             try {
@@ -538,6 +566,12 @@ struct Field : rclcpp::Node {
         Text t;
         t.data = json(false);
         statePub->publish(t);
+    }
+
+    bool drive_check_available() const {
+        const double t=tick();
+        return mcu.fd>=0 && exec.drive_check_ready(t) && valid() && fresh() &&
+               mapped && !once && t-latest<.35 && t-poseTime<.15;
     }
 
     /**
@@ -554,6 +588,7 @@ struct Field : rclcpp::Node {
         };
         o << "{\"msg\":" << quote(status) << ",\"ports\":[" << quote(port)
           << "],\"port\":" << quote(port) << ",\"link\":" << quote(link)
+          << ",\"drive_check\":" << (drive_check ? "true" : "false")
           << ",\"why\":" << quote(why) << ",\"fw\":" << quote(firmware)
           << ",\"fresh\":" << (fresh() ? "true" : "false") << ",\"rounds\":" << rounds
           << ",\"bad\":" << loss + decoder.bad << ",\"hz\":" << rate << ",\"radius\":" << radius
@@ -622,6 +657,8 @@ struct Field : rclcpp::Node {
                 double x = stod(v[1].str()), y = stod(v[2].str());
                 if (x > 2400 || y > 2400)
                     return {};
+                if (drive_check && (!drive_check_available() || (exec.flags & 8) ||
+                                    plan(car,{x,y},points,radius).empty())) return {};
                 goal = P{x, y};
             }
             line.clear();
@@ -633,8 +670,10 @@ struct Field : rclcpp::Node {
                     if (b !=
                         "[" + quote(port) + "," + std::to_string(z) + "," + quote(mode) + "]")
                         continue;
-                    if (mode == "stop")
+                    if (mode == "stop") {
+                        if (drive_check) goal.reset();
                         stop("已停止");
+                    }
                     else if (lidar.fd >= 0 || (calibrated && z != zone))
                         return {};
                     else

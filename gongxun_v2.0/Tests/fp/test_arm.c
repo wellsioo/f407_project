@@ -59,7 +59,7 @@ bool MotorBus_Arm(const ArmRequest *r, uint32_t now)
         if (profile == BAD_ID) a->id = 7;
     } else {
         assert(r->action == ARM_TARGET);
-        assert(output[PWM_CN13] == cfg.scan_out_us);
+        assert(output[PWM_CN2] == cfg.scan_out_us);
         if (i == ARM_ROTATE || i == ARM_REACH)
             assert(position[ARM_LIFT] == cfg.safe_lift);
         if (i == ARM_ROTATE) assert(position[ARM_REACH] == cfg.folded_reach);
@@ -99,7 +99,7 @@ void Servo_Configure(PwmPort port, uint16_t lower, uint16_t upper)
 }
 bool Servo_Hold(PwmPort port, uint16_t us)
 {
-    unsigned role = port == PWM_CN13 ? SCANNER : port == PWM_CN2 ? CLAW : TRAY;
+    unsigned role = port == PWM_CN2 ? SCANNER : port == PWM_CN13 ? CLAW : TRAY;
     assert(!pending && reads == 3 && port != PWM_U17);
     assert(tick - held >= wait_ms);
     assert(low[port] && low[port] <= us && us <= high[port]);
@@ -151,7 +151,7 @@ static void prepare(void)
     assert(FpArm_Prepare(&cfg, tick));
     assert(!FpArm_Start(1, 1, 1, 0, tick));
     drain(NULL);
-    assert(reads == 3 && !moves && writes == 1 && output[PWM_CN13] == cfg.scan_out_us);
+    assert(reads == 3 && !moves && writes == 1 && output[PWM_CN2] == cfg.scan_out_us);
 }
 
 static void pose_matches(ToolPose actual, unsigned id)
@@ -187,18 +187,18 @@ static void transfers(void)
                 pose_matches(pick, op == 1 || op == 3 ? field : tray);
                 pose_matches(drop, op == 1 || op == 3 ? tray : field);
                 assert(position[ARM_LIFT] == cfg.safe_lift && position[ARM_REACH] == cfg.folded_reach);
-                assert(output[PWM_CN2] == cfg.open_us && output[PWM_CN13] == cfg.scan_out_us);
+                assert(output[PWM_CN13] == cfg.open_us && output[PWM_CN2] == cfg.scan_out_us);
             }
             if (op == 2) continue;
             assert(FpArm_Start(6, lap, 0, 0, tick));
             drain(NULL);
             assert(position[ARM_ROTATE] == cfg.folded_rotate);
-            assert(output[PWM_CN13] == cfg.scan_out_us);
+            assert(output[PWM_CN2] == cfg.scan_out_us);
         }
     }
     assert(keeps && FpArm_RetractRadar(tick));
     drain(NULL);
-    assert(output[PWM_CN13] == cfg.scan_in_us);
+    assert(output[PWM_CN2] == cfg.scan_in_us);
     assert(!FpArm_Start(1, 1, 1, 0, tick));
 }
 
@@ -243,7 +243,7 @@ static void faults(void)
     FpArm_Cancel();
     assert(!FpArm_Busy() && !pending && aborts == 1 && moves == 1);
     assert(!strcmp(FpArm_Error(), "canceled") && !FpArm_Start(1, 1, 1, 0, tick));
-    assert(output[PWM_CN13] == cfg.scan_out_us && output[PWM_CN2] == cfg.open_us);
+    assert(output[PWM_CN2] == cfg.scan_out_us && output[PWM_CN13] == cfg.open_us);
 }
 
 int main(void)

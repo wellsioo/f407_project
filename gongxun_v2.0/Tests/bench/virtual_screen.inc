@@ -1,10 +1,13 @@
 /* 虚拟 page0 文本控件，只走真实 UART 中断。测试时内存代替屏幕。 */
 #include "scoreboard.h"
 
-static char screen_text[10][16];
+static char screen_text[10][24];
 static unsigned refresh_count;
 static unsigned code_writes;
 static bool bad_screen;
+static bool stock_screen, reject_stock_draw;
+static unsigned stock_command_count, stock_full_draws;
+static char stock_rows[2][9], stock_counts[2][5];
 
 static void virtual_screen(Port port)
 {
@@ -18,19 +21,45 @@ static void virtual_screen(Port port)
         *terminator = 0;
         if (!strcmp(p, "page 0")) {
             memset(screen_text, 0, sizeof(screen_text));
+            if (stock_screen) strcpy(screen_text[0], "123+456+156+456");
         } else if (!strcmp(p, "sendme")) {
             static const uint8_t answer[] = {0x66, 0x00, 0xff, 0xff, 0xff};
             peripheral_reply(port, length, answer, sizeof(answer));
         } else if (sscanf(p, "get t%u.txt", &id) == 1) {
-            char frame[16];
+            char frame[32];
             assert(id < 7U && id != 5U);
             int n = snprintf(frame, sizeof(frame), "\x70%s\xFF\xFF\xFF",
                              bad_screen ? "999" : screen_text[id]);
             peripheral_reply(port, length, frame, (size_t)n);
             if (id == 6U) ++refresh_count;
+        } else if (stock_screen &&
+                   (!strcmp(p, "bkcmd=3") || !strcmp(p, "vis t0,0") || !strcmp(p, "cls 0") ||
+                    !strncmp(p, "xstr ", 5))) {
+            const char *ack = "\x01\xFF\xFF\xFF";
+            if (!strcmp(p, "cls 0")) {
+                ++stock_full_draws;
+                memset(stock_rows, 0, sizeof(stock_rows));
+            }
+            if (!strncmp(p, "xstr ", 5)) {
+                ++stock_command_count;
+                if (!strncmp(p, "xstr 12,0,", 10))
+                    assert(sscanf(strchr(p, '"'), "\"%7[0-9+]\"", stock_rows[0]) == 1);
+                else if (!strncmp(p, "xstr 286,0,", 11))
+                    strcat(stock_rows[0], "+");
+                else if (!strncmp(p, "xstr 0,100,", 11))
+                    assert(sscanf(strchr(p, '"'), "\"%7[0-9+]\"", stock_rows[1]) == 1);
+                else {
+                    const char *label = strchr(p, '"')+1;
+                    unsigned slot = !strncmp(p,"xstr 0,200,",11) ? 0U : 1U;
+                    assert(!memcmp(label, slot ? "\xB7\xC5 " : "\xD7\xA5 ", 3));
+                    assert(sscanf(label+3, "%2[0-9]", stock_counts[slot]) == 1);
+                }
+                if (reject_stock_draw) ack = "\x1A\xFF\xFF\xFF";
+            }
+            peripheral_reply(port, length, ack, 4);
         } else {
-            char value[16];
-            assert(sscanf(p, "t%u.txt=\"%15[0-9A-Za-z_ :-]\"", &id, value) == 2 &&
+            char value[24];
+            assert(sscanf(p, "t%u.txt=\"%23[0-9A-Za-z_ :+|-]\"", &id, value) == 2 &&
                    id < 10U && id != 5U && id != 7U && id != 8U);
             strcpy(screen_text[id], value);
             if (id != 1U && id != 6U && id != 9U) ++code_writes;
@@ -38,6 +67,50 @@ static void virtual_screen(Port port)
         }
         p = terminator + 3;
     }
+}
+
+static void check_stock_screen(void)
+{
+    unsigned i, paints;
+    RaceConfig cfg;
+    RaceConfig_Default(&cfg);
+    cfg.screen_baud = 9600;
+    stock_screen = true;
+    assert(Screen_Start(&cfg, "256+123+526+231", 12, 10, true, tick));
+    for (i = 0; i < 300 && Screen_State() == SCREEN_WAIT; ++i) {
+        virtual_screen(PORT_SCREEN);
+        Screen_Poll(++tick);
+    }
+    assert(Screen_State() == SCREEN_VERIFIED && Screen_StockLayout());
+    assert(!strcmp(stock_rows[0], "256+123+") && !strcmp(stock_rows[1], "526+231"));
+    assert(!strcmp(screen_text[0], "256+123+526+231|12|10"));
+    assert(!strcmp(stock_counts[0], "12") && !strcmp(stock_counts[1], "10"));
+    paints = stock_full_draws;
+    assert(Screen_Start(&cfg, "256+123+526+231", 12, 11, false, tick));
+    for (i = 0; i < 300 && Screen_State() == SCREEN_WAIT; ++i) {
+        virtual_screen(PORT_SCREEN);
+        Screen_Poll(++tick);
+    }
+    assert(Screen_State() == SCREEN_VERIFIED && stock_full_draws == paints);
+    assert(!strcmp(stock_counts[1], "11"));
+    assert(Screen_Start(&cfg, NULL, 0, 0, true, tick));
+    for (i = 0; i < 300 && Screen_State() == SCREEN_WAIT; ++i) {
+        virtual_screen(PORT_SCREEN);
+        Screen_Poll(++tick);
+    }
+    assert(Screen_State() == SCREEN_VERIFIED && !stock_rows[0][0] && !stock_rows[1][0]);
+    assert(!strcmp(stock_counts[0], "0") && !strcmp(stock_counts[1], "0"));
+    reject_stock_draw = true;
+    assert(Screen_Start(&cfg, "256+123+526+231", 0, 0, false, tick));
+    for (i = 0; i < 300 && Screen_State() == SCREEN_WAIT; ++i) {
+        virtual_screen(PORT_SCREEN);
+        Screen_Poll(++tick);
+    }
+    assert(Screen_State() == SCREEN_FAULT && !strcmp(Screen_Error(), "screen_protocol"));
+    assert(stock_command_count >= 9);
+    reject_stock_draw = stock_screen = false;
+    Screen_Cancel();
+    puts("PASS TestPlay: four groups, three plus signs, counts only, clear, and failed drawing");
 }
 
 /* 逐字节通过真实 IRQ 注入。屏可不回赋值 ACK，只有最后一个 FF 到达才算读完。 */
@@ -154,5 +227,6 @@ static void check_screen(void)
     Screen_Cancel();
     command("qr 9600\n","QR U12");
     assert(!Serial_CanWrite(PORT_QR));
+    check_stock_screen();
     puts("PASS scoreboard: UART4/USART2, split frames, wrong page/text, UART error, ACK-only timeout, RX-only restore");
 }

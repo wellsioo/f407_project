@@ -15,9 +15,17 @@ namespace Gongxun.Host
         public static void Run(string folder)
         {
             var p = new RaceProfile();
-            Expect(p.Fields.Count == 129 && p.Groups.Length == 14, "resource");
-            Expect(p["servo[0].port"].Value == 1 && p["servo[1].port"].Value == 3 &&
-                   p["servo[2].port"].Value == 2, "PB4 claw, PB5 radar, PB6 tray");
+            Expect(p.Fields.Count == 133 && p.Groups.Length == 14, "resource");
+            Expect(p["servo[0].port"].Value == 2 && p["servo[1].port"].Value == 3 &&
+                   p["servo[2].port"].Value == 1, "PB4 radar, PB5 claw, PB6 tray");
+            var oldServoMapping = new RaceProfile();
+            oldServoMapping["servo[0].port"].Value = 1;
+            oldServoMapping["servo[2].port"].Value = 2;
+            oldServoMapping["open_us"].Value = 1270;
+            Expect(oldServoMapping.WiringMismatch, "old claw and radar wiring is rejected");
+            oldServoMapping.RestorePorts();
+            Expect(!oldServoMapping.WiringMismatch && oldServoMapping["open_us"].Value == 1270,
+                "restore only the ports without changing claw calibration");
             var old = new RaceProfile();
             old["servo[0].port"].Value = 4;
             old["servo[1].port"].Value = 2;
@@ -53,7 +61,7 @@ namespace Gongxun.Host
             Expect(p.Hash == original && p.Measured.Contains("三轴软限位") && !p.Invalid.Any(), "file round trip");
             /* 兼容旧 124 字段 .gx2 档案（保留默认容错与联调字段）。 */
             string legacyFile = Path.Combine(folder, "legacy.gx2");
-            foreach (int n in new[] {124,128}) {
+            foreach (int n in new[] {124,128,129}) {
                 var legacy = new List<string> { "# gongxun_v2", "# hash=" + p.HashPrefix(n) };
                 legacy.AddRange(p.Fields.Take(n).Select(f => f.Key + "=" + f.Value));
                 File.WriteAllLines(legacyFile, legacy);
@@ -68,6 +76,8 @@ namespace Gongxun.Host
             Expect(p.EditDisplay(p["track_um"], "216.258") && p["track_um"].Value == 216258, "convert mm");
             Expect(!p.EditDisplay(p["ratio_milli"], "1.0001"), "refuse excess precision");
             Expect(p.EditDisplay(p["kp100"], "1.23") && p["kp100"].Value == 123, "gain units");
+            Expect(p.EditDisplay(p["ki100"], "0.15") && p["ki100"].Value == 15 &&
+                p.EditDisplay(p["turn_ki100"], "0.05") && p["turn_ki100"].Value==5, "integral units");
             p.Load(file);
             File.AppendAllText(file, "zone=2\n");
             bool refused = false;
@@ -286,13 +296,43 @@ namespace Gongxun.Host
             Expect(p.BenchSynced && !p.Synced && p.CanPulse(0), "bench cannot arm competition");
             p.Edit(p["open_us"], "1230");
             Expect(!p.BenchSynced && p.CanPulse(0), "teaching endpoint keeps same envelope");
-            Expect(p.CanSendServo(new Frame("cfg pulse 1 1200")) && p.CanSendServo(new Frame("cfg hold 1 1200")) &&
-                p.CanSendServo(new Frame("cfg pulse 2 1850")) && p.CanSendServo(new Frame("cfg hold 3 1500")) &&
+            Expect(p.CanSendServo(new Frame("cfg pulse 2 1200")) && p.CanSendServo(new Frame("cfg hold 2 1200")) &&
+                p.CanSendServo(new Frame("cfg pulse 1 1850")) && p.CanSendServo(new Frame("cfg hold 3 1500")) &&
                 !p.CanSendServo(new Frame("cfg pulse 4 1200")) && !p.CanSendServo(new Frame("cfg hold 4 1200")) &&
-                !p.CanSendServo(new Frame("cfg pulse 1 2300")) && !p.CanSendServo(new Frame("cfg hold 5 1200")) &&
-                !p.CanSendServo(new Frame("cfg hold 1 1200 1")), "teach commands check synced servo envelope");
+                p.CanSendServo(new Frame("cfg pulse 2 500")) && p.CanSendServo(new Frame("cfg pulse 2 3500")) &&
+                !p.CanSendServo(new Frame("cfg pulse 2 3501")) && !p.CanSendServo(new Frame("cfg hold 5 1200")) &&
+                !p.CanSendServo(new Frame("cfg hold 2 1200 1")), "teach commands check synced servo envelope");
             p.Edit(p["servo[0].low"], "930");
-            Expect(!p.CanPulse(0) && !p.CanSendServo(new Frame("cfg pulse 1 1200")), "changed limit requires reapply");
+            Expect(!p.CanPulse(0) && !p.CanSendServo(new Frame("cfg pulse 2 1200")), "changed limit requires reapply");
+            sync.Reset();
+            p.MeasuredMask = 0;
+            Expect(sync.SaveProblem(BoardProfile.TeachMarks) != null, "teaching boot still requires measured limits");
+            p.Edit(p["axis[0].min"], "-464");
+            p.MeasuredMask = 4;
+            sync.SaveToBoard(BoardProfile.TeachMarks);
+            Expect(sent.Dequeue() == "cfg begin", "save teaching begins transaction");
+            string benchHeader = " count=" + p.Fields.Count + " hash=" + p.Hash + " applied=0 teach=1";
+            sync.Receive(new Frame("PARAM state=begin" + benchHeader));
+            foreach (var f in p.Fields) {
+                Expect(sent.Dequeue() == "cfg set " + f.Key + " " + f.Value, "saved teaching draft");
+                sync.Receive(new Frame("PARAM state=set key=" + f.Key + " value=" + f.Value));
+            }
+            Expect(sent.Dequeue() == "cfg bench " + p.Hash, "saved teaching uses bench validation");
+            sync.Receive(new Frame("PARAM state=bench" + benchHeader));
+            Expect(sent.Dequeue() == "cfg save " + p.Hash + " 4 3", "save teaching and marks boot");
+            string benchFlash = benchHeader + " saved=" + p.Hash + " mask=4 gen=1 boot=3 recovered=0";
+            sync.Receive(new Frame("PARAM state=saved" + benchFlash));
+            Expect(p.BenchSynced && !p.Synced && sync.Board.Mode == 3 && !p.Busy, "saved teaching only");
+            sync.Reset();
+            p.MeasuredMask = 0;
+            sync.Download();
+            Expect(sent.Dequeue() == "cfg info", "read stored teaching");
+            sync.Receive(new Frame("PARAM state=info" + benchFlash));
+            foreach (var f in p.Fields) {
+                Expect(sent.Dequeue() == "cfg get " + f.Key, "read stored teaching field");
+                sync.Receive(new Frame("PARAM state=read key=" + f.Key + " value=" + f.Value));
+            }
+            Expect(p.BenchSynced && !p.Synced && p.MeasuredMask == 4, "readback restores teaching and measured limits");
             p.MeasuredMask = 8191;
             p.Edit(p["axis[0].ppr"], p["axis[0].ppr"].Value == 3200 ? "6400" : "3200");
             Expect(!p.Measured.Contains("视觉纠偏") && !p.Measured.Contains("同色码垛") &&
@@ -325,7 +365,7 @@ namespace Gongxun.Host
                 sync.Receive(new Frame("PARAM state=read key=" + f.Key + " value=" + f.Value));
             }
             Expect(error == null && p.Synced, "download");
-            // 一次只改 1 个字段，仍校验 129 项。无变化时可直接重新应用，不能跳过板端校验。
+            // 一次只改 1 个字段，仍校验整表。无变化时可直接重新应用，不能跳过板端校验。
             int old = p["diameter_um"].Value;
             int changed = old < 150000 ? old + 1 : old - 1;
             p.Edit(p["diameter_um"],changed.ToString());

@@ -58,6 +58,11 @@ static void check_fp_vehicle(void)
     command("fp listen\n","");
     vehicle_tick();
     assert(FpApp_Busy() && location.type==1 && !location.flags && feedback.type==5 && !feedback.flags);
+    command("nav\n","NAV ");
+    command("fp status\n","uart_rx=0");
+    inject(PORT_PI,"abc",3);
+    for (i=0;i<260;++i) vehicle_tick();
+    command("fp status\n","uart_rx=3");
     command("manual f 10\n","ERR FP reason=busy");
     send_fp(3,700,600,0,1);
     vehicle_tick();
@@ -118,4 +123,62 @@ static void check_fp_vehicle(void)
     binary_peer=NULL;
     wire_delay=false;
     puts("PASS FP monitor no motion, KEY, initial pose, actual arm driver, step replay and dropout");
+}
+
+static void check_fp_drive_only(void)
+{
+    RaceConfig cfg;
+    char cmd[80];
+    unsigned i, arm_moves = motor_moves;
+    int peak = 0;
+    unsigned long hash;
+    MockFlash_Reset();
+    wire_delay = full_timing = true;
+    RaceConfig_Default(&cfg);
+    cfg.travel_rpm = 100;
+    assert(!Profile_Save(&cfg,8191,BOOT_MATCH));
+    boot_as(false,0);
+    drain(PORT_PI);
+    binary_peer=read_fp_vehicle;
+    hash=(unsigned long)RaceConfig_Hash(&cfg);
+    sprintf(cmd,"fp drivecheck 500 600 0 %lu 4\n",hash);
+    command(cmd,"reason=fp_test_rpm");
+    sprintf(cmd,"fp drivecheck 500 600 0 %lu 201\n",hash);
+    command(cmd,"reason=fp_test_rpm");
+    assert(!FpApp_Busy());
+    /* 雷达已经在安全位置保持时可准备，取消时应保留当前输出。 */
+    Servo_Configure(PWM_CN2,1000,2000);
+    assert(Servo_Hold(PWM_CN2,1500));
+    sprintf(cmd,"fp drivecheck 500 600 0 %lu 5\n",hash);
+    command(cmd,"");
+    peer_wait(200,0);
+    command("fp status\n","test_rpm=5");
+    command("fp stop\n","");
+    vehicle_tick();
+    assert(!FpApp_Busy() && Servo_Busy());
+    command("pwm off\n","PWM off");
+    sprintf(cmd,"fp drivecheck 500 600 0 %lu 200\n",hash);
+    command(cmd,"");
+    peer_wait(300,0);
+    assert(FpApp_Busy() && feedback.flags==16 && !location.flags);
+    peer_wait(120,1);
+    peer_wait(1100,0);
+    assert(feedback.flags==19 && location.flags==1);
+    assert(!Servo_Busy() && motor_moves==arm_moves);
+    for (i=0;i<1900;++i) {
+        if (!(i%100)) send_fp(3,2000,600,0,1);
+        vehicle_tick();
+        if (wheel_rpm[1]>peak) peak=wheel_rpm[1];
+        assert(wheel_rpm[1]<=200 && wheel_rpm[1]>=-200);
+    }
+    assert(peak>180 && FpApp_Busy() && location.a>500 && !Servo_Busy());
+    command("fp status\n","test_rpm=200");
+    send_fp(4,2,1,257,1);
+    for(i=0;i<450;++i) vehicle_tick();
+    assert(!FpApp_Busy() && (feedback.flags&4) && !location.flags && !Servo_Busy());
+    assert(motor_moves==arm_moves);
+    command("fp status\n","error=fp_test_arm");
+    binary_peer=NULL;
+    wire_delay=false;
+    puts("PASS independent FP drive check: KEY, 5–200 RPM, radar hold, no arm, reject FP4");
 }

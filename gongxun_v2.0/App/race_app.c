@@ -17,6 +17,7 @@
 
 static struct {
     RaceConfig cfg;
+    SegmentTest test;
     RunMode mode;
     unsigned number;
     char code[16];
@@ -39,13 +40,26 @@ static Sight latest;
 static unsigned required_frames;
 static uint32_t last_report;
 
+/* 仅空场巡航使用。每次准备都换编号，失联后旧续发不能恢复运动。 */
+#define CHASSIS_LINK_MS 900U
+static struct {
+    uint32_t ticket, hash, last_ms;
+    bool allowed, go, moving;
+} remote;
+
 bool RaceApp_FaultLatched(void) { return fault_latched; }
 void RaceApp_ClearFaultLatch(void) { fault_latched = false; }
 
-/* 只有三种状态具备执行器权限。观察和空跑结束也不碰电机与 PWM。 */
+/* 观察和空跑不具备执行器权限。 */
 static bool moves_hardware(RunMode mode)
 {
-    return mode == RUN_AUTO || mode == RUN_TRIAL || mode == RUN_BLIND;
+    return mode == RUN_AUTO || mode == RUN_TRIAL || mode == RUN_BLIND || mode == RUN_CHASSIS;
+}
+
+static RaceIoMode io_mode(void)
+{
+    if (request.mode == RUN_CHASSIS) return RACE_IO_CHASSIS;
+    return request.mode == RUN_BLIND ? RACE_IO_BLIND : RACE_IO_FULL;
 }
 
 static bool observes(RunMode mode)
@@ -58,6 +72,7 @@ static const char *mode_name(void)
     if (request.mode == RUN_DRY) return "dry";
     if (observes(request.mode)) return "look";
     if (request.mode == RUN_BLIND) return "blind";
+    if (request.mode == RUN_CHASSIS) return "chassis";
     return request.mode == RUN_TRIAL ? "trial" : "auto";
 }
 
@@ -68,6 +83,7 @@ static void record_and_show_fault(const Race *r, const char *err_override, Match
     if (!id || !strcmp(err, "canceled")) return;
     fault_latched = true;
     FaultLog_Record(r, err_override, stage_override);
+    if (request.mode == RUN_CHASSIS) return;
     if (request.cfg.screen_port == 0) PiLink_SendFault(r, id);
     else Screen_ShowFault(&request.cfg, r ? r->match.code : NULL,
                           r ? r->match.actual.picked : 0U,
@@ -121,26 +137,44 @@ bool RaceApp_Locked(void)
 }
 
 static bool reserve(const RaceConfig *c, RunMode mode, unsigned number, const char *code,
-                    bool from_power)
+                    bool from_power, const SegmentTest *test, unsigned mount)
 {
     TaskCode plan;
+    bool has_code = mode != RUN_AUTO && mode != RUN_CHASSIS;
+    const char *error = mode == RUN_CHASSIS ? RaceConfig_CheckRoute(c) : RaceConfig_Check(c);
     if (RaceApp_Locked() || !MotorBus_Idle() || Servo_TimedBusy() ||
-        Screen_State() == SCREEN_WAIT || RaceConfig_Check(c))
+        Screen_State() == SCREEN_WAIT || error)
         return false;
     if (mode != RUN_DRY && !moves_hardware(mode) && !observes(mode)) return false;
-    if (mode != RUN_AUTO && !TaskCode_Parse(code, &plan)) return false;
+    if (has_code && !TaskCode_Parse(code, &plan)) return false;
     if ((mode == RUN_DRY && number > FROZEN_CAMERA) ||
         ((mode == RUN_TRIAL || mode == RUN_BLIND || observes(mode)) && (!number || number > 24))) return false;
     /* 只在最终发布时关调度，避免大块拷贝影响电机轮询。 */
     request.cfg = *c;
+    memset(&request.test,0,sizeof(request.test));
+    request.test.source.mount = (uint8_t)mount;
+    if (test) {
+        request.test = *test;
+        if (test->from <= SITE_HOME2) request.cfg.zone = (int32_t)test->from;
+        if (test->to <= SITE_HOME2) request.cfg.zone = (int32_t)test->to;
+    }
+    if (mode == RUN_CHASSIS) {
+        remote.hash = RaceConfig_Hash(c);
+        request.cfg.tolerant_mode = 0;
+    }
     request.from_power = from_power;
     request.mode = mode;
     request.number = number;
-    if (mode != RUN_AUTO) memcpy(request.code, code, sizeof(request.code));
+    if (has_code) memcpy(request.code, code, sizeof(request.code));
     Runtime_Lock();
     latest.ticket = 0;
     required_frames = (unsigned)c->stable_frames;
     request.abort = false;
+    remote.allowed = remote.go = remote.moving = false;
+    if (mode == RUN_CHASSIS) {
+        ++remote.ticket;
+        if (!remote.ticket) ++remote.ticket;
+    }
     request.reserved = request.pending = true;
     Runtime_Unlock();
     return true;
@@ -148,12 +182,56 @@ static bool reserve(const RaceConfig *c, RunMode mode, unsigned number, const ch
 
 bool RaceApp_Request(const RaceConfig *c, RunMode mode, unsigned number, const char *code)
 {
-    return reserve(c, mode, number, code, false);
+    return reserve(c, mode, number, code, false, NULL, 0U);
+}
+
+bool RaceApp_RequestMounted(const RaceConfig *c, RunMode mode, unsigned mount)
+{
+    if (mount > 4U || (mode != RUN_CHASSIS && mode != RUN_AUTO)) return false;
+    return reserve(c, mode, 0, NULL, false, NULL, mount);
+}
+
+bool RaceApp_Segment(const RaceConfig *cfg, const SegmentTest *t)
+{
+    if (!t || t->from < SITE_HOME1 || t->from > SITE_STORE ||
+        t->to < SITE_HOME1 || t->to > SITE_STORE || t->from == t->to ||
+        (t->from <= SITE_HOME2 && t->to <= SITE_HOME2) ||
+        t->rpm < 5U || t->rpm > 200U || (unsigned)t->source.mode > LOC_FUSED ||
+        t->source.mount > 4U || (t->source.mode != LOC_ENCODER && !t->source.mount)) return false;
+    return reserve(cfg, RUN_CHASSIS, 0, NULL, false, t, 0U);
 }
 
 bool RaceApp_FromPower(const RaceConfig *cfg)
 {
-    return reserve(cfg, RUN_AUTO, 0, NULL, true);
+    return reserve(cfg, RUN_AUTO, 0, NULL, true, NULL, 0U);
+}
+
+bool RaceApp_ChassisGo(uint32_t ticket)
+{
+    bool accept;
+    Runtime_Lock();
+    accept = request.reserved && request.mode == RUN_CHASSIS && !request.abort &&
+             remote.allowed && ticket == remote.ticket;
+    if (accept) {
+        remote.allowed = false;
+        remote.go = true;
+        remote.last_ms = Board_Millis();
+    }
+    Runtime_Unlock();
+    return accept;
+}
+
+bool RaceApp_ChassisBeat(uint32_t ticket)
+{
+    bool accept;
+    uint32_t now;
+    Runtime_Lock();
+    now = Board_Millis();
+    accept = request.reserved && request.mode == RUN_CHASSIS && !request.abort &&
+             remote.moving && ticket == remote.ticket && now - remote.last_ms < CHASSIS_LINK_MS;
+    if (accept) remote.last_ms = now;
+    Runtime_Unlock();
+    return accept;
 }
 
 bool RaceApp_Abort(void)
@@ -172,11 +250,18 @@ static void release_request(void)
 {
     standby = 0;
     armed = false;
-    if (moves_hardware(request.mode)) Screen_Cancel();
+    if (moves_hardware(request.mode) && request.mode != RUN_CHASSIS) Screen_Cancel();
     if (observes(request.mode)) PiLink_Cancel();
     Runtime_Lock();
     request.reserved = false;
     Runtime_Unlock();
+}
+
+static unsigned leg_limit(const RaceConfig *c, unsigned rpm, bool inertial)
+{
+    float speed = 3.14159265f*c->diameter_um*rpm/(60.0f*c->ratio_milli);
+    if (c->strafe_pct > 100) speed *= 100.0f/c->strafe_pct;
+    return (unsigned)(speed * (inertial ? 5.0f : 20.0f)/25.0f)*25U;
 }
 
 static void start(uint32_t now)
@@ -193,25 +278,72 @@ static void start(uint32_t now)
         reported_at = now - 200U;
         return;
     }
-    if (request.mode == RUN_BLIND) Race_BeginBlind(&race, &request.cfg, now, trial, request.code);
+    if (request.test.from) {
+        const SegmentTest *t = &request.test;
+        const RaceConfig *c = &request.cfg;
+        /* 分段测试留出起停和通信时间。直线段上限按轮径、减速比及横移补偿换算。 */
+        unsigned step = leg_limit(c, t->rpm, t->source.mode != LOC_ENCODER);
+        Race_BeginSegment(&race,c,now,t->from,t->to,t->advance,step);
+    } else if (request.mode == RUN_CHASSIS) Race_BeginChassis(&race, &request.cfg, now);
+    else if (request.mode == RUN_BLIND) Race_BeginBlind(&race, &request.cfg, now, trial, request.code);
     else Race_Begin(&race, &request.cfg, now, trial, request.code);
     if (request.mode == RUN_DRY) {
         Rehearsal_Init(&sim, request.code, request.number);
         sim_at = now - 25U;
-    } else RaceIo_StartMode(&io, &request.cfg, request.mode == RUN_BLIND);
+    } else {
+        RaceIo_StartMode(&io, &request.cfg, io_mode());
+        io.encoder_position = io.imu_position = race.position;
+        io.source = request.test.source;
+        io.test_rpm = request.test.rpm;
+    }
     reported_at = now - 200U;
+}
+
+static void wait_chassis_command(uint32_t now)
+{
+    char line[RACE_LINE_SIZE];
+    const SegmentTest *t = &request.test;
+    const char *xy = t->source.mode==LOC_ENCODER ? "off" : Attitude_XYReady();
+    bool ready = RaceIo_ReadyMode(RACE_IO_CHASSIS, now);
+    bool go;
+    if (t->source.mode!=LOC_ENCODER && strcmp(xy,"ready")) ready=false;
+    Runtime_Lock();
+    go = remote.go && !request.abort && ready && now - remote.last_ms < CHASSIS_LINK_MS;
+    if (remote.go) reported_at = now - 300U;
+    remote.go = false; /* 数据变旧时丢弃本次启动，不等 IMU 恢复后自行发车。 */
+    remote.allowed = !go && ready && !request.abort;
+    remote.moving = go;
+    Runtime_Unlock();
+    if (go) {
+        start(now);
+        return;
+    }
+    if (now - reported_at >= 300U) {
+        HeadingSample h = Attitude_Heading();
+        snprintf(line,sizeof(line),
+            "RACE mode=chassis state=armed stage=check ready=%u pi=0 imu=%u screen=off error=- zone=%ld hash=%lu ticket=%lu xy=%s",
+            (unsigned)ready,(unsigned)Heading_Fresh(&h,now),(long)request.cfg.zone,
+            (unsigned long)remote.hash,(unsigned long)remote.ticket,xy);
+        if (t->from) {
+            size_t n = strlen(line);
+            snprintf(line+n,sizeof(line)-n," leg=%u-%u-%u-%u-%u-%u",
+                     (unsigned)t->from,(unsigned)t->to,(unsigned)t->rpm,
+                     (unsigned)t->source.mode,(unsigned)t->source.mount,(unsigned)t->advance);
+        }
+        publish(line,now,NULL);
+    }
 }
 
 /* 单键只在松开时判定启动。按住进入待机、按键抖动及长按切区不会发车。
  * 运行中再次按下立即请求停机，不再等待松手。 */
 static void wait_button(uint32_t now, bool pressed)
 {
-    bool blind = request.mode == RUN_BLIND;
-    bool direct = !blind && request.cfg.screen_port != 0;
+    RaceIoMode mode = io_mode();
+    bool direct = mode == RACE_IO_FULL && request.cfg.screen_port != 0;
     ScreenState screen = direct ? Screen_Poll(now) : SCREEN_IDLE;
     bool screen_ok = !direct || screen == SCREEN_VERIFIED ||
                      (request.cfg.tolerant_mode && screen == SCREEN_FAULT);
-    bool ready = RaceIo_ReadyMode(blind, now) && screen_ok;
+    bool ready = RaceIo_ReadyMode(mode, now) && screen_ok;
     if (request.from_power) {
         /* 上电时屏、树莓派、驱动启动时间各异。正式发令前不因慢启动消耗一轮。 */
         standby = ready ? (unsigned)request.cfg.zone : 3U;
@@ -269,9 +401,9 @@ static void wait_button(uint32_t now, bool pressed)
         char line[160];
         snprintf(line, sizeof(line),
                  "RACE mode=%s state=armed stage=check ready=%u pi=%u imu=%u release=%u screen=%s error=- zone=%ld boot=%u",
-                 mode_name(), (unsigned)ready, (unsigned)(blind ? 0 : PiLink_Alive(now)),
-                 (unsigned)(blind ? 0 : Heading_Fresh(&h, now)), (unsigned)released,
-                 blind ? "off" : !direct ? "pi" : screen == SCREEN_VERIFIED ? "ok" :
+                 mode_name(), (unsigned)ready, (unsigned)(mode == RACE_IO_FULL && PiLink_Alive(now)),
+                 (unsigned)(mode != RACE_IO_BLIND && Heading_Fresh(&h, now)), (unsigned)released,
+                 mode != RACE_IO_FULL ? "off" : !direct ? "pi" : screen == SCREEN_VERIFIED ? "ok" :
                  screen == SCREEN_FAULT ? "warn" : "wait", (long)request.cfg.zone,
                  (unsigned)request.from_power);
         publish(line, now, NULL);
@@ -315,7 +447,7 @@ static void view_camera(uint32_t now)
 
 void RaceApp_Poll(uint32_t now)
 {
-    bool pending, cancel, real;
+    bool pending, cancel, real, link_lost;
     uint8_t keys;
     char line[RACE_LINE_SIZE];
     Runtime_Lock();
@@ -327,8 +459,9 @@ void RaceApp_Poll(uint32_t now)
     pending = request.pending;
     request.pending = false;
     cancel = request.abort;
+    link_lost = request.mode == RUN_CHASSIS && remote.moving && now - remote.last_ms >= CHASSIS_LINK_MS;
     Runtime_Unlock();
-    keys = Board_ReadKeys();
+    keys = request.mode == RUN_CHASSIS ? 0U : Board_ReadKeys();
     real = moves_hardware(request.mode);
     if (pending) {
         armed = real;
@@ -339,8 +472,8 @@ void RaceApp_Poll(uint32_t now)
         previous_key = (keys & 1U) != 0;
         edge_ms = now;
         reported_at = now - 300U;
-        if (real && !RaceIo_OpenMode(&request.cfg, request.mode == RUN_BLIND, now)) {
-            if (request.from_power || !request.cfg.tolerant_mode || request.mode == RUN_BLIND) {
+        if (real && !RaceIo_OpenMode(&request.cfg, io_mode(), now)) {
+            if (request.from_power || !request.cfg.tolerant_mode || io_mode() != RACE_IO_FULL) {
                 record_and_show_fault(NULL, "ports", CHECK_ROBOT);
                 publish("RACE mode=- state=fault stage=check error=ports err_code=E39 tol=0 warn=-", now, NULL);
                 release_request();
@@ -349,18 +482,19 @@ void RaceApp_Poll(uint32_t now)
         }
         if (!real) start(now);
     }
-    if (cancel || (!armed && keys)) {
+    if (cancel || link_lost || (!armed && keys)) {
         if (armed) {
             record_and_show_fault(NULL, "canceled", CHECK_ROBOT);
             publish("RACE mode=- state=fault stage=check error=canceled err_code=E49 tol=0 warn=-", now, NULL);
             release_request();
             return;
         }
-        Race_Fail(&race, "canceled");
+        Race_Fail(&race, link_lost ? "host_lost" : "canceled");
     }
-    if ((real && request.mode != RUN_BLIND) || observes(request.mode)) PiLink_Poll(now);
+    if ((real && io_mode() == RACE_IO_FULL) || observes(request.mode)) PiLink_Poll(now);
     if (armed) {
-        wait_button(now, (keys & 1U) != 0);
+        if (request.mode == RUN_CHASSIS) wait_chassis_command(now);
+        else wait_button(now, (keys & 1U) != 0);
         return;
     }
     if (race.state == RACE_RUNNING) {
@@ -370,15 +504,29 @@ void RaceApp_Poll(uint32_t now)
     }
     if (race.state != RACE_RUNNING || now - reported_at >= 200U) {
         RaceStatus_Format(line, &race, mode_name());
+        if (real && (request.mode == RUN_CHASSIS || request.mode == RUN_AUTO) &&
+            !strncmp(line, "RACE ", 5U)) {
+            FieldPoint encoder = RaceIo_EncoderPosition(&io);
+            FieldPoint imu;
+            const char *issue = RaceIo_ImuPosition(&io, now, race.state != RACE_RUNNING, &imu);
+            size_t used = strlen(line);
+            int added = issue ?
+                snprintf(line+used, sizeof(line)-used, " ex=%ld ey=%ld ixy=%s",
+                         (long)encoder.x, (long)encoder.y, issue) :
+                snprintf(line+used, sizeof(line)-used, " ex=%ld ey=%ld ix=%ld iy=%ld",
+                         (long)encoder.x, (long)encoder.y, (long)imu.x, (long)imu.y);
+            if (added < 0 || (size_t)added >= sizeof(line)-used) line[used] = '\0';
+        }
         publish(line, now, &race.sight);
     }
     if (race.state != RACE_RUNNING) {
         if (real) {
             if (race.state == RACE_FAULT) {
                 /* 先把停车请求交给总线任务，再记录故障、更新显示。 */
-                RaceIo_Stop();
+                if (request.mode == RUN_CHASSIS) MotorBus_Abort();
+                else RaceIo_Stop();
                 record_and_show_fault(&race, NULL, race.segment);
-            } else {
+            } else if (request.mode != RUN_CHASSIS) {
                 PiLink_Cancel();
                 MotorBus_SetTolerant(false);
                 Servo_Stop(); /* 已收车、无夹持，释放输出供下轮标定 */

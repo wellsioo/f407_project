@@ -9,6 +9,7 @@
 typedef enum { REST, TRACK, BRAKING, VERIFY } DrivePhase;
 static struct {
     DriveSettings settings;
+    HeadingIntegral integral;
     DrivePhase phase;
     FpDriveState state;
     WheelOdometry last;
@@ -50,6 +51,7 @@ bool FpDrive_Begin(const RaceConfig *c, uint16_t x, uint16_t y, uint16_t yaw, ui
     nav.settings.strafe_scale = c->strafe_pct * .01f;
     nav.rpm = (uint16_t)c->travel_rpm;
     nav.settings.lock.kp = c->kp100 * .01f;
+    nav.settings.lock.ki = c->ki100 * .01f;
     nav.settings.lock.kd = c->kd100 * .01f;
     return true;
 }
@@ -57,6 +59,10 @@ bool FpDrive_Begin(const RaceConfig *c, uint16_t x, uint16_t y, uint16_t yaw, ui
 bool FpDrive_Target(uint16_t x, uint16_t y, uint16_t yaw, uint32_t now)
 {
     if (!nav.state.valid || x > 2400U || y > 2400U || yaw >= 36000U) return false;
+    if (!nav.target || nav.goal.yaw != -yaw * .01f) {
+        nav.integral.rpm = 0;
+        nav.integral.sample_ms = Attitude_Heading().angle_ms;
+    }
     if (!nav.target || nav.goal.x != (float)x || nav.goal.y != -(float)y ||
         nav.goal.yaw != -yaw*.01f) {
         nav.best = 10000.0f;
@@ -103,7 +109,7 @@ static bool update_pose(float heading)
     return true;
 }
 
-static void steer(float yaw, float rate, uint32_t now)
+static void steer(float yaw, const HeadingSample *sample, uint32_t now)
 {
     const ChassisGeometry *g = &nav.settings.travel.geometry;
     float dx = nav.goal.x - nav.pose.x, dy = nav.goal.y - nav.pose.y;
@@ -126,7 +132,8 @@ static void steer(float yaw, float rate, uint32_t now)
     factor = distance > 5.0f ? v / distance : 0;
     demand.x = (cosf(rad)*dx + sinf(rad)*dy)*factor;
     demand.y = (-sinf(rad)*dx + cosf(rad)*dy)*factor*nav.settings.strafe_scale;
-    demand.yaw = nav.settings.lock.kp * error - nav.settings.lock.kd * rate;
+    demand.yaw = Heading_PID(&nav.integral, nav.settings.lock, error, sample->rate,
+                             sample->angle_ms, (float)nav.rpm);
     if (nav.phase == REST) {
         if (!MotorBus_TrackBegin(&nav.settings, nav.rpm, demand, nav.stamp)) {
             fail("drive_busy");
@@ -167,6 +174,6 @@ void FpDrive_Poll(uint32_t now)
     if (nav.phase == BRAKING || nav.phase == VERIFY || !nav.target) return;
     if (nav.phase == REST || now - nav.updated >= 10U) {
         nav.updated = now;
-        steer(yaw, h.rate, now);
+        steer(yaw, &h, now);
     }
 }

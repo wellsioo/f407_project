@@ -20,8 +20,8 @@ static void configuration(void)
     RaceConfig_Default(&cfg);
     assert(!RaceConfig_Check(&cfg));
     /* 实车按插座编号 1→PB4、2→PB5、3→PB6，4→PB7 预留。 */
-    assert(cfg.servo[CLAW].port == 1);
-    assert(cfg.servo[SCANNER].port == 2);
+    assert(cfg.servo[CLAW].port == 2);
+    assert(cfg.servo[SCANNER].port == 1);
     assert(cfg.servo[TRAY].port == 3);
     assert(sizeof(cfg) == race_field_count * sizeof(int32_t));
     for (i = 0; i < race_field_count; ++i) {
@@ -304,6 +304,46 @@ static void check_v2_features(void)
     assert(r.state == RACE_DONE && visions == 0 && shows == 0);
 }
 
+static void check_offline_route(void)
+{
+    static const MatchStage expected[] = {
+        GO_QR, GO_RAW, GO_PROCESS, GO_STORE, GO_RAW, GO_PROCESS, GO_STORE, RETURN_HOME
+    };
+    RaceConfig c;
+    Race r;
+    int zone;
+    RaceConfig_Default(&c);
+    /* Raw arm poses need not satisfy the full material-handling configuration yet. */
+    c.pose[RAW_POSE].lift = c.safe_lift;
+    assert(RaceConfig_Check(&c));
+    for (zone=1;zone<=2;++zone) {
+        unsigned reached = 0;
+        uint32_t now = 0;
+        c.zone = zone;
+        assert(Race_BeginChassis(&r, &c, now));
+        /* 第二组跨越正式比赛总限时，但每个动作仍在自己的时限内完成。 */
+        if (zone==2) now=179950U;
+        while (r.state == RACE_RUNNING && now < 190000U) {
+            const RaceOrder *order = Race_Next(&r, now);
+            if (order) {
+                RaceReply reply = {.ticket = order->ticket};
+                assert(order->action.type == DRIVE_LINE);
+                assert(reached < sizeof(expected)/sizeof(expected[0]) && r.segment == expected[reached]);
+                if (r.leg+1 == r.route.count) ++reached;
+                assert(Race_Reply(&r, &reply, now));
+            }
+            now += 25U;
+        }
+        assert(r.state == RACE_DONE && reached == sizeof(expected)/sizeof(expected[0]));
+        if (zone==2) assert(r.elapsed>180000U);
+        assert(r.position.x == Route_Home(&c).x && r.position.y == Route_Home(&c).y);
+        assert(!r.match.code[0] && !r.match.actual.picked && !r.match.actual.placed);
+    }
+    c.dock[DOCK_QR].x = 2250;
+    c.dock[DOCK_QR].y = 2250; /* Zone 1 is blocked when starting in zone 2. */
+    assert(!Race_BeginChassis(&r, &c, 0) && !strcmp(r.error,"no_route"));
+}
+
 int main(void)
 {
     unsigned z, n;
@@ -315,6 +355,7 @@ int main(void)
     check_view_only();
     failures();
     check_v2_features();
+    check_offline_route();
     puts("PASS race: 2 starts, 4 maps/faults, 24 single transfers, QR recovery, vision, timeouts, v2 tolerance/blind/chassis_only");
     return 0;
 }

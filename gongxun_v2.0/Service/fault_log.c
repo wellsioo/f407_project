@@ -56,7 +56,12 @@ static const char *const fault_names[] = {
     "recipe",              /* E47 */
     "trial",               /* E48 */
     "canceled",            /* E49 */
-    "unknown"              /* E50 */
+    "unknown",             /* E50, keep existing stored codes stable */
+    "host_lost",           /* E51 */
+    "xy_invalid",          /* E52 */
+    "xy_limit",            /* E53 */
+    "xy_disagree",         /* E54 */
+    "xy_rest"              /* E55 */
 };
 
 #define FAULT_COUNT (sizeof(fault_names) / sizeof(fault_names[0]))
@@ -69,9 +74,9 @@ uint8_t Fault_Id(const char *error)
 {
     unsigned i;
     if (!error || !error[0] || (error[0] == '-' && error[1] == '\0')) return 0U;
-    for (i = 1U; i < FAULT_COUNT - 1U; ++i)
+    for (i = 1U; i < FAULT_COUNT; ++i)
         if (!strcmp(error, fault_names[i])) return (uint8_t)i;
-    return (uint8_t)(FAULT_COUNT - 1U);
+    return 50U;
 }
 
 const char *Fault_Name(uint8_t id)

@@ -1,4 +1,5 @@
 #include "debug_race.h"
+#include "arm_fold.h"
 #include "pi_diag.h"
 #include "fp_app.h"
 #include "race_app.h"
@@ -12,6 +13,7 @@
 #include "servo_pwm.h"
 #include "scoreboard.h"
 #include "motor_bus.h"
+#include "robot_config.h"
 #include <string.h>
 
 /* 只在 debug 任务中修改。上位机先写草稿，整表校验后一次生效。 */
@@ -35,15 +37,19 @@ static bool wiring_mismatch(const RaceConfig *c)
 
 void DebugRace_Init(void)
 {
+    bool loaded;
     PiDiag_Reset();
     FixedStart_Init();
+    ArmFold_Init();
     RaceConfig_Default(&current);
-    editing = teaching = screen_test = false;
-    applied = Profile_Load(&current) && !wiring_mismatch(&current);
+    editing = screen_test = false;
+    loaded = Profile_Load(&current) && !wiring_mismatch(&current);
+    teaching = loaded && Profile_Saved()->mode == BOOT_TEACH_MARKS;
+    applied = loaded && !teaching;
     Board_KeyInput((unsigned)current.key_input);
     KeyCheck_Init(applied && !Profile_Saved()->recovered && Profile_Saved()->mode == BOOT_MATCH ?
                   (int)current.key_input : -1);
-    if (applied) DebugMotion_Apply(&current);
+    if (loaded) DebugMotion_Apply(&current);
 }
 
 static void header(const char *state);
@@ -56,9 +62,9 @@ void DebugRace_Boot(uint32_t now)
         Console_Print("ERR PARAM reason=wiring\r\n");
         return;
     }
-    if (!applied && !saved->recovered) return;
+    if (!applied && !teaching && !saved->recovered) return;
     header("info");
-    if (!applied || saved->recovered || !saved->mode) return;
+    if ((!applied && !teaching) || saved->recovered || !saved->mode) return;
     if (!Board_PowerOn() || Board_ReadKeys()) {
         Console_Print("DATUM state=skipped reason=reset_or_key\r\n");
         return;
@@ -137,7 +143,7 @@ static bool pulse_or_hold(const char *port_text, const char *width_text, bool ho
     uint32_t port, width;
     unsigned i;
     if ((!applied && !teaching) || editing || !Console_Number(port_text, PWM_COUNT, &port) || !port ||
-        !Console_Number(width_text, 2500, &width)) return false;
+        !Console_Number(width_text, SERVO_MAX_US, &width)) return false;
     if (Servo_TimedBusy()) return false;
     for (i = 0; i < SERVO_ROLES; ++i) {
         const ServoLimit *s = &current.servo[i];
@@ -180,8 +186,10 @@ static bool config_command(unsigned n, char **v, uint32_t now)
     if (n == 5 && !strcmp(v[1], "save")) {
         uint32_t mask, mode;
         const char *error;
-        if (editing || !applied || !hash_matches(&current, v[2]) ||
-            !Console_Number(v[3], 16383, &mask) || !Console_Number(v[4], 2, &mode)) return false;
+        if (editing || !hash_matches(&current, v[2]) ||
+            !Console_Number(v[3], 16383, &mask) ||
+            !Console_Number(v[4], BOOT_TEACH_MARKS, &mode) ||
+            !(mode == BOOT_TEACH_MARKS ? teaching : applied)) return false;
         if (mode == BOOT_MATCH && current.key_input != KeyCheck_Verified())
             error = "key_unverified";
         else error = Profile_Save(&current, (unsigned)mask, (BootMode)mode);
@@ -228,7 +236,45 @@ static bool race_command(unsigned n, char **v)
         if (!RaceApp_Abort()) MotorBus_Stop();
         return true;
     }
-    if (editing || teaching || RaceApp_Locked()) return false;
+    if (n == 4 && !strcmp(v[1], "go")) {
+        if (editing || !hash_matches(&current,v[2]) || !Console_Number(v[3],UINT32_MAX,&number) ||
+            !RaceApp_ChassisGo(number)) Console_Print("ERR RACE reason=chassis_not_ready\r\n");
+        return true;
+    }
+    if (n == 3 && !strcmp(v[1], "beat") && Console_Number(v[2],UINT32_MAX,&number)) {
+        (void)RaceApp_ChassisBeat(number);
+        return true;
+    }
+    if (editing || RaceApp_Locked()) return false;
+    if (n == 9U && !strcmp(v[1],"segment")) {
+        SegmentTest test;
+        uint32_t from, to, rpm, mode, mount, advance;
+        if ((!applied && !teaching) || !hash_matches(&current,v[2]) ||
+            !Console_Number(v[3],SITE_STORE,&from) || !Console_Number(v[4],SITE_STORE,&to) ||
+            !Console_Number(v[5],BENCH_MANUAL_MAX_RPM,&rpm) || !Console_Number(v[6],LOC_FUSED,&mode) ||
+            !Console_Number(v[7],4,&mount) || !Console_Number(v[8],1,&advance)) return false;
+        test.from = (TestSite)from;
+        test.to = (TestSite)to;
+        test.rpm = (uint16_t)rpm;
+        test.source.mode = (PositionMode)mode;
+        test.source.mount = (uint8_t)mount;
+        test.advance = advance != 0U;
+        return RaceApp_Segment(&current,&test);
+    }
+    /* 明确区分旧版的按键待发命令，混用版本时拒绝准备。 */
+    if ((n == 4 || n == 5) && !strcmp(v[1], "chassis") && !strcmp(v[3], "pc")) {
+        const char *error;
+        uint32_t mount = 0;
+        if ((!applied && !teaching) || !hash_matches(&current, v[2])) return false;
+        if (n == 5 && !Console_Number(v[4],4,&mount)) return false;
+        error = RaceConfig_CheckRoute(&current);
+        if (error) {
+            Console_Print("ERR RACE reason=%s\r\n", error);
+            return true;
+        }
+        return RaceApp_RequestMounted(&current, RUN_CHASSIS, mount);
+    }
+    if (teaching) return false;
     if (n == 4 && !strcmp(v[1], "dry") && Console_Number(v[3], 3, &number))
         return RaceApp_Request(&current, RUN_DRY, number, v[2]);
     /* 本次下发或从已校验的 Flash 记录恢复后才生效。 */
@@ -241,6 +287,8 @@ static bool race_command(unsigned n, char **v)
     }
     if (n == 3 && !strcmp(v[1], "ready"))
         return RaceApp_Request(&current, RUN_AUTO, 0, NULL);
+    if (n == 4 && !strcmp(v[1], "ready") && Console_Number(v[2],4,&number))
+        return RaceApp_RequestMounted(&current, RUN_AUTO, number);
     if (n == 5 && !strcmp(v[1], "trial") && Console_Number(v[2], 24, &number))
         return RaceApp_Request(&current, RUN_TRIAL, number, v[3]);
     if (n == 5 && !strcmp(v[1], "blind") && Console_Number(v[2], 24, &number))
@@ -273,10 +321,14 @@ void DebugRace_Poll(uint32_t now)
     PiDiag_Poll(now);
     FixedStart_Poll(now);
     KeyCheck_Poll(now);
+    ArmFold_Poll(now);
     if (!screen_test) return;
     state = Screen_Poll(now);
     if (state == SCREEN_WAIT) return;
-    if (state == SCREEN_VERIFIED) Console_Print("SCREEN state=verified fields=6\r\n");
+    if (state == SCREEN_VERIFIED) {
+        if (Screen_StockLayout()) Console_Print("SCREEN state=verified fields=3 layout=testplay\r\n");
+        else Console_Print("SCREEN state=verified fields=6\r\n");
+    }
     else Console_Print("ERR SCREEN reason=%s\r\n", Screen_Error());
     screen_test = false;
 }
@@ -299,7 +351,8 @@ static bool observe_target(unsigned argc, char **argv)
 static const char *fp_command(unsigned n, char **v)
 {
     const SavedProfile *saved = Profile_Saved();
-    uint32_t x, y, yaw;
+    uint32_t x, y, yaw, rpm;
+    bool drive_check = n >= 2 && !strcmp(v[1], "drivecheck");
     if (n == 2 && !strcmp(v[1], "status")) { FpApp_Report(true); return NULL; }
     if (n == 2 && !strcmp(v[1], "stop")) {
         if (!FpApp_Abort()) FpApp_Report(true);
@@ -307,11 +360,20 @@ static const char *fp_command(unsigned n, char **v)
     }
     if (n == 2 && !strcmp(v[1], "finish")) return FpApp_Finish() ? NULL : "not_finished";
     if (KeyCheck_Busy() || FixedStart_Busy() || PiDiag_Busy() || editing || screen_test ||
-        RaceApp_Locked() || !MotorBus_Idle() || Servo_Busy()) return "busy";
+        RaceApp_Locked() || !MotorBus_Idle() ||
+        (drive_check ? Servo_TimedBusy() : Servo_Busy())) return "busy";
     if (n == 2 && !strcmp(v[1], "listen"))
         return FpApp_Start(&current, 0, 0, 0, true) ? NULL : "busy";
-    if (n != 6 || strcmp(v[1], "ready") || !Console_Number(v[2],2148,&x) || x < 252 ||
+    if (n != (drive_check ? 7U : 6U) || (!drive_check && strcmp(v[1], "ready")) || !Console_Number(v[2],2148,&x) || x < 252 ||
         !Console_Number(v[3],2148,&y) || y < 252 || !Console_Number(v[4],35999,&yaw)) return "args";
+    if (drive_check) {
+        if (!Console_Number(v[6], CHASSIS_MAX_RPM, &rpm) || rpm < FP_DRIVE_CHECK_MIN_RPM)
+            return "fp_test_rpm";
+        if (!applied || teaching || !hash_matches(&current,v[5]) || current.pi_baud != 115200)
+            return "config";
+        if (KeyCheck_Verified() != current.key_input) return "key_unverified";
+        return FpApp_StartDriveCheck(&current,(uint16_t)x,(uint16_t)y,(uint16_t)yaw,(uint16_t)rpm) ? NULL : "busy";
+    }
     if (!applied || teaching || current.chassis_only || !hash_matches(&current,v[5]) ||
         current.pi_baud != 115200 || current.screen_port != 4 || RaceConfig_Check(&current))
         return "config";
@@ -321,14 +383,40 @@ static const char *fp_command(unsigned n, char **v)
     return FpApp_Start(&current,(uint16_t)x,(uint16_t)y,(uint16_t)yaw,false) ? NULL : "busy";
 }
 
+static const char *fold_command(unsigned argc, char **argv, uint32_t now)
+{
+    uint32_t rpm;
+    if (ArmFold_Busy() || FixedStart_Busy() || KeyCheck_Busy() || PiDiag_Busy() ||
+        screen_test || RaceApp_Locked() || !MotorBus_Idle() || Servo_TimedBusy()) return "busy";
+    if (argc != 3 || !Console_Number(argv[2], ARM_MAX_RPM, &rpm) || rpm < ARM_MIN_RPM)
+        return "args";
+    if ((!applied && !teaching) || editing || !hash_matches(&current, argv[1])) return "profile";
+    ArmFold_Begin(&current, (uint16_t)rpm, now);
+    return NULL;
+}
+
 bool DebugRace_Command(unsigned argc, char **argv, uint32_t now)
 {
+    if (!strcmp(argv[0], "fold")) {
+        const char *problem = fold_command(argc, argv, now);
+        if (problem) Console_Print("FOLD state=refused id=0 reason=%s\r\n", problem);
+        return true;
+    }
+    if (ArmFold_Busy()) {
+        if (argc == 1 && !strcmp(argv[0], "keep")) ArmFold_Keep(now);
+        else if ((argc == 1 && !strcmp(argv[0], "stop")) ||
+                 (argc == 2 && !strcmp(argv[0], "race") && !strcmp(argv[1], "stop")))
+            ArmFold_Cancel();
+        else Console_Print("ERR FOLD reason=busy\r\n");
+        return true;
+    }
     if (!strcmp(argv[0], "fp")) {
         const char *problem = fp_command(argc, argv);
         if (problem) Console_Print("ERR FP reason=%s\r\n", problem);
         return true;
     }
     if (FpApp_Busy()) {
+        if (argc == 1 && (!strcmp(argv[0],"nav") || !strcmp(argv[0],"imu"))) return false;
         if ((argc == 1 && !strcmp(argv[0],"stop")) ||
             (argc == 2 && !strcmp(argv[0],"race") && !strcmp(argv[1],"stop"))) FpApp_Abort();
         else Console_Print("ERR FP reason=busy\r\n");

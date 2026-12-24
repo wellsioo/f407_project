@@ -15,12 +15,13 @@ static Socket sockets[PWM_COUNT] = {
     {TIM4, 6, 1, 0, 0}, {TIM4, 7, 2, 0, 0}
 };
 static uint8_t active;
+static uint16_t last_us[PWM_COUNT];
 static bool timed;
 static uint32_t started;
 
 void Servo_Configure(PwmPort port, uint16_t low, uint16_t high)
 {
-    if ((unsigned)port >= PWM_COUNT || low < 500U || high > 2500U || low >= high)
+    if ((unsigned)port >= PWM_COUNT || low < SERVO_MIN_US || high > SERVO_MAX_US || low >= high)
         return;
     sockets[port].lower_us = low;
     sockets[port].upper_us = high;
@@ -35,6 +36,17 @@ void Servo_LockAll(void)
 
 bool Servo_Busy(void) { return active != 0; }
 bool Servo_TimedBusy(void) { return timed; }
+
+uint8_t Servo_Readback(uint16_t us[PWM_COUNT])
+{
+    unsigned i;
+    uint8_t mask;
+    Runtime_Lock();
+    for (i = 0; i < PWM_COUNT; ++i) us[i] = last_us[i];
+    mask = active;
+    Runtime_Unlock();
+    return mask;
+}
 
 void Servo_Stop(void)
 {
@@ -87,7 +99,10 @@ bool Servo_Hold(PwmPort port, uint16_t us)
     Gpio_Alternate(GPIOB, s->pin, 2, 0, 0);
     t->CCER |= s->channel == 1 ? TIM_CCER_CC1E : TIM_CCER_CC2E;
     t->CR1 = TIM_CR1_CEN;
+    Runtime_Lock();
+    last_us[port] = us;
     active |= (uint8_t)(1U << port);
+    Runtime_Unlock();
     return true;
 }
 

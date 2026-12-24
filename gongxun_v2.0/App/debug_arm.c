@@ -6,16 +6,6 @@
 #include <stdio.h>
 #include <string.h>
 
-static const char *reason(ArmError error)
-{
-    static const char *const name[] = {
-        "ok","args","busy","offline","protocol","config","mode","response",
-        "fault","limit","moving","range","speed","unreferenced","unmarked",
-        "changed","timeout","lease","reversed","stalled","tx","uart","canceled","ack","brake"
-    };
-    return (unsigned)error < sizeof(name)/sizeof(name[0]) ? name[error] : "unknown";
-}
-
 static bool parse(unsigned argc, char **v, ArmRequest *r)
 {
     uint32_t id, rpm, steps;
@@ -76,7 +66,7 @@ void DebugArm_Report(const ArmReport *r)
     const ArmSample *s = &r->sample;
     char rel[13], a[13], b[13];
     if (r->error != ARM_OK) {
-        Console_Print("ERR ARM id=%u reason=%s\r\n", (unsigned)r->id, reason(r->error));
+        Console_Print("ERR ARM id=%u reason=%s\r\n", (unsigned)r->id, Arm_ErrorName(r->error));
     } else if (r->action == ARM_CLEAR) {
         Console_Print("ARM id=%u state=clear\r\n", (unsigned)r->id);
     } else {

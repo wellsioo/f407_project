@@ -20,7 +20,7 @@ namespace Gongxun.Host
         private readonly Grid plot=new Grid { Height=74,ClipToBounds=true };
         public ImuPage(Func<string,bool> send) : base(send,"姿态传感器","\uE9D2",434,"USART6   ·   JY901S   /   按模块实际波特率开启接收。曲线显示最近 120 个有效航向样本。")
         {
-            var baud=UI.Select(99,"9600","115200","19200","38400","57600","230400","460800","921600");
+            var baud=UI.Select(99,"115200","9600","19200","38400","57600","230400","460800","921600");
             Add(UI.Label("模块波特率"),baud,UI.Button("开启并跟踪",delegate {
                 if (Send("imu on "+baud.Text)) { ClearReference(); Poll.IsChecked=true; }
             }),Cmd("读姿态","imu"), Cmd("静置测试 5 秒","imu test"),
@@ -105,6 +105,8 @@ namespace Gongxun.Host
                 stream.Foreground=ready ? UI.Mint : UI.Gold;
                 stream.Text=(ready?"两种帧均有效":"等待新帧")+"     航向帧龄 "+f.Get("yaw_ms")+
                     " ms     角速度帧龄 "+f.Get("gyro_ms")+" ms     连续航向 "+f.Scaled("phase_md",1000,"°");
+                stream.TextWrapping=TextWrapping.Wrap;
+                if (f.Get("accels")!="—") stream.Text+="    加速度 "+f.Get("accels")+" 帧    XY "+InertialComparison.Status(f.Get("xy"));
                 return;
             }
             if (f.Type=="PROBE") {
@@ -114,6 +116,7 @@ namespace Gongxun.Host
                         "    角速度峰值 "+f.Scaled("peak_mdps",1000,"°/s")+"    角度 / 角速度 "+
                         f.Scaled("angles",5,"")+" / "+f.Scaled("gyros",5," Hz")+"    校验错误 "+f.Get("bad");
                 else probe.Text=f.Word(1)=="running" ? "采集中，请保持车身静止 5 秒…" : "缺少新鲜角度或角速度，请检查波特率和模块输出。";
+                if (f.Word(1)=="done" && f.Get("xy")!="—") probe.Text+="\n静置漂移    "+InertialComparison.Estimate(f,0);
                 return;
             }
             if (f.Type!="IMU") return;
