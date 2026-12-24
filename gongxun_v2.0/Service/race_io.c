@@ -100,18 +100,23 @@ void RaceIo_Travel(const RaceConfig *c, TravelCalibration *t)
     t->brake = (float)c->brake;
 }
 
-FieldPoint RaceIo_EncoderPosition(const RaceIo *io)
+static FieldPoint live_position(const RaceIo *io, bool control)
 {
-    FieldPoint position = io->encoder_position;
+    FieldPoint position = control ? io->control_position : io->encoder_position;
     if (io->drive_x || io->drive_y) {
         MotorNavigation nav = MotorBus_Navigation();
         if (nav.distance_valid) {
-            position.x += io->drive_x ? io->drive_x*nav.distance_along_mm : nav.distance_cross_mm;
-            position.y += io->drive_y ? io->drive_y*nav.distance_along_mm : nav.distance_cross_mm;
+            int32_t along = control ? nav.control_along_mm : nav.distance_along_mm;
+            int32_t cross = control ? nav.control_cross_mm : nav.distance_cross_mm;
+            position.x += io->drive_x ? io->drive_x*along : cross;
+            position.y += io->drive_y ? io->drive_y*along : cross;
         }
     }
     return position;
 }
+
+FieldPoint RaceIo_EncoderPosition(const RaceIo *io) { return live_position(io,false); }
+FieldPoint RaceIo_ControlPosition(const RaceIo *io) { return live_position(io,true); }
 
 const char *RaceIo_ImuPosition(const RaceIo *io, uint32_t now, bool finish, FieldPoint *position)
 {
@@ -330,6 +335,7 @@ static bool motor_complete(RaceIo *io, Race *r, const Action *a, RaceReply *repl
         FieldPoint imu_position;
         io->imu_issue = RaceIo_ImuPosition(io, now, true, &imu_position);
         io->imu_position = imu_position;
+        io->control_position = RaceIo_ControlPosition(io);
         io->encoder_position = RaceIo_EncoderPosition(io);
         io->drive_x = io->drive_y = 0;
         reply->error = check_arrival(io, r, a->end, &out);

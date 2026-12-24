@@ -186,6 +186,7 @@
             <RvdsVP>2</RvdsVP>
             <RvdsMve>0</RvdsMve>
             <RvdsCdeCp>0</RvdsCdeCp>
+            <nBranchProt>0</nBranchProt>
             <hadIRAM2>1</hadIRAM2>
             <hadIROM2>0</hadIROM2>
             <StupSel>8</StupSel>
@@ -897,6 +898,16 @@
               <FileName>chassis.c</FileName>
               <FileType>1</FileType>
               <FilePath>./Control/chassis.c</FilePath>
+            </File>
+            <File>
+              <FileName>pose_filter.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>./Control/pose_filter.c</FilePath>
+            </File>
+            <File>
+              <FileName>pose_filter.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>./Control/pose_filter.h</FilePath>
             </File>
             <File>
               <FileName>imu_xy.c</FileName>

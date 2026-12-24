@@ -1,4 +1,6 @@
 #include "fp_drive.h"
+#include "pose_filter.h"
+#include "robot_config.h"
 #include "motor_bus.h"
 #include "attitude.h"
 #include "race_io.h"
@@ -14,6 +16,7 @@ static struct {
     FpDriveState state;
     WheelOdometry last;
     ChassisVector pose, goal;
+    PoseFilter filter;
     float yaw_zero, best;
     uint16_t rpm;
     bool target, final_positions;
@@ -41,6 +44,7 @@ bool FpDrive_Begin(const RaceConfig *c, uint16_t x, uint16_t y, uint16_t yaw, ui
     nav.pose.y = -(float)y;
     nav.pose.yaw = -yaw * 0.01f;
     nav.yaw_zero = h.phase - nav.pose.yaw;
+    PoseFilter_Init(&nav.filter,nav.pose,h.angle_ms);
     nav.state.x = x;
     nav.state.y = y;
     nav.state.yaw = yaw;
@@ -85,27 +89,42 @@ void FpDrive_Stop(void)
     }
 }
 
-static bool update_pose(float heading)
+static bool update_pose(const HeadingSample *h)
 {
     FpDriveState *s = &nav.state;
     if (nav.phase != REST) {
         WheelOdometry sample = MotorBus_TrackRead();
         if (sample.frame != nav.last.frame) {
+            ChassisVector body;
             float turns[WHEEL_COUNT];
             unsigned i;
+            if (!sample.aligned.heading_valid) return false;
             for (i = 0; i < WHEEL_COUNT; ++i) {
                 int32_t delta = (int32_t)(sample.counts[i] - nav.last.counts[i]);
-                turns[i] = nav.settings.polarity[i] * (float)delta / 65536.0f;
+                float counts = (float)delta + nav.last.ahead_counts[i] - sample.ahead_counts[i];
+                turns[i] = nav.settings.polarity[i] * counts / ZDT_COUNTS_PER_TURN;
             }
-            if (!Chassis_IntegrateScaled(&nav.settings.travel.geometry, turns, &heading,
-                                         nav.settings.strafe_scale, &nav.pose)) return false;
-            nav.last = sample;
+            if (!Chassis_BodyDelta(&nav.settings.travel.geometry,turns,
+                                   nav.settings.strafe_scale,&body)) return false;
+            /* Final positions are stationary. If the angle packet was repeated,
+             * wait for a fresh one before acknowledging the final frame. */
+            if (nav.phase == VERIFY && sample.aligned.angle_ms == nav.filter.last_angle_ms) {
+                sample.aligned.phase = h->phase;
+                sample.aligned.angle_ms = h->angle_ms;
+            }
+            if (sample.aligned.angle_ms != nav.filter.last_angle_ms) {
+                if (!PoseFilter_Update(&nav.filter,body,sample.aligned.phase-nav.yaw_zero,
+                                       sample.aligned.angle_ms,NULL,0,0)) return false;
+                nav.last = sample;
+            }
         }
-    } else nav.pose.yaw = heading;
+    }
+    nav.pose = nav.filter.pose;
+    nav.pose.yaw = Chassis_Wrap(h->phase-nav.yaw_zero);
     if (nav.pose.x < 0 || nav.pose.x > 2400 || nav.pose.y > 0 || nav.pose.y < -2400) return false;
     s->x = (uint16_t)(nav.pose.x + .5f);
     s->y = (uint16_t)(-nav.pose.y + .5f);
-    s->yaw = (uint16_t)((unsigned)(36000.5f - heading * 100.0f) % 36000U);
+    s->yaw = (uint16_t)((unsigned)(36000.5f - nav.pose.yaw * 100.0f) % 36000U);
     return true;
 }
 
@@ -149,13 +168,12 @@ void FpDrive_Poll(uint32_t now)
 {
     MotorOutcome result;
     HeadingSample h = Attitude_Heading();
-    float yaw = Chassis_Wrap(h.phase - nav.yaw_zero);
     if (!nav.state.valid) return;
     if (!Heading_Fresh(&h,now) || h.generation != nav.settings.travel.generation) {
         fail("imu_stale");
         return;
     }
-    if (!update_pose(yaw)) { fail("fp_position"); return; }
+    if (!update_pose(&h)) { fail("fp_position"); return; }
     if (nav.target && now-nav.stamp >= WAYPOINT_LEASE_MS) { fail("fp_lost"); return; }
     if (nav.phase != REST && MotorBus_Result(&result)) {
         if (!result.ok || nav.phase == TRACK) { fail("wheel_feedback"); return; }
@@ -166,7 +184,8 @@ void FpDrive_Poll(uint32_t now)
             }
             nav.phase = VERIFY;
         } else {
-            if (!update_pose(yaw)) { fail("fp_position"); return; }
+            if (!update_pose(&h)) { fail("fp_position"); return; }
+            if (nav.final_positions && nav.last.frame != MotorBus_TrackRead().frame) return;
             nav.phase = REST;
             nav.state.busy = false;
         }
@@ -174,6 +193,6 @@ void FpDrive_Poll(uint32_t now)
     if (nav.phase == BRAKING || nav.phase == VERIFY || !nav.target) return;
     if (nav.phase == REST || now - nav.updated >= 10U) {
         nav.updated = now;
-        steer(yaw, &h, now);
+        steer(nav.pose.yaw, &h, now);
     }
 }

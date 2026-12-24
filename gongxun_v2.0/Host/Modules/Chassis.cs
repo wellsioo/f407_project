@@ -353,6 +353,7 @@ namespace Gongxun.Host
             trialKey = freePeak = lockedPeak = null;
             monitor.IsChecked = lockHeading.IsChecked = false;
             lastNav = -1;
+            nav.ToolTip = null;
             nav.Text = "待接收航向与角速度";
             ShowComparison(null);
             xyStatus.Text = "";
@@ -371,6 +372,7 @@ namespace Gongxun.Host
                 lastNav = -1;
                 navReady = false;
                 nav.Foreground = UI.Gold;
+                nav.ToolTip = null;
                 nav.Text = "航向显示已过期";
                 xyStatus.Text = "";
             }
@@ -451,7 +453,14 @@ namespace Gongxun.Host
                 Note.Text = "主控中止动作    "+result.Text;
                 return;
             }
+            if (frame.Type=="KF") {
+                nav.ToolTip = "本段 EKF    X "+frame.Get("x")+" mm    Y "+frame.Get("y")+" mm    航向 "+
+                    frame.Scaled("imu_md",1000,"°")+"\n四轮整帧 "+frame.Get("frames")+
+                    "    惯性位移采用 "+frame.Get("xy_used")+"    拒绝 "+frame.Get("xy_reject");
+                return;
+            }
             if (frame.Type=="NAV") {
+                nav.ToolTip = null;
                 lastNav = now;
                 navReady = frame.Get("ok")=="1";
                 xyStatus.Text = frame.Word(1)=="idle" && held==null && frame.Get("xy")!="—"

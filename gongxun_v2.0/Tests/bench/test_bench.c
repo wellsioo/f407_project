@@ -957,7 +957,7 @@ static void check_position_modes(void)
     DriveSettings settings={.polarity={1,-1,1,-1},.lock=ROBOT_LOCK_GAINS,.strafe_scale=1.0f};
     DriveGoal g={.mode=DRIVE_MOVE,.direction=FORWARD,.rpm=60,.distance_mm=50,.lock=true,.line_xy=true};
     const int raw_x[]={50,20,-50,-20}, raw_y[]={20,-50,-20,50};
-    const int along[]={0,50,15}, cross[]={0,20,6};
+    const int along[]={0,50}, cross[]={0,20};
     unsigned mode, mount, k;
     DriveOutput out;
     DriveCycle c={.now=0};
@@ -973,16 +973,24 @@ static void check_position_modes(void)
             c.sample.angle_ms=c.sample.gyro_ms=c.now=k*25;
             c.inertial_x=k ? raw_x[mount-1] : 0;
             c.inertial_y=k ? raw_y[mount-1] : 0;
+            c.aligned.heading_valid=c.aligned.xy_valid=true;
+            c.aligned.angle_ms=c.aligned.xy_ms=c.now;
+            c.aligned.x=c.inertial_x;
+            c.aligned.y=c.inertial_y;
             Drive_Update(&c,&out);
             if (!k) { assert(out.status==DRIVE_OK); continue; }
-            assert(out.report.delta_md==along[mode] && out.report.cross_mm==cross[mode]);
+            if (mode==LOC_FUSED) {
+                /* 50 mm jump against four motionless wheels fails the XY innovation gate. */
+                assert(out.report.kf_rejected==k && !out.report.kf_xy);
+                assert(out.report.delta_md==0 && out.report.cross_mm==0);
+            } else assert(out.report.delta_md==along[mode] && out.report.cross_mm==cross[mode]);
             assert(out.report.wheel_delta_mm==0 && out.report.wheel_cross_mm==0);
             if (mode==LOC_IMU && k==9) assert(out.status==DRIVE_DONE);
             else {
                 assert(out.status==DRIVE_OK);
                 if (mode==LOC_IMU) assert(out.axes[0].mode==AX_STOP);
                 else assert(out.axes[0].mode==AX_SPEED);
-                if (mode==LOC_FUSED) assert(out.report.trim_mrpm<0);
+                if (mode==LOC_FUSED) assert(out.report.trim_mrpm==0);
             }
         }
     }
@@ -1027,6 +1035,8 @@ static void check_line_xy(void)
             cycle.start=k==0;
             cycle.sample.angle_ms=cycle.sample.gyro_ms=cycle.now=k*25;
             cycle.complete_frame=k==2;
+            cycle.aligned.heading_valid=true;
+            cycle.aligned.angle_ms=cycle.now;
             for (w=0;w<4;++w) {
                 int side = w==0 || w==3 ? -direction : direction;
                 cycle.encoder_delta[w]= k==1 ? settings.polarity[w]*(side*30000+drift*6000) : 0;

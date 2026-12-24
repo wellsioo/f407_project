@@ -46,7 +46,7 @@ namespace Gongxun.Host
             lineXY.IsEnabled = lockHeading.IsEnabled && lockHeading.IsChecked==true;
             modeHint.Foreground = Experimental ? UI.Gold : UI.Muted;
             modeHint.Text = Experimental ?
-                (positionMode.SelectedIndex==1 ? "加速度积分" : "轮算 70% + 惯性 30%")+" · 静置 1 秒，单趟上限 7.5 秒" :
+                (positionMode.SelectedIndex==1 ? "加速度积分" : "轮算 + IMU 扩展卡尔曼滤波")+" · 静置 1 秒，单趟上限 7.5 秒" :
                 lockHeading.IsChecked!=true ? "勾选平移保向后可启用 XY 纠偏" :
                 lineXY.IsChecked!=true ? "仅保向，定距用轮算" : "轮算位移 + IMU 航向 · 直行纠 Y，横移纠 X";
             if (!Experimental && mounting.SelectedIndex>0)

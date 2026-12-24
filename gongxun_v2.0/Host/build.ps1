@@ -1,4 +1,4 @@
-param([switch]$Test,[switch]$Snapshots)
+param([switch]$Test,[switch]$Snapshots,[switch]$HardwareOnly)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $fx = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
@@ -13,19 +13,24 @@ $options = @('/nologo','/codepage:65001','/optimize+','/warnaserror+','/langvers
     "/r:$fx\WPF\PresentationFramework.dll","/r:$fx\WPF\PresentationCore.dll",
     "/resource:$PSScriptRoot\Shell.xaml,Shell.xaml",
     "/resource:$root\Config\race_fields.def,race_fields.def")
-# The Windows replay links the exact portable C mission. No peripheral drivers.
-$replay = Join-Path $outDir 'Gongxun.Replay.exe'
-$raceSources = @(Get-ChildItem "$root\Mission" -Filter '*.c' -File | Select-Object -ExpandProperty FullName)
-& gcc -std=c99 -O2 -Wall -Wextra -Werror -pedantic "-I$root\Mission" "-I$root\Config" "-I$root\Service" "-I$root\Board" @raceSources "$root\Config\race_config.c" "$root\Service\race_status.c" "$root\Service\fault_log.c" "$root\Tools\race_replay.c" "$root\Tools\race_time.c" -o $replay
-if ($LASTEXITCODE -ne 0) { throw 'Failed to build race replay' }
-$bin = Join-Path $PSScriptRoot 'bin'
-New-Item -ItemType Directory -Force -Path $bin | Out-Null
-Copy-Item -LiteralPath $replay -Destination $bin -Force
+if ($HardwareOnly) {
+    if ($Snapshots) { throw 'Replay tests require the complete Tools sources' }
+    Write-Warning 'Hardware UI only. Offline race replay will not be built.'
+} else {
+    # The Windows replay links the exact portable C mission. No peripheral drivers.
+    $replay = Join-Path $outDir 'Gongxun.Replay.exe'
+    $raceSources = @(Get-ChildItem "$root\Mission" -Filter '*.c' -File | Select-Object -ExpandProperty FullName)
+    & gcc -std=c99 -O2 -Wall -Wextra -Werror -pedantic "-I$root\Mission" "-I$root\Config" "-I$root\Service" "-I$root\Board" @raceSources "$root\Config\race_config.c" "$root\Service\race_status.c" "$root\Service\fault_log.c" "$root\Tools\race_replay.c" "$root\Tools\race_time.c" -o $replay
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to build race replay' }
+    $bin = Join-Path $PSScriptRoot 'bin'
+    New-Item -ItemType Directory -Force -Path $bin | Out-Null
+    Copy-Item -LiteralPath $replay -Destination $bin -Force
+}
 if ($Test -or $Snapshots) {
     $tests = @(Get-ChildItem "$PSScriptRoot\Tests" -Filter '*.cs' -File | Select-Object -ExpandProperty FullName)
     & $compiler @options /target:exe "/out:$outDir\HostTests.exe" @files @tests
     if ($LASTEXITCODE -ne 0) { throw 'Host tests failed to compile' }
-    $mode = if ($Snapshots) { 'snapshots' } else { 'tests' }
+    $mode = if ($HardwareOnly) { 'chassis' } elseif ($Snapshots) { 'snapshots' } else { 'tests' }
     & "$outDir\HostTests.exe" $mode
     if ($LASTEXITCODE -ne 0) { throw 'Host test failure' }
 }

@@ -1,4 +1,5 @@
 #include "attitude.h"
+#include "chassis.h"
 #include "runtime.h"
 #include "board.h"
 #include "serial.h"
@@ -43,13 +44,14 @@ const char *Attitude_BeginMoveXY(void)
     return error;
 }
 
-bool Attitude_MoveSample(uint32_t now, int32_t *x, int32_t *y)
+bool Attitude_MoveSample(uint32_t now, int32_t *x, int32_t *y, uint32_t *stamp)
 {
     bool valid;
     Runtime_Lock();
     valid = motion.valid && now - motion.stamp <= 25U;
     *x = motion.x;
     *y = motion.y;
+    if (stamp) *stamp = motion.stamp;
     Runtime_Unlock();
     return valid;
 }
@@ -74,15 +76,17 @@ void Attitude_BeginObservedXY(void)
 XYResult Attitude_ObservedXY(bool finish, uint32_t now, uint8_t mount, float yaw_offset)
 {
     XYResult snapshot;
+    float delta;
     Runtime_Lock();
     snapshot = ImuXY_Peek(&xy, XY_OBSERVE, now);
+    delta = xy.yaw - xy.run[XY_OBSERVE].yaw;
     if (finish) xy.run[XY_OBSERVE].active = false;
     Runtime_Unlock();
     if (!strcmp(snapshot.status,"live")) {
-        float angle = (yaw_offset + 90.0f*(mount-1U))*0.01745329252f;
-        float c = cosf(angle), s = sinf(angle);
-        snapshot.x = (int32_t)roundf(c*snapshot.raw_x - s*snapshot.raw_y);
-        snapshot.y = (int32_t)roundf(s*snapshot.raw_x + c*snapshot.raw_y);
+        ChassisVector centre = Chassis_CenterDisplacement(snapshot.raw_x,snapshot.raw_y,
+                                                          mount,yaw_offset,delta);
+        snapshot.x = (int32_t)roundf(centre.x);
+        snapshot.y = (int32_t)roundf(centre.y);
     }
     return snapshot;
 }

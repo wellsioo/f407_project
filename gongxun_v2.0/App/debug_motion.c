@@ -177,6 +177,13 @@ static void report_nav(void)
                   (long)nav.report.along_mm,(long)nav.report.trim_mrpm,
                   nav.mode==NAV_IDLE ? "-" : source_name(nav.source.mode),(unsigned)nav.lateral,
                   (long)nav.report.wheel_delta_mm);
+    if (nav.report.kf_frames) {
+        const DriveReport *r = &nav.report;
+        Console_Print("KF frames=%lu x=%ld y=%ld yaw_md=%ld imu_md=%ld wheel_md=%ld xy_used=%lu xy_reject=%lu\r\n",
+                      (unsigned long)r->kf_frames,(long)r->kf_x_mm,(long)r->kf_y_mm,
+                      (long)r->kf_yaw_md,(long)r->imu_yaw_md,(long)r->wheel_yaw_md,
+                      (unsigned long)r->kf_xy,(unsigned long)r->kf_rejected);
+    }
     if (nav.observer_mount && nav.distance_valid) {
         const char *state = nav.observer_status ? "last" : "live";
         XYResult imu = {.status=nav.observer_status, .x=nav.observer_x, .y=nav.observer_y};

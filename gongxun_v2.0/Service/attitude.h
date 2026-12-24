@@ -20,7 +20,7 @@ bool Attitude_StartProbe(void);
 bool Attitude_TakeProbe(ProbeResult *result);
 const char *Attitude_XYReady(void);
 const char *Attitude_BeginMoveXY(void);
-bool Attitude_MoveSample(uint32_t now, int32_t *x, int32_t *y);
+bool Attitude_MoveSample(uint32_t now, int32_t *x, int32_t *y, uint32_t *stamp);
 XYResult Attitude_EndMoveXY(void);
 XYResult Attitude_ManualXY(bool begin, bool finish);
 void Attitude_BeginObservedXY(void);

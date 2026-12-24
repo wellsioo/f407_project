@@ -558,7 +558,7 @@ namespace Gongxun.Host
             if(f.Type=="GONGXUN") Notify(source+"    ·    "+f.Word(1)+"    ·    "+f.Get("clock")+"    ·    复位标志 "+f.Get("reset_csr"));
             long now=clock.ElapsedMilliseconds;
             // 排队后才绘制的状态保留原接收时间，防止过期回包短暂解锁结束动作。
-            long receivedAt = f.Type=="FP" || f.Type=="RACE" ? now-Math.Max(0L,(long)(DateTime.Now-when).TotalMilliseconds) : now;
+            long receivedAt = f.Type=="FP" || f.Type=="RACE" || f.Type=="FIELD" ? now-Math.Max(0L,(long)(DateTime.Now-when).TotalMilliseconds) : now;
             foreach(var page in Pages) page.Receive(f,page==fp || page==race ? receivedAt : now);
         }
 

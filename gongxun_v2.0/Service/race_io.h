@@ -9,6 +9,7 @@ typedef struct {
     uint32_t ticket, started;
     HeadingSample initial;
     FieldPoint remainder;  /* 规划位置减轮式里程位置，沿下一段对应轴补回 */
+    FieldPoint control_position; /* accumulated centre from the selected position mode */
     FieldPoint encoder_position, imu_position; /* 两种传感器独立累计 */
     const char *imu_issue;
     float imu_yaw_offset;
@@ -28,6 +29,7 @@ bool RaceIo_ReadyMode(RaceIoMode mode, uint32_t now);
 void RaceIo_Start(RaceIo *io, const RaceConfig *cfg);
 void RaceIo_StartMode(RaceIo *io, const RaceConfig *cfg, RaceIoMode mode);
 void RaceIo_Poll(RaceIo *io, Race *race, uint32_t now);
+FieldPoint RaceIo_ControlPosition(const RaceIo *io);
 FieldPoint RaceIo_EncoderPosition(const RaceIo *io);
 const char *RaceIo_ImuPosition(const RaceIo *io, uint32_t now, bool finish, FieldPoint *position);
 void RaceIo_Stop(void);

@@ -111,6 +111,10 @@ namespace Gongxun.Host
             page.Receive(new Frame("NAV move ok=1 goal=500 delta=120 err=380 out=0 line=1 cross=-20 maxcross=25 along=-120 trim=4200 i_mrpm=500"),1700);
             Check(Child<TextBlock>(page.View,b=>b.Text.Contains("轮算 X -20 / Y -120") && b.Text.Contains("X 修正 4.2 RPM"))!=null,"signed wheel estimate");
             Check(Child<TextBlock>(page.View,b=>b.Text.Contains("积分修正 0.5 RPM"))!=null,"integral telemetry");
+            page.Receive(new Frame("KF frames=6 x=-20 y=-120 yaw_md=-350 imu_md=-340 xy_used=5 xy_reject=1"),1701);
+            Check(Child<TextBlock>(page.View,b=>b.ToolTip is string &&
+                  ((string)b.ToolTip).Contains("X -20 mm") && ((string)b.ToolTip).Contains("拒绝 1"))!=null,
+                  "EKF diagnostic frame");
             var mode=Child<ComboBox>(page.View,b=>b.Items.Contains("纯 IMU 定位"));
             var mount=Child<ComboBox>(page.View,b=>b.Items.Contains("朝车右"));
             sent.Clear();
@@ -935,6 +939,15 @@ namespace Gongxun.Host
             {
                 capture=args.Contains("snapshots");
                 TestProtocol();
+                if (args.Contains("chassis")) {
+                    var hardware = new Application {ShutdownMode=ShutdownMode.OnExplicitShutdown};
+                    SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(hardware.Dispatcher));
+                    TestWheelEncoder();
+                    TestChassisPidXY();
+                    FieldMapTests.Run();
+                    hardware.Shutdown();
+                    return 0;
+                }
                 PiTests.Run();
                 FpTests.Run();
                 RaceTests.Run(Folder);
@@ -945,6 +958,7 @@ namespace Gongxun.Host
                 TestServoTuning();
                 TestWheelEncoder();
                 TestChassisPidXY();
+                FieldMapTests.Run();
                 TestSurvey();
                 TestSerialUi();
                 System.Console.WriteLine("PASS mock COM42 -> SerialLink -> WPF open, split frame, command and unplug");

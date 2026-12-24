@@ -48,16 +48,54 @@ static WheelOdometry odometry;
 static unsigned odom_mask;
 static uint32_t odom_counts[WHEEL_COUNT];
 
-static void track_position(unsigned w, int32_t delta)
+static WheelReference references[WHEEL_COUNT];
+
+/* Interpolate each cumulative position back to the earliest reply. The
+ * reference must come from that same instant, not the end of the scan. */
+static bool align_wheels(uint32_t now, float ahead_counts[WHEEL_COUNT], WheelReference *ref)
 {
+    unsigned w, oldest = 0;
+    uint32_t age = 0;
+    for (w=0; w<WHEEL_COUNT; ++w) {
+        uint32_t t = now - encoder_at[w];
+        if (t > age) { age = t; oldest = w; }
+    }
+    for (w=0; w<WHEEL_COUNT; ++w) {
+        uint32_t ahead = age - (now - encoder_at[w]);
+        if (!sample_interval[w] || ahead > sample_interval[w]) return false;
+        ahead_counts[w] = (float)sample_delta[w] * (float)ahead / (float)sample_interval[w];
+    }
+    *ref = references[oldest];
+    return true;
+}
+
+static WheelReference reference_at(uint32_t now, bool xy)
+{
+    HeadingSample h = Attitude_Heading();
+    WheelReference ref = {0};
+    ref.phase = h.phase;
+    ref.angle_ms = h.angle_ms;
+    ref.heading_valid = Heading_Fresh(&h,now);
+    if (xy) ref.xy_valid = Attitude_MoveSample(now,&ref.x,&ref.y,&ref.xy_ms);
+    return ref;
+}
+
+static void track_position(unsigned w, int32_t delta, uint32_t now, bool final)
+{
+    WheelReference ref;
+    float ahead[WHEEL_COUNT] = {0};
     odom_counts[w] += (uint32_t)delta;
     odom_mask |= 1U << w;
     if (odom_mask != (1U << WHEEL_COUNT)-1U) return;
+    odom_mask = 0;
+    if (final) ref = reference_at(now,false);
+    else if (!align_wheels(now,ahead,&ref)) return;
     Runtime_Lock();
     memcpy(odometry.counts, odom_counts, sizeof(odom_counts));
+    memcpy(odometry.ahead_counts, ahead, sizeof(ahead));
+    odometry.aligned = ref;
     ++odometry.frame;
     Runtime_Unlock();
-    odom_mask = 0;
 }
 #define TELEMETRY_REPLY_MS 10U
 #define TELEMETRY_POLL_MS 10U
@@ -564,7 +602,8 @@ static void read_done(uint32_t now)
                 event(MOTOR_ENCODER_LOST, NULL);
                 finish();
             } else {
-                track_position(w, delta);
+                if (w == 0U) odom_mask = 0; /* flush any unfinished scan */
+                track_position(w, delta, now, true);
                 if (++cursor == 3U * WHEEL_COUNT) {
                     working.ok = true;
                     finish();
@@ -741,26 +780,27 @@ static void record_telemetry(const ZdtReply *r, uint32_t now)
         if (r->command != ZDT_POSITION) return;
         ++settle.samples;
     }
-    if (active.job != DRIVE || (!active.drive.distance_mm && !active.drive.waypoint && !active.drive.line_xy) ||
-        r->command != ZDT_POSITION) return;
+    if (active.job != DRIVE || r->command != ZDT_POSITION ||
+        (!active.drive.distance_mm && !active.drive.waypoint &&
+         !active.drive.line_xy)) return;
     for (w = 0U; w < WHEEL_COUNT; ++w) {
         if (axis_id[w] == r->address) {
             int32_t pos = signed_reply(r);
             int32_t delta = (int32_t)((uint32_t)pos - (uint32_t)enc_last[w]);
             /* 每轮预计约 100 ms 更新一次。突跳一整圈或从未更新都不能当里程。 */
-            if ((settle.active || active.drive.travel.yaw_limit || active.drive.waypoint || active.drive.line_xy) &&
+            if ((settle.active || active.drive.travel.yaw_limit || active.drive.waypoint ||
+                 active.drive.line_xy) &&
                 (delta < -65536 || delta > 65536)) {
                 event(MOTOR_ENCODER_LOST, NULL);
                 start_stop();
                 return;
             }
-            if (active.drive.waypoint) track_position(w, delta);
-            if (active.drive.distance_mm || active.drive.line_xy) {
-                sample_interval[w] = now - encoder_at[w];
-                sample_delta[w] = delta;
-                cross_mask |= 1U << w;
-            }
+            sample_interval[w] = now - encoder_at[w];
+            sample_delta[w] = delta;
             encoder_at[w] = now;
+            references[w] = reference_at(now,active.drive.source.mode == LOC_FUSED);
+            if (active.drive.waypoint) track_position(w,delta,now,false);
+            else cross_mask |= 1U << w;
             if (delta > 8 || delta < -8) progress_at[w] = now;
             enc_delta[w] = (int32_t)((uint32_t)enc_delta[w] + (uint32_t)delta);
             enc_last[w] = pos;
@@ -923,27 +963,6 @@ static bool lease_valid(uint32_t now)
     return valid;
 }
 
-/* 四轮轮询，按各轮最近两次反馈线性插值到本组最早的时刻。 */
-static void align_wheels(DriveCycle *cycle)
-{
-    unsigned w;
-    uint32_t age = 0;
-    cycle->complete_frame = false;
-    if (cycle->start) cross_mask = 0;
-    if (cross_mask != (1U << WHEEL_COUNT)-1U) return;
-    cross_mask = 0;
-    for (w=0; w<WHEEL_COUNT; ++w) {
-        uint32_t t = cycle->now - encoder_at[w];
-        if (t > age) age = t;
-    }
-    for (w=0; w<WHEEL_COUNT; ++w) {
-        uint32_t ahead = age - (cycle->now - encoder_at[w]);
-        if (!sample_interval[w] || ahead > sample_interval[w]) return;
-        cycle->ahead_counts[w] = (float)sample_delta[w] * (float)ahead / (float)sample_interval[w];
-    }
-    cycle->complete_frame = true;
-}
-
 static bool control_step(uint32_t now, bool emit, DriveOutput *output)
 {
     const DriveRequest *req = &active.drive;
@@ -956,12 +975,20 @@ static bool control_step(uint32_t now, bool emit, DriveOutput *output)
     }
     cycle.sample = Attitude_Heading();
     if (req->source.mode != LOC_ENCODER)
-        cycle.inertial_valid = Attitude_MoveSample(now,&cycle.inertial_x,&cycle.inertial_y);
+        cycle.inertial_valid = Attitude_MoveSample(now,&cycle.inertial_x,&cycle.inertial_y,NULL);
     memcpy(cycle.encoder_delta, enc_delta, sizeof(cycle.encoder_delta));
     cycle.start = !sent;
     cycle.stopped_verified = settle.active && settle.samples == STOP_ALL_SAMPLES;
     cycle.emit = emit;
-    align_wheels(&cycle);
+    if (cycle.start) cross_mask = 0;
+    if (cycle.stopped_verified) {
+        /* All final positions were read after two complete zero-speed scans. */
+        cycle.complete_frame = true;
+        cycle.aligned = reference_at(now,req->source.mode == LOC_FUSED);
+    } else if (!settle.active && cross_mask == (1U << WHEEL_COUNT)-1U) {
+        cycle.complete_frame = align_wheels(now,cycle.ahead_counts,&cycle.aligned);
+    }
+    if (cycle.complete_frame) cross_mask = 0;
     if (!Dispatch_Control(&cycle, output)) {
         event(MOTOR_CONTROL_TIMEOUT, NULL);
         start_stop();
@@ -979,6 +1006,8 @@ static bool control_step(uint32_t now, bool emit, DriveOutput *output)
         output->status == DRIVE_STOP_TIMEOUT)) {
         navigation.distance_along_mm = output->report.wheel_delta_mm;
         navigation.distance_cross_mm = output->report.wheel_cross_mm;
+        navigation.control_along_mm = output->report.delta_md;
+        navigation.control_cross_mm = output->report.cross_mm;
         navigation.distance_reverse = req->target.x < 0.0f || req->target.y < 0.0f;
         navigation.distance_valid = true;
     }
@@ -1023,7 +1052,8 @@ static void drive_step(uint32_t now)
             uint32_t prog_limit = bus_tolerant ? 1400U : 850U;
             if (req->line_xy && !req->distance_mm) enc_limit = 350U;
             for (w = 0; w < WHEEL_COUNT; ++w) {
-                if (now - encoder_at[w] > enc_limit || (!req->waypoint && now - progress_at[w] > prog_limit)) {
+                if (now - encoder_at[w] > enc_limit ||
+                    (!req->waypoint && now - progress_at[w] > prog_limit)) {
                     event(MOTOR_ENCODER_LOST, NULL);
                     start_stop();
                     return;

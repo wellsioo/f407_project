@@ -31,6 +31,30 @@ void RaceStatus_Format(char out[RACE_LINE_SIZE], const Race *r, const char *mode
         snprintf(out, RACE_LINE_SIZE, "ERR RACE status_length");
 }
 
+/* One complete map per line. Two 12-bit millimetre coordinates per post
+ * keep all 24 centres within the console's 320-byte line limit. */
+void RaceStatus_Field(char out[RACE_LINE_SIZE], const Race *r, const char *mode,
+                      FieldPoint centre, int32_t yaw_md, bool fresh, uint32_t now)
+{
+    static const char *const states[] = {"idle", "running", "done", "fault"};
+    unsigned i;
+    int used = snprintf(out,RACE_LINE_SIZE,
+        "FIELD mode=%s state=%s run=%lu t=%lu zone=%ld x=%ld y=%ld yaw_md=%ld imu=%u n=%u p=",
+        mode,states[r->state],(unsigned long)r->started,(unsigned long)now,(long)r->cfg->zone,
+        (long)centre.x,(long)centre.y,(long)yaw_md,(unsigned)fresh,(unsigned)r->map.count);
+    if (used < 0 || r->map.count > MAX_POSTS || used+6*(int)r->map.count+2 >= (int)RACE_LINE_SIZE) {
+        out[0] = 0;
+        return;
+    }
+    if (!r->map.count) { out[used++] = '-'; out[used] = 0; }
+    for (i=0; i<r->map.count; ++i) {
+        FieldPoint p = r->map.post[i];
+        if (p.x<0 || p.x>2400 || p.y<0 || p.y>2400) { out[0]=0; return; }
+        snprintf(out+used,7,"%03X%03X",(unsigned)p.x,(unsigned)p.y);
+        used += 6;
+    }
+}
+
 void RaceStatus_Sight(char out[RACE_LINE_SIZE], const Sight *s, unsigned needed)
 {
     const Action *a = &s->target;

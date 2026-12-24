@@ -55,6 +55,7 @@ namespace Gongxun.Host
             this.profile = profile;
             this.trace = trace;
             this.clock = clock;
+            Field.Zone=profile["zone"].Value;
             scenario.SelectedIndex = 1;
             desktop = UI.Button("电脑演练", RunLocal, true);
             dry = UI.Button("板端空跑", Dry);
@@ -135,7 +136,7 @@ namespace Gongxun.Host
             timing.Margin = new Thickness(0, 6, 0, 0);
             box.Children.Add(timing);
             // 实车时让就绪、故障和路径点紧跟发车控件，小窗口也能直接看到。
-            View.Children.Insert(View.Children.IndexOf(legResult)+1,UI.Box(box));
+            BuildField(box);
             Footer();
             Note.Margin = new Thickness(0, 9, 0, 0);
             EnableControls();
@@ -180,6 +181,10 @@ namespace Gongxun.Host
             chassis.IsEnabled = canUse && live();
             segmentTools.IsEnabled = canUse && live();
             if (canUse && live()) RefreshLeg();
+            if (drawing!=null && Field.Pose==null && !running && Field.Zone!=profile["zone"].Value) {
+                Field.Zone=profile["zone"].Value;
+                RefreshField(clock());
+            }
             go.IsEnabled = CanStartChassis();
             query.IsEnabled = live();
             wait.IsEnabled = canUse && !live();
@@ -348,6 +353,9 @@ namespace Gongxun.Host
             legMode.SelectedIndex=legMount.SelectedIndex=legAdvance.SelectedIndex=0;
             legResult.Text="";
             ++generation;
+            Field.Clear();
+            Field.Zone=profile["zone"].Value;
+            RefreshField(clock());
             base.Reset();
             replay.Clear();
             loading = running = false;
@@ -363,6 +371,7 @@ namespace Gongxun.Host
         public override void Tick(long now)
         {
             base.Tick(now);
+            if (Field.Stale(now)!=drawing.Stale) RefreshField(now);
             if (remoteRunning && now>=nextBeat) {
                 nextBeat=now+200;
                 if (now-lastChassis>=750 || !RemoteCommand("race beat "+ticket)) {
@@ -423,6 +432,7 @@ namespace Gongxun.Host
 
         public override void Receive(Frame f, long now)
         {
+            if (Field.Receive(f,now)) RefreshField(clock());
             if (f.Type=="MOVE" && f.Word(1)=="done" && remoteRunning) ShowLegResult(f);
             if (remoteRunning && f.Type=="ERR" && f.Word(1)=="MOVE" && f.Word(2)=="stop_verify_timeout") {
                 legResult.Foreground=UI.Red;

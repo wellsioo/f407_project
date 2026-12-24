@@ -50,13 +50,22 @@ typedef struct {
     TravelCalibration travel;
 } DriveRequest;
 
+/* IMU snapshot taken at the common (oldest) wheel timestamp. */
+typedef struct {
+    float phase;
+    uint32_t angle_ms, xy_ms;
+    int32_t x, y;
+    bool heading_valid, xy_valid;
+} WheelReference;
+
 typedef struct {
     DriveRequest request;
     HeadingSample sample;
     bool inertial_valid;
     int32_t inertial_x, inertial_y; /* 模块起步坐标，mm，未经停车后零速修正 */
     int32_t encoder_delta[WHEEL_COUNT];
-    /* 各轮晚于共同采样时刻的估算增量，专用于横偏反馈。 */
+    WheelReference aligned;
+    /* Counts newer than the common timestamp are carried into the next frame. */
     float ahead_counts[WHEEL_COUNT];
     bool complete_frame, stopped_verified;
     uint32_t now;
@@ -68,6 +77,8 @@ typedef struct {
     int32_t integral_mrpm;
     int32_t sampled_cross_mm, max_cross_mm, trim_mrpm, along_mm;
     int32_t wheel_delta_mm, wheel_cross_mm;
+    int32_t kf_x_mm, kf_y_mm, kf_yaw_md, imu_yaw_md, wheel_yaw_md;
+    uint32_t kf_frames, kf_xy, kf_rejected;
     int32_t cross_mm;  /* 定距时垂直于本段的带符号位移。沿 X 行驶时为 +Y，沿 Y 时为 +X。 */
 } DriveReport;
 

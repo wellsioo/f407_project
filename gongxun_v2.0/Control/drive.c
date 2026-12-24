@@ -1,4 +1,5 @@
 #include "drive.h"
+#include "pose_filter.h"
 #include "robot_config.h"
 #include <math.h>
 #include <string.h>
@@ -12,7 +13,9 @@ static uint32_t start_ms, last_step, settle_ms;
 static Wheels velocity;
 static ChassisVector pose;
 static ChassisVector estimate; /* 闭环采用的坐标。pose 始终保留独立轮算。 */
-static const float fusion_imu_weight = 0.30f;
+static PoseFilter filter;
+static float pending_counts[WHEEL_COUNT]; /* Includes the last scan's unaligned tail. */
+static float initial_heading;
 static float move_yaw_origin;
 static bool move_settling;
 static struct {
@@ -134,6 +137,8 @@ static bool begin(const DriveCycle *cycle)
     memset(&line, 0, sizeof(line));
     line.peak_mm = -1;
     move_yaw_origin = s->phase;
+    memset(pending_counts,0,sizeof(pending_counts));
+    memset(&filter,0,sizeof(filter));
     memset(&velocity, 0, sizeof(velocity));
     memset(&pose, 0, sizeof(pose));
     memset(&estimate, 0, sizeof(estimate));
@@ -149,77 +154,91 @@ static bool begin(const DriveCycle *cycle)
             control.target = r->travel.heading;
             move_yaw_origin = r->travel.heading;
         }
+        initial_heading = s->phase - move_yaw_origin;
+        pose.yaw = initial_heading;
+        PoseFilter_Init(&filter,pose,s->angle_ms);
         return true;
     }
     reference = s->yaw;
     return !r->hold || (s->has_angle && start_ms - s->angle_ms <= IMU_CONTROL_AGE_MS);
 }
 
-/* 定距用最新行程，横偏用整组对齐值。保留轮算独立检查漂移，禁止失效后换源。 */
+/* Only the common-time pose is committed to the EKF. Keep the newer
+ * counts for braking, never use a single wheel as an angular increment. */
+static bool update_filter(const DriveCycle *cycle, DriveReport *report)
+{
+    const DriveRequest *r = &cycle->request;
+    const WheelReference *ref = &cycle->aligned;
+    float raw = cycle->sample.phase - move_yaw_origin;
+    float turns[WHEEL_COUNT];
+    unsigned i;
+    for (i=0; i<WHEEL_COUNT; ++i) pending_counts[i] += (float)cycle->encoder_delta[i];
+    if (cycle->complete_frame && ref->heading_valid && ref->angle_ms != filter.last_angle_ms) {
+        ChassisVector body, xy;
+        bool use_xy = r->source.mode == LOC_FUSED && ref->xy_valid;
+        for (i=0; i<WHEEL_COUNT; ++i)
+            turns[i] = (pending_counts[i]-cycle->ahead_counts[i])*r->polarity[i]/ZDT_COUNTS_PER_TURN;
+        if (!Chassis_BodyDelta(&r->travel.geometry,turns,r->strafe_scale,&body)) return false;
+        if (use_xy) xy = Chassis_CenterDisplacement(ref->x,ref->y,r->source.mount,
+                                                   initial_heading,ref->phase-travel.origin);
+        if (!PoseFilter_Update(&filter,body,ref->phase-move_yaw_origin,ref->angle_ms,
+                               use_xy ? &xy : NULL,ref->xy_ms,cycle->now-start_ms)) return false;
+        memcpy(pending_counts,cycle->ahead_counts,sizeof(pending_counts));
+    }
+    estimate = filter.pose;
+    for (i=0; i<WHEEL_COUNT; ++i)
+        turns[i] = pending_counts[i]*r->polarity[i]/ZDT_COUNTS_PER_TURN;
+    if (!Chassis_IntegrateScaled(&r->travel.geometry,turns,&raw,r->strafe_scale,&estimate))
+        return false;
+    report->kf_x_mm = (int32_t)roundf(filter.pose.x);
+    report->kf_y_mm = (int32_t)roundf(filter.pose.y);
+    report->kf_yaw_md = (int32_t)roundf(1000.0f*filter.pose.yaw);
+    report->imu_yaw_md = (int32_t)roundf(1000.0f*raw);
+    report->wheel_yaw_md = (int32_t)roundf(1000.0f*filter.wheel_yaw);
+    report->kf_frames = filter.frames;
+    report->kf_xy = filter.xy_updates;
+    report->kf_rejected = filter.xy_rejected;
+    return true;
+}
+
 static DriveStatus locate(const DriveCycle *cycle, DriveReport *report)
 {
     const DriveRequest *r = &cycle->request;
     float wheel = traveled(r,&pose);
-    float x, y, weight, tolerance;
-    estimate = pose;
+    ChassisVector xy;
+    float tolerance;
     report->wheel_delta_mm = (int32_t)roundf(wheel);
     report->wheel_cross_mm = (int32_t)roundf(r->target.x ? pose.y : pose.x);
-    if (r->source.mode == LOC_ENCODER) return DRIVE_OK;
+    if (r->source.mode == LOC_ENCODER) {
+        if (!r->lock_heading) estimate = pose;
+        return DRIVE_OK;
+    }
     if (!cycle->inertial_valid) return DRIVE_XY_INVALID;
     if (cycle->now-start_ms >= 7500U) return DRIVE_XY_LIMIT;
-    x = (float)cycle->inertial_x;
-    y = (float)cycle->inertial_y;
-    switch (r->source.mount) {
-    case 1: break;
-    case 2: x = -(float)cycle->inertial_y; y = (float)cycle->inertial_x; break;
-    case 3: x = -x; y = -y; break;
-    case 4: x = (float)cycle->inertial_y; y = -(float)cycle->inertial_x; break;
-    default: return DRIVE_XY_INVALID;
-    }
-    /* 轮子分时读数有延迟，给运动中的比较留余量。定距另设独立轮算上限。 */
+    xy = Chassis_CenterDisplacement(cycle->inertial_x,cycle->inertial_y,r->source.mount,
+                                     initial_heading,cycle->sample.phase-travel.origin);
+    /* Retain the independent wheel safety checks, even if EKF gating rejects XY. */
     tolerance = fminf(200.0f, 80.0f + 0.18f*fabsf(wheel));
-    if (fabsf(x-pose.x)>tolerance || fabsf(y-pose.y)>tolerance ||
+    if (fabsf(xy.x-pose.x)>tolerance || fabsf(xy.y-pose.y)>tolerance ||
         wheel < -40.0f || (r->distance_mm && wheel > r->distance_mm + fmaxf(50.0f,0.15f*r->distance_mm)))
         return DRIVE_XY_DISAGREE;
-    weight = r->source.mode == LOC_IMU ? 1.0f : fusion_imu_weight;
-    estimate.x = (1.0f-weight)*pose.x + weight*x;
-    estimate.y = (1.0f-weight)*pose.y + weight*y;
+    if (r->source.mode == LOC_IMU) estimate = xy;
     return DRIVE_OK;
 }
 
 static void line_feedback(const DriveCycle *cycle, DriveReport *report)
 {
     const DriveRequest *r = &cycle->request;
-    if (cycle->complete_frame) {
-        ChassisVector ahead = {0,0,0};
-        float turns[WHEEL_COUNT];
-        unsigned w;
-        ahead.yaw = pose.yaw;
-        for (w=0; w<WHEEL_COUNT; ++w)
-            turns[w] = cycle->ahead_counts[w] * r->polarity[w] / ZDT_COUNTS_PER_TURN;
-        if (Chassis_IntegrateScaled(&r->travel.geometry,turns,&pose.yaw,r->strafe_scale,&ahead)) {
-            line.x = pose.x - ahead.x;
-            line.y = pose.y - ahead.y;
-            if (line.peak_mm < 0) line.peak_mm = 0;
-        }
-    }
-    if (r->source.mode == LOC_IMU) {
-        line.x = estimate.x;
-        line.y = estimate.y;
+    if (r->source.mode == LOC_IMU || filter.frames) {
+        const ChassisVector *aligned = r->source.mode == LOC_IMU ? &estimate : &filter.pose;
+        line.x = aligned->x;
+        line.y = aligned->y;
         if (line.peak_mm < 0) line.peak_mm = 0;
     }
-    /* 保存对齐后的轮算，融合时只取一次加权，避免重复混入上一拍估计。 */
-    {
-        float x = line.x, y = line.y;
-        if (r->source.mode == LOC_FUSED) {
-            x = estimate.x + (1.0f-fusion_imu_weight)*(line.x-pose.x);
-            y = estimate.y + (1.0f-fusion_imu_weight)*(line.y-pose.y);
-        }
-        report->sampled_cross_mm = (int32_t)roundf(r->target.x ? y : x);
-        report->along_mm = (int32_t)roundf(r->target.x ? x : y);
-        if (line.peak_mm >= 0 && fabsf((float)report->sampled_cross_mm) > line.peak_mm)
-            line.peak_mm = (int32_t)fabsf((float)report->sampled_cross_mm);
-    }
+    report->sampled_cross_mm = (int32_t)roundf(r->target.x ? line.y : line.x);
+    report->along_mm = (int32_t)roundf(r->target.x ? line.x : line.y);
+    if (line.peak_mm >= 0 && fabsf((float)report->sampled_cross_mm) > line.peak_mm)
+        line.peak_mm = (int32_t)fabsf((float)report->sampled_cross_mm);
     report->max_cross_mm = line.peak_mm;
     report->trim_mrpm = (int32_t)(1000.0f * line.trim);
 }
@@ -262,7 +281,8 @@ static void feedback(const DriveCycle *cycle, DriveOutput *out)
         }
     }
     if (r->lock_heading) {
-        out->fault = Heading_Update(&control, s, cycle->now, r->position_rpm);
+        /* Steering and turn completion always use the unwrapped JY901S phase. */
+        out->fault = Heading_Update(&control,s,cycle->now,r->position_rpm);
         if (r->travel.yaw_limit && out->fault == HEADING_OK &&
             fabsf(control.error) > (float)r->travel.yaw_limit)
             out->fault = HEADING_DEVIATION;
@@ -281,6 +301,10 @@ static void feedback(const DriveCycle *cycle, DriveOutput *out)
         }
     }
     if (r->distance_mm || r->line_xy) {
+        if (r->lock_heading && r->source.mode != LOC_IMU && !update_filter(cycle,report)) {
+            out->status = DRIVE_INVALID;
+            return;
+        }
         out->status = locate(cycle,report);
         if (out->status != DRIVE_OK) return;
         line_feedback(cycle, report);

@@ -298,6 +298,8 @@ static void vehicle_tick(void)
                 fprintf(stderr,"Unexpected QR coordinates: %s",report);
                 assert(false);
             }
+            assert(strstr(report,"FIELD mode=chassis state=running ") &&
+                   strstr(report," yaw_md=0 imu=1 n=0 p=-"));
             saw_lateral_xy = true;
         }
     }
@@ -363,6 +365,8 @@ static void run_vehicle(unsigned long hash, ExpectedRun expected)
         assert(strstr((char *)bytes, "pick=12 put=12"));
         assert(strstr((char *)bytes, simulated_zone==1 ?
                       "x=2250 y=2250 posts=1" : "x=2250 y=150 posts=1"));
+        assert(strstr((char *)bytes,"FIELD mode=auto state=done ") &&
+               strstr((char *)bytes," imu=1 n=1 p="));
         assert(motor_moves-first_motion > 100 && !Servo_Busy());
         if (pi_display) {
             assert(raw_windows == 6 && shown == 26 && !refresh_count && !code_writes);

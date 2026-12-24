@@ -14,6 +14,7 @@
 #include "runtime.h"
 #include <string.h>
 #include <stdio.h>
+#include <math.h>
 
 static struct {
     RaceConfig cfg;
@@ -36,6 +37,7 @@ static uint32_t pressed_at;
 static uint32_t edge_ms, reported_at, sim_at;
 static char status[RACE_LINE_SIZE] = "RACE mode=- state=idle stage=- error=-";
 static bool changed;
+static char field_status[RACE_LINE_SIZE];
 static Sight latest;
 static unsigned required_frames;
 static uint32_t last_report;
@@ -91,10 +93,11 @@ static void record_and_show_fault(const Race *r, const char *err_override, Match
                           id, Match_StageName(err_override ? stage_override : r->segment));
 }
 
-static void publish(const char *line, uint32_t now, const Sight *sight)
+static void publish_snapshot(const char *line, uint32_t now, const Sight *sight, const char *field)
 {
     Runtime_Lock();
     strcpy(status, line);
+    strcpy(field_status,field ? field : "");
     if (sight) latest = *sight;
     else latest.ticket = 0;
     changed = true;
@@ -102,9 +105,14 @@ static void publish(const char *line, uint32_t now, const Sight *sight)
     reported_at = now;
 }
 
+static void publish(const char *line, uint32_t now, const Sight *sight)
+{
+    publish_snapshot(line,now,sight,NULL);
+}
+
 void RaceApp_Report(bool force)
 {
-    char line[RACE_LINE_SIZE];
+    char line[RACE_LINE_SIZE], field[RACE_LINE_SIZE];
     bool report;
     Sight sight;
     unsigned needed;
@@ -115,11 +123,13 @@ void RaceApp_Report(bool force)
         return;
     }
     strcpy(line, status);
+    strcpy(field,field_status);
     sight = latest;
     needed = required_frames;
     changed = false;
     Runtime_Unlock();
     Console_Print("%s\r\n", line);
+    if (field[0]) Console_Print("%s\r\n",field);
     if (sight.ticket && (force || last_report != sight.ticket)) {
         last_report = sight.ticket;
         RaceStatus_Sight(line, &sight, needed);
@@ -292,7 +302,7 @@ static void start(uint32_t now)
         sim_at = now - 25U;
     } else {
         RaceIo_StartMode(&io, &request.cfg, io_mode());
-        io.encoder_position = io.imu_position = race.position;
+        io.control_position = io.encoder_position = io.imu_position = race.position;
         io.source = request.test.source;
         io.test_rpm = request.test.rpm;
     }
@@ -517,7 +527,15 @@ void RaceApp_Poll(uint32_t now)
                          (long)encoder.x, (long)encoder.y, (long)imu.x, (long)imu.y);
             if (added < 0 || (size_t)added >= sizeof(line)-used) line[used] = '\0';
         }
-        publish(line, now, &race.sight);
+        if (request.mode == RUN_AUTO || request.mode == RUN_CHASSIS || request.mode == RUN_DRY) {
+            char field[RACE_LINE_SIZE];
+            HeadingSample h = Attitude_Heading();
+            bool fresh = real && Heading_Fresh(&h,now) && h.generation == io.initial.generation;
+            int32_t yaw_md = fresh ? (int32_t)roundf(1000.0f*Chassis_Wrap(h.phase-io.initial.phase)) : 0;
+            RaceStatus_Field(field,&race,mode_name(),real ? RaceIo_ControlPosition(&io) : race.position,
+                             yaw_md,fresh,now);
+            publish_snapshot(line,now,&race.sight,field);
+        } else publish(line,now,&race.sight);
     }
     if (race.state != RACE_RUNNING) {
         if (real) {

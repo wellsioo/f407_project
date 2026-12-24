@@ -11,12 +11,20 @@ typedef struct {
 } ChassisGeometry;
 typedef struct { float rpm[4]; } Wheels;
 
+/* Relative to body centre: 150-90 mm forward and 120-140 mm left. */
+#define IMU_FORWARD_MM 60.0f
+#define IMU_LEFT_MM (-20.0f)
+ChassisVector Chassis_CenterDisplacement(float x, float y, uint8_t mount,
+                                        float initial_deg, float delta_deg);
 float Chassis_Wrap(float degrees);
 /* Three inputs expressed as equivalent motor rpm. Uniform speed saturation. */
 bool Chassis_Mix(ChassisVector cmd, float limit, Wheels *out);
 /* World velocity (mm/s, deg/s) -> motor rpm. Heading measured from world X. */
 bool Chassis_World(const ChassisGeometry *g, ChassisVector world, float heading,
                    float limit, Wheels *out);
+/* Inverse kinematics before rotation into world axes, in mm and degrees. */
+bool Chassis_BodyDelta(const ChassisGeometry *g, const float turns[4],
+                       float strafe_scale, ChassisVector *delta);
 /* Integrate signed, polarity-normalized motor revolution increments.
  * Optional yaw_deg is the new absolute heading from the IMU. */
 bool Chassis_Integrate(const ChassisGeometry *g, const float turns[4],
