@@ -317,7 +317,7 @@ static void check_offline_route(void)
     c.pose[RAW_POSE].lift = c.safe_lift;
     assert(RaceConfig_Check(&c));
     for (zone=1;zone<=2;++zone) {
-        unsigned reached = 0;
+        unsigned reached = 0, turns = 0;
         uint32_t now = 0;
         c.zone = zone;
         assert(Race_BeginChassis(&r, &c, now));
@@ -327,18 +327,38 @@ static void check_offline_route(void)
             const RaceOrder *order = Race_Next(&r, now);
             if (order) {
                 RaceReply reply = {.ticket = order->ticket};
-                assert(order->action.type == DRIVE_LINE);
                 assert(reached < sizeof(expected)/sizeof(expected[0]) && r.segment == expected[reached]);
-                if (r.leg+1 == r.route.count) ++reached;
+                if (order->action.type == TURN_TO) {
+                    assert(r.heading_deg != order->action.value);
+                    assert(Route_TurnClear(&c,r.position));
+                    assert(r.leg > 0 && r.leg < r.route.count);
+                    ++turns;
+                } else {
+                    assert(order->action.type == DRIVE_LINE);
+                    if (r.leg+1 == r.route.count) {
+                        int target = r.segment == GO_PROCESS ? 180 : r.segment == GO_STORE ? 90 : 0;
+                        assert(r.heading_deg == target);
+                        ++reached;
+                    }
+                }
                 assert(Race_Reply(&r, &reply, now));
             }
             now += 25U;
         }
         assert(r.state == RACE_DONE && reached == sizeof(expected)/sizeof(expected[0]));
+        assert(turns == 6 && r.heading_deg == 0);
         if (zone==2) assert(r.elapsed>180000U);
         assert(r.position.x == Route_Home(&c).x && r.position.y == Route_Home(&c).y);
         assert(!r.match.code[0] && !r.match.actual.picked && !r.match.actual.placed);
     }
+    assert(!Route_TurnClear(&c,c.dock[DOCK_PROCESS]));
+    assert(!Route_TurnClear(&c,c.dock[DOCK_STORE]));
+    assert(Route_TurnClear(&c,(FieldPoint){1200,1200}));
+    /* 中央直道没有转身空间的短段，必须在发出电机指令之前拒绝。 */
+    c.dock[DOCK_RAW] = (FieldPoint){1200,800};
+    c.dock[DOCK_PROCESS] = (FieldPoint){1200,600};
+    assert(Race_BeginSegment(&r,&c,0,SITE_RAW,SITE_PROCESS,false,500));
+    assert(!Race_Next(&r,1) && r.state==RACE_FAULT && !strcmp(r.error,"turn_space"));
     c.dock[DOCK_QR].x = 2250;
     c.dock[DOCK_QR].y = 2250; /* Zone 1 is blocked when starting in zone 2. */
     assert(!Race_BeginChassis(&r, &c, 0) && !strcmp(r.error,"no_route"));

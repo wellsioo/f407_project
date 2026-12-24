@@ -11,3 +11,10 @@
 *.o
 *.obj
 __pycache__/
+
+# Host/build.ps1 compiles these sources, including the time model for TURN_TO.
+!/Tools/
+/Tools/*
+!/Tools/race_replay.c
+!/Tools/race_time.c
+!/Tools/race_time.h

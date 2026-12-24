@@ -7,6 +7,8 @@ namespace Gongxun.Host
     {
         private static readonly Dictionary<string,string> Names = new Dictionary<string,string> {
             {"host_lost","上位机续发超时，空场底盘已中止，请确认停稳"},
+            {"turn","原地转向"}, {"turn_space","沿途转身空间不足，请检查车体外廓、余量和工位坐标"},
+            {"turn_failed","转向反向、停滞或超时，请检查轮向和 IMU"},
             {"xy_invalid","惯性积分中断，检查 IMU 三种帧和振动"},
             {"xy_limit","惯性单段超过 7.5 秒"},
             {"xy_disagree","轮算与惯性差异过大或轮程越界，检查安装方向与打滑"},

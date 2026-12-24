@@ -143,6 +143,8 @@ static void remember(MotorEventKind kind)
     if (kind == MOTOR_ARM) {
         working.arm = *ArmLink_Report();
         working.ok = working.arm.error == ARM_OK && !working.arm.moving;
+    } else if (kind == MOTOR_TURN_DONE) {
+        working.ok = true;
     } else if (kind == MOTOR_MOVE_DONE) {
         working.error_mm = navigation.report.error_md;
         working.cross_mm = navigation.report.cross_mm;
@@ -324,7 +326,7 @@ bool MotorBus_CheckStopped(uint32_t now)
     return submit(r);
 }
 
-/* 只用于定距已完成连续零速和最终位置读回之后。 */
+/* 定距已连续零速并读回末位置，或自动定角已稳定并持续采集四轮位置后，复查停轮。 */
 bool MotorBus_ConfirmDistanceStop(uint32_t now)
 {
     Request r = {.job = STILL, .confirm_distance = true};
@@ -741,7 +743,8 @@ static void record_telemetry(const ZdtReply *r, uint32_t now)
         if (r->command != ZDT_POSITION) return;
         ++settle.samples;
     }
-    if (active.job != DRIVE || (!active.drive.distance_mm && !active.drive.waypoint && !active.drive.line_xy) ||
+    if (active.job != DRIVE || (!active.drive.distance_mm && !active.drive.waypoint &&
+        !active.drive.line_xy && !active.drive.travel.yaw_limit) ||
         r->command != ZDT_POSITION) return;
     for (w = 0U; w < WHEEL_COUNT; ++w) {
         if (axis_id[w] == r->address) {
@@ -786,7 +789,7 @@ static void telemetry_step(uint32_t now, uint32_t remaining_ms)
         if (now-settle.since < 25U || settle.samples >= STOP_ALL_SAMPLES) return;
         id = axis_id[settle.samples % WHEEL_COUNT];
         code = settle.samples < STOP_SPEED_SAMPLES ? ZDT_SPEED : ZDT_POSITION;
-    } else if (active.drive.distance_mm || active.drive.waypoint) {
+    } else if (active.drive.distance_mm || active.drive.waypoint || active.drive.travel.yaw_limit) {
         id = axis_id[telemetry_slot % WHEEL_COUNT];
         code = ZDT_POSITION;
     } else {
@@ -794,7 +797,8 @@ static void telemetry_step(uint32_t now, uint32_t remaining_ms)
         code = telemetry_slot % 2U ? ZDT_POSITION : ZDT_SPEED;
     }
     if (zdt_begin(&reader,id,code,now,TELEMETRY_REPLY_MS,tx) && transmit(tx,sizeof(tx),now)) {
-        uint8_t limit = (active.drive.distance_mm || active.drive.waypoint) ? WHEEL_COUNT : (uint8_t)(2U * WHEEL_COUNT);
+        uint8_t limit = (active.drive.distance_mm || active.drive.waypoint || active.drive.travel.yaw_limit)
+                      ? WHEEL_COUNT : (uint8_t)(2U * WHEEL_COUNT);
         telemetry_slot = (uint8_t)((telemetry_slot + 1U) % limit);
         telemetry_last_query = now;
     } else zdt_cancel(&reader);
@@ -1005,7 +1009,8 @@ static bool control_step(uint32_t now, bool emit, DriveOutput *output)
 static void drive_step(uint32_t now)
 {
     const DriveRequest *req = &active.drive;
-    unsigned count = (req->distance_mm || req->waypoint || req->line_xy) ? 4U : (req->pulses ? 2U : 3U);
+    unsigned count = (req->distance_mm || req->waypoint || req->line_xy || req->travel.yaw_limit)
+                   ? 4U : (req->pulses ? 2U : 3U);
     /* 停车期间让出总线给速度与位置回读，同时定期重发停车批次。 */
     uint32_t period = settle.active ? 120U : refresh_period(req);
     uint32_t elapsed = now - last_frame;

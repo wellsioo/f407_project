@@ -12,7 +12,8 @@ typedef struct {
     FieldPoint encoder_position, imu_position; /* 两种传感器独立累计 */
     const char *imu_issue;
     float imu_yaw_offset;
-    int8_t drive_x, drive_y; /* 当前定距方向。每段只有一个轴为 ±1 */
+    int drive_heading;      /* 当前直线的场地航向，度 */
+    int8_t drive_x, drive_y; /* 车体系定距方向。每段只有一个轴为 ±1 */
     bool checking_stop, wheels_checked;
     bool waiting_xy;
     PositionSource source;

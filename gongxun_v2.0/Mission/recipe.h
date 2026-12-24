@@ -4,13 +4,13 @@
 
 typedef enum {
     READ_AXIS, MOVE_AXIS, SET_SERVO, SCAN_MAP, SCAN_CODE, DRIVE_LINE,
-    AIM, CHECK_SLOT, VERIFY_DROP, UPDATE_DISPLAY, COMMIT_ONLY
+    AIM, CHECK_SLOT, VERIFY_DROP, UPDATE_DISPLAY, COMMIT_ONLY, TURN_TO
 } ActionType;
 
 typedef struct {
     ActionType type;
     uint8_t channel;        /* 轴序号或舵机用途，非物理插座 */
-    int32_t value;          /* 轴目标脉冲 / PWM 微秒 */
+    int32_t value;          /* 轴目标脉冲 / PWM 微秒 / TURN_TO 场地航向角度 */
     FieldPoint end;         /* DRIVE_LINE 的终点 */
     Location where;
     uint8_t color;          /* 视觉期望，0 表示空环 */

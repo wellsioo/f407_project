@@ -496,8 +496,9 @@ namespace Gongxun.Host
                     var original=link;
                     var answer=MessageBox.Show(Window,
                         (segment ? race.SegmentLabel()+"\n请把车中心放在所选出发点，核对 IMU 安装方向。\n" :
-                        "将从启停区 " + profile["zone"].Value + " 实车出发，经过扫码、原料、加工、暂存工位后回到起点。\n请把车摆在启停区中心。\n") +
-                        "请核对场地坐标，车头朝场地 +X，收好机械臂。\n" +
+                        "将从启停区 " + profile["zone"].Value + " 实车出发，经过扫码、原料、加工、暂存工位后回到起点。\n请把车摆在启停区中心，车头朝扫码侧（+X）。\n") +
+                        "按场地图看，车头在原料区朝右、粗加工区朝左、暂存区朝上，让车左侧对准工位。\n"+
+                        "途中会原地转向。按起点提示摆车，收好机械臂和雷达，确认线束不外伸。\n" +
                         "本次没有雷达避障。确认仅进入准备，清空车道后点“上位机发车”。\n"+
                         "车上 KEY 不参与启停。保持本页打开，按 Esc 或点停止，断联会请求停车。",
                         "确认空场底盘实车测试",MessageBoxButton.OKCancel,MessageBoxImage.Warning,MessageBoxResult.Cancel);

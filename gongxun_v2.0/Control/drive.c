@@ -146,6 +146,13 @@ static bool begin(const DriveCycle *cycle)
         if (!Heading_Start(&control, s, start_ms, r->gains, r->turn_deg)) return false;
         if (r->travel.yaw_limit) {
             if (r->travel.generation != s->generation) return false;
+            if (r->turn_deg) {
+                /* 空场转身锁定场地绝对目标，前一段的余角不会累加到下一站。 */
+                float delta = r->travel.heading - s->phase;
+                if (fabsf(delta - r->turn_deg) > r->travel.yaw_limit) return false;
+                control.relative_deg = (int16_t)roundf(delta);
+                control.best_error = fabsf(delta);
+            }
             control.target = r->travel.heading;
             move_yaw_origin = r->travel.heading;
         }
@@ -263,7 +270,7 @@ static void feedback(const DriveCycle *cycle, DriveOutput *out)
     }
     if (r->lock_heading) {
         out->fault = Heading_Update(&control, s, cycle->now, r->position_rpm);
-        if (r->travel.yaw_limit && out->fault == HEADING_OK &&
+        if (!r->turn_deg && r->travel.yaw_limit && out->fault == HEADING_OK &&
             fabsf(control.error) > (float)r->travel.yaw_limit)
             out->fault = HEADING_DEVIATION;
         if (out->fault != HEADING_OK) {

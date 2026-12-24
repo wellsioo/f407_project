@@ -30,7 +30,8 @@ namespace Gongxun.Host
         {
             string xy=i<2 ? "2250, "+(i==0?"2250":"150") :
                 profile["dock["+(i-2)+"].x"].Value+", "+profile["dock["+(i-2)+"].y"].Value;
-            return Sites[i]+" ("+xy+")";
+            string facing = i==4 ? "← −X" : i==5 ? "↑ +Y" : "→ +X";
+            return Sites[i]+" ("+xy+") 车头"+facing;
         }
 
         internal string SegmentLabel()

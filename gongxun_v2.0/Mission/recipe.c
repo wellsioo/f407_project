@@ -5,9 +5,9 @@ const char *Recipe_Name(ActionType type)
 {
     static const char *const names[] = {
         "read", "axis", "servo", "map", "code", "drive",
-        "aim", "slot", "verify", "show", "commit"
+        "aim", "slot", "verify", "show", "commit", "turn"
     };
-    return (unsigned)type <= COMMIT_ONLY ? names[type] : "unknown";
+    return (unsigned)type <= TURN_TO ? names[type] : "unknown";
 }
 
 PoseId Recipe_Pose(Location where)

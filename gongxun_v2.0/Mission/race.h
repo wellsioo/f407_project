@@ -3,6 +3,8 @@
 #include "recipe.h"
 #include "route.h"
 
+#define DOCK_TURN_MAX_RPM 30U
+
 typedef enum { RACE_IDLE, RACE_RUNNING, RACE_DONE, RACE_FAULT } RaceState;
 /* 空场分段联调的站点编号，同时用于上位机串口协议。 */
 typedef enum { SITE_NONE, SITE_HOME1, SITE_HOME2, SITE_QR, SITE_RAW, SITE_PROCESS, SITE_STORE } TestSite;
@@ -58,6 +60,8 @@ typedef struct {
     ObstacleMap map;
     Route route;
     unsigned leg, qr_search;
+    unsigned turn_before;       /* 转身前已完成的路线段数 */
+    int heading_deg, dock_deg;  /* 车头场地航向。+X 为 0°，逆时针为正 */
     Alignment align;
     Sight sight;
     bool observing;

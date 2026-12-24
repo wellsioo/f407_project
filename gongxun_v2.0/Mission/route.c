@@ -1,7 +1,8 @@
 #include "route.h"
 #include <math.h>
+#include <stdlib.h>
 
-/* 命题图 1。车头始终朝向二维码板所在的右边界，转角处停车换平移方向。 */
+/* 命题图 1。路径始终使用场地坐标，车头朝向由执行层单独处理。 */
 #define STEP 25
 #define SIDE (2400 / STEP + 1)
 #define CELLS (SIDE * SIDE)
@@ -52,11 +53,93 @@ static void block(int left, int bottom, int right, int top, int pad)
             distance_to_goal[y*SIDE+x] = BLOCKED;
 }
 
+/* 平移用方形膨胀，转身则计算车中心到各矩形最近点的距离。 */
+typedef struct { int left, bottom, right, top; } Rect;
+static const Rect fixtures[] = {
+    {550,550,1000,1000}, {1400,550,1850,1000},
+    {550,1400,1000,1850}, {1400,1400,1850,1850},
+    {0,910,150,1490}, {910,0,1490,150}, {950,2315,1450,2400}
+};
+static const Rect other_home[] = {{2100,0,2400,300}, {2100,2100,2400,2400}};
+#define FIXTURES (sizeof(fixtures)/sizeof(fixtures[0]))
+
+static const Rect *obstacle(const RaceConfig *c, unsigned i)
+{
+    return i < FIXTURES ? &fixtures[i] : &other_home[c->zone == 1 ? 0 : 1];
+}
+
+static int clearance_squared(const RaceConfig *c, FieldPoint p)
+{
+    int nearest = p.x < p.y ? p.x : p.y;
+    unsigned i;
+    if (2400-p.x < nearest) nearest = 2400-p.x;
+    if (2400-p.y < nearest) nearest = 2400-p.y;
+    if (nearest <= 0) return 0;
+    nearest *= nearest;
+    for (i=0; i<=FIXTURES; ++i) {
+        const Rect *b = obstacle(c,i);
+        int dx = p.x < b->left ? b->left-p.x : p.x > b->right ? p.x-b->right : 0;
+        int dy = p.y < b->bottom ? b->bottom-p.y : p.y > b->top ? p.y-b->top : 0;
+        int d = dx*dx + dy*dy;
+        if (d < nearest) nearest = d;
+    }
+    return nearest;
+}
+
+static int turn_radius(const RaceConfig *c)
+{
+    return (int)ceilf(c->body_mm * 0.7071068f) + c->margin_mm;
+}
+
+bool Route_TurnClear(const RaceConfig *c, FieldPoint p)
+{
+    int radius = turn_radius(c);
+    return clearance_squared(c,p) > radius*radius;
+}
+
+bool Route_PlaceTurn(const RaceConfig *c, FieldPoint from, Route *route, unsigned *before)
+{
+    /* X、Y 可能各差 arrival_mm。沿空场路线选净空最大处，等距优先复用拐点。
+     * 不在起终点转身，新增的两段都至少留 100 mm 给定距控制。 */
+    int radius = turn_radius(c) + (int)ceilf(1.414214f*c->arrival_mm);
+    int best = 0;
+    FieldPoint pivot = from;
+    unsigned leg = 0, i;
+    bool split = false;
+    for (i=0; i<route->count; ++i) {
+        FieldPoint end = route->end[i];
+        int dx = end.x-from.x, dy = end.y-from.y;
+        int length = abs(dx)+abs(dy), mm;
+        if (!length || (dx && dy)) return false;
+        for (mm=0; mm<length; mm+=STEP) {
+            FieldPoint p = {from.x + mm*(dx/length), from.y + mm*(dy/length)};
+            int space = clearance_squared(c,p);
+            if (mm == 0 && i == 0) continue;
+            if (mm && (route->count == MAX_WAYPOINTS || mm < 100 || length-mm < 100)) continue;
+            if (space > radius*radius && (space > best || (space == best && split && !mm))) {
+                best = space;
+                pivot = p;
+                leg = i;
+                split = mm != 0;
+            }
+        }
+        from = end;
+    }
+    if (!best) return false;
+    if (split) {
+        for (i=route->count; i>leg; --i) route->end[i] = route->end[i-1];
+        route->end[leg++] = pivot;
+        ++route->count;
+    }
+    *before = leg;
+    return true;
+}
+
 static bool prepare_grid(const RaceConfig *cfg, const ObstacleMap *map)
 {
     float angle = cfg->yaw_limit * (3.14159265f / 180.0f);
     int pad = (int)ceilf(0.5f * cfg->body_mm * (cosf(angle) + sinf(angle))) + cfg->margin_mm;
-    int i, x, y;
+    int i;
     unsigned n;
     if (map->count > MAX_POSTS) return false;
     for (i = 0; i < CELLS; ++i) {
@@ -67,14 +150,10 @@ static bool prepare_grid(const RaceConfig *cfg, const ObstacleMap *map)
         distance_to_goal[i] = p.x < edge || p.x > 2400-edge ||
             p.y < edge || p.y > 2400-edge ? BLOCKED : UNKNOWN;
     }
-    for (x = 550; x <= 1400; x += 850)
-        for (y = 550; y <= 1400; y += 850)
-            block(x, y, x+450, y+450, pad);
-    block(0, 910, 150, 1490, pad);     /* 暂存 */
-    block(910, 0, 1490, 150, pad);     /* 粗加工 */
-    block(950, 2315, 1450, 2400, pad); /* 转盘在随机范围内的包络 */
-    if (cfg->zone == 1) block(2100, 0, 2400, 300, pad);
-    else block(2100, 2100, 2400, 2400, pad);
+    for (n=0; n<=FIXTURES; ++n) {
+        const Rect *b = obstacle(cfg,n);
+        block(b->left,b->bottom,b->right,b->top,pad);
+    }
     for (n = 0; n < map->count; ++n) {
         FieldPoint p = map->post[n];
         if (p.x < 0 || p.x > 2400 || p.y < 0 || p.y > 2400) return false;

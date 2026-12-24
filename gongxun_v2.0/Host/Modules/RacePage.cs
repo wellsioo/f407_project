@@ -478,7 +478,7 @@ namespace Gongxun.Host
             if (chassisRun && state=="running") lastChassis=now;
             if (chassisArmed && !remoteRunning) {
                 lastChassis=now;
-                if (!MatchLeg(f) || f.Get("ready")!="1" || f.Get("imu")!="1" ||
+                if (f.Get("face")!="left" || !MatchLeg(f) || f.Get("ready")!="1" || f.Get("imu")!="1" ||
                     !uint.TryParse(f.Get("hash"),out armedHash) || !uint.TryParse(f.Get("ticket"),out ticket))
                     ticket=0;
             }
@@ -494,13 +494,14 @@ namespace Gongxun.Host
                     legResult.Text="";
                     string hint = remoteRunning ? "已请求发车，等待主控检查" :
                         f.Get("ticket")=="—" ? "请更新主控固件，当前版本不支持上位机发车" :
+                        f.Get("face")!="left" ? "请更新主控固件，当前版本不支持左侧对站" :
                         !MatchLeg(f) ? "分段或起点不匹配，请停止后重新准备" :
                         f.Get("imu")!="1" ? "等待 IMU 在线" :
                         f.Get("xy")!="—" && f.Get("xy")!="off" && f.Get("xy")!="ready" ? InertialComparison.Status(f.Get("xy")) :
                         f.Get("ready")!="1" ? "等待主控就绪" :
                         CanStartChassis() ? "IMU 在线，清空车道后点“上位机发车”" : "请停止并重新同步参数";
                     detail.Text=(expectedLeg==null ? "本轮 "+f.Get("zone")+" 区" : SegmentLabel())+"    "+hint;
-                    telemetry.Text="无雷达避障。仅用上位机启停，切页或断联会请求停车。";
+                    telemetry.Text="车头按场地图摆放，原料 →，粗加工 ←，暂存 ↑。无避障，切页或断联会请求停车。";
                     EnableControls();
                     return;
                 }
@@ -520,6 +521,13 @@ namespace Gongxun.Host
                 Values[0] = f.Get("batch");
                 Values[3] = Frame.RunTime(f.Get("ms"));
                 detail.Text = f.Get("x")=="—" ? "" : "最近完成路径点  (" + f.Get("x") + ", " + f.Get("y") + ") mm";
+                int head, target;
+                if (int.TryParse(f.Get("head10"),out head) && int.TryParse(f.Get("aimdeg"),out target)) {
+                    bool turning = running && f.Get("action")=="turn";
+                    string left = target==180 ? "↓ −Y" : target==90 ? "← −X" : "↑ +Y";
+                    detail.Text += "    车头 "+(head/10.0).ToString("0.0")+"°"+
+                        (turning ? "  转向中，目标 " : "  目标 ")+target+"°    目标车左 "+left;
+                }
                 telemetry.Text = "空场模式，无实时障碍检测。" + (fault ? (f.Get("err_code")=="—" ? "" : "  故障 " + f.Get("err_code")) :
                     running ? "  保持本页打开，按 Esc 或点停止。车上 KEY 无效。" : "");
                 EnableControls();

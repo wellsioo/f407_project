@@ -60,6 +60,18 @@ static FieldPoint site_position(const RaceConfig *c, TestSite site)
     return site <= SITE_HOME2 ? Route_Home(c) : c->dock[site-SITE_QR];
 }
 
+/* 左侧机械臂朝向操作区。扫码用车头，启停区和原料区也都保持车头朝 +X。 */
+static int station_heading(MatchStage stage)
+{
+    if (stage == GO_PROCESS) return 180; /* 车左朝 -Y */
+    if (stage == GO_STORE) return 90;    /* 车左朝 -X */
+    return 0;
+}
+
+static const MatchStage site_stage[] = {
+    CHECK_ROBOT, RETURN_HOME, RETURN_HOME, GO_QR, GO_RAW, GO_PROCESS, GO_STORE
+};
+
 bool Race_BeginSegment(Race *r, const RaceConfig *c, uint32_t now, TestSite from,
                        TestSite to, bool advance, unsigned step_mm)
 {
@@ -73,6 +85,7 @@ bool Race_BeginSegment(Race *r, const RaceConfig *c, uint32_t now, TestSite from
         return false;
     }
     r->position = site_position(c,from);
+    r->heading_deg = station_heading(site_stage[from]);
     r->test_target = to;
     r->test_step_mm = step_mm;
     if (advance)
@@ -133,6 +146,14 @@ static void plan_route(Race *r, FieldPoint destination)
         Race_Fail(r, "no_route");
         return;
     }
+    if (r->offline_drive) {
+        r->dock_deg = station_heading(r->segment);
+        if (r->dock_deg != r->heading_deg &&
+            !Route_PlaceTurn(r->cfg,r->position,&r->route,&r->turn_before)) {
+            Race_Fail(r,"turn_space");
+            return;
+        }
+    }
     r->driving = true;
     r->leg = 0;
 }
@@ -148,9 +169,7 @@ static void plan_segment(Race *r)
     const RaceConfig *c = r->cfg;
     Recipe *p = &r->recipe;
     if (r->test_target) {
-        static const MatchStage stages[] = {CHECK_ROBOT, RETURN_HOME, RETURN_HOME,
-                                            GO_QR, GO_RAW, GO_PROCESS, GO_STORE};
-        r->segment = stages[r->test_target];
+        r->segment = site_stage[r->test_target];
         r->batch = 1U;
         plan_route(r,site_position(c,r->test_target));
         if (!r->route.count) Race_Fail(r,"no_route");
@@ -353,6 +372,7 @@ static void issue(Race *r, Action a, uint32_t now)
     case SCAN_MAP: r->duration = (uint32_t)r->cfg->scan_ms; break;
     case SCAN_CODE:r->duration = (uint32_t)r->cfg->vision_ms; break;
     case DRIVE_LINE: r->duration = r->offline_drive ? 29000U : 14500U; break;
+    case TURN_TO: r->duration = 47000U; break;
     case MOVE_AXIS: r->duration = 12000U; break;
     case SET_SERVO: r->duration = 3000U; break;
     case COMMIT_ONLY: r->duration = 1000U; break;
@@ -419,7 +439,10 @@ const RaceOrder *Race_Next(Race *r, uint32_t now)
             Race_Fail(r, "no_progress");
             break;
         }
-        if (r->driving && r->leg < r->route.count) {
+        if (r->driving && r->heading_deg != r->dock_deg && r->leg == r->turn_before) {
+            Action turn = {.type = TURN_TO, .value = r->dock_deg};
+            issue(r, turn, now);
+        } else if (r->driving && r->leg < r->route.count) {
             Action a = {.type = READ_AXIS};
             a.type = DRIVE_LINE;
             a.end = r->route.end[r->leg];
@@ -527,7 +550,9 @@ bool Race_Reply(Race *r, const RaceReply *reply, uint32_t now)
         return true;
     }
     record_posture(r, a);
-    if (a->type == DRIVE_LINE) {
+    if (a->type == TURN_TO) {
+        r->heading_deg = a->value;
+    } else if (a->type == DRIVE_LINE) {
         r->position = a->end;
         if (r->route.end[r->leg].x == a->end.x &&
             r->route.end[r->leg].y == a->end.y) ++r->leg;

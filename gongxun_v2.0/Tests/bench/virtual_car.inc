@@ -245,6 +245,27 @@ static void virtual_accel(void)
     inject(PORT_IMU,frame,sizeof(frame));
 }
 
+/* 轮向 +-+-。由四轮实际命令反算角速度，闭环测试跨过 IMU 的 ±180° 边界。 */
+static double virtual_yaw;
+static bool freeze_yaw;
+static void virtual_heading(void)
+{
+    double rate = -(wheel_rpm[1]+wheel_rpm[2]+wheel_rpm[3]+wheel_rpm[4])*1.5*76.0/429.134;
+    uint8_t frame[11]={0x55,0,0,0,0,0,0,0,0,0,0};
+    if (freeze_yaw) rate = 0;
+    virtual_yaw += rate/1000.0;
+    if (tick%10) return;
+    for (int id=0x52;id<=0x53;++id) {
+        uint16_t v = (uint16_t)lround(id==0x52 ? rate*32768/2000 : virtual_yaw*32768/180);
+        frame[1]=(uint8_t)id;
+        frame[6]=(uint8_t)v;
+        frame[7]=(uint8_t)(v>>8);
+        frame[10]=0;
+        for (int j=0;j<10;++j) frame[10]+=frame[j];
+        inject(PORT_IMU,frame,sizeof(frame));
+    }
+}
+
 static void vehicle_tick(void)
 {
     unsigned i;
@@ -253,7 +274,10 @@ static void vehicle_tick(void)
     ++tick;
     receive_due(PORT_MOTOR);
     receive_due(display_port);
-    if (inertial_peer && !(tick%10)) {
+    if (watch_chassis_only && !drift_observer && !lag_ms && stop_feedback==STOP_NORMAL) {
+        if (inertial_peer && !(tick%10)) virtual_accel();
+        virtual_heading();
+    } else if (inertial_peer && !(tick%10)) {
         virtual_accel();
         inject(PORT_IMU,gyro,sizeof(gyro));
         inject(PORT_IMU,angle,sizeof(angle));
@@ -407,7 +431,11 @@ static void check_offline_chassis(void)
     wire_delay = watch_chassis_only = true;
     binary_peer = no_pi_traffic;
     KeyCheck_Init(-1);
-    for (pass=0;pass<16;++pass) {
+    for (pass=0;pass<21;++pass) {
+        bool saw_process_pose = false;
+        if (pass==20) c.arrival_mm = 25;
+        virtual_yaw = pass>=16 ? 37 : 0;
+        freeze_yaw = pass==19;
         stop_feedback=pass==13 ? STOP_NOISY_RPM : pass==14 ? STOP_CREEP :
                       pass==15 ? STOP_RPM_RECOVERS : STOP_NORMAL;
         reverse_started=first_recheck=started_right=false;
@@ -417,7 +445,7 @@ static void check_offline_chassis(void)
         check_live_xy=pass==10 || pass==11;
         drift_observer=pass==12;
         saw_lateral_xy=false;
-        inertial_peer=pass==5 || pass==6 || pass==9 || check_live_xy || drift_observer;
+        inertial_peer=pass==5 || pass==6 || pass==9 || check_live_xy || drift_observer || pass>=16;
         prior_x=prior_y=0;
         c.zone = pass==1 ? 2 : 1;
         c.round_ms=pass>=4 ? 1000 : 180000;
@@ -440,7 +468,9 @@ static void check_offline_chassis(void)
             assert(!RaceApp_Locked());
             sprintf(cmd,"race segment %lu 1 3 60 0 0 1 extra\n",hash);
             command(cmd,"ERR RACE");
-            if (drift_observer) sprintf(cmd,"race segment %lu 1 3 30 0 1 0\n",hash);
+            if (pass==20) sprintf(cmd,"race segment %lu 4 5 60 0 1 1\n",hash);
+            else if (pass>=16) sprintf(cmd,"race segment %lu 5 6 60 %u 1 0\n",hash,(pass-16)%3);
+            else if (drift_observer) sprintf(cmd,"race segment %lu 1 3 30 0 1 0\n",hash);
             else if (pass==11) sprintf(cmd,"race chassis %lu pc 1\n",hash);
             else if (pass==10) sprintf(cmd,"race segment %lu 1 3 60 0 1 0\n",hash);
             else if (pass==9) sprintf(cmd,"race segment %lu 1 3 30 2 1 0\n",hash);
@@ -453,7 +483,8 @@ static void check_offline_chassis(void)
         command(cmd,"chassis_not_ready");
         idle_for(inertial_peer ? 1200 : 400,1);
         command("race status\n","mode=chassis state=armed stage=check ready=1 pi=0 imu=1 screen=off");
-        if (pass>=4 && pass!=11) assert(strstr((char *)bytes,pass==12 ? "leg=1-3-30-0-1-0" : pass==10 ? "leg=1-3-60-0-1-0" :
+        assert(strstr((char *)bytes,"face=left"));
+        if (pass>=4 && pass!=11 && pass<16) assert(strstr((char *)bytes,pass==12 ? "leg=1-3-30-0-1-0" : pass==10 ? "leg=1-3-60-0-1-0" :
                          pass==9 ? "leg=1-3-30-2-1-0" : pass==5 ? "leg=2-3-60-1-1-0" :
                          pass==6 ? "leg=1-3-60-2-1-0" : pass==7 ? "leg=1-3-60-0-0-1" : "leg=1-3-60-0-0-0"));
         assert(strstr((char *)bytes,"ticket="));
@@ -477,12 +508,33 @@ static void check_offline_chassis(void)
             for (i=0;i<300000 && RaceApp_Locked();++i) {
                 if ((i%200)==100) inject(PORT_DEBUG,cmd,strlen(cmd));
                 vehicle_tick();
+                if (pass==20 && strstr((char *)bytes,"stage=go_store ") &&
+                    strstr((char *)bytes," x=1200 y=350 ") && strstr((char *)bytes,"aimdeg=180")) {
+                    assert(fabs(virtual_yaw-217.0)<=3.0);
+                    saw_process_pose=true;
+                }
             }
-            if (stop_feedback==STOP_CREEP) {
+            if (freeze_yaw) {
+                command("race status\n","error=turn_failed");
+            } else if (pass>=16) {
+                int ex, ey, ix, iy;
+                command("race status\n","mode=chassis state=done stage=finish");
+                const char *pos=strstr((char *)bytes," ex=");
+                assert(pos && sscanf(pos," ex=%d ey=%d ix=%d iy=%d",&ex,&ey,&ix,&iy)==4);
+                assert(abs(ex-350)<=12 && abs(ey-1200)<=12);
+                assert(abs(ix-350)<=40 && abs(iy-1200)<=40);
+                assert(strstr(pos,"aimdeg=90"));
+                assert(fabs(virtual_yaw-(pass==20 ? 127.0 : -53.0))<=1.0);
+                if (pass==20) {
+                    assert(saw_process_pose);
+                    printf("PASS raw -> process -> store, 25 mm tolerance: %s",pos);
+                }
+            } else if (stop_feedback==STOP_CREEP) {
                 command("race status\n","error=wheel_not_stopped");
                 assert(!started_right && recheck_positions>=2 && strstr((char *)bytes,"x=2250 y=2250"));
             } else {
                 command("race status\n","mode=chassis state=done stage=finish");
+                if (pass<2 || pass==11) assert(fabs(virtual_yaw)<=1.0);
                 assert(strstr((char *)bytes,pass==0 || pass==11 ? "x=2250 y=2250" : pass==1 ? "x=2250 y=150" :
                               pass==7 ? "x=1200 y=2100" : "x=2125 y=1200"));
                 if (stop_feedback==STOP_NOISY_RPM) assert(started_right && recheck_positions>=1);
@@ -515,6 +567,7 @@ static void check_offline_chassis(void)
     }
     assert(Serial_Stats(PORT_SCREEN).tx_bytes == screen_tx && Serial_Stats(PORT_QR).tx_bytes == qr_tx);
     lag_ms=0;
+    freeze_yaw=false;
     stop_feedback=STOP_NORMAL;
     check_live_xy=false;
     drift_observer=false;
@@ -525,6 +578,7 @@ static void check_offline_chassis(void)
     puts("PASS offline chassis: both zones, three positioning modes, no round deadline, advance, stop and lost link");
     puts("PASS live coordinates: encoder and IMU while strafing in segment and full-course tests");
     puts("PASS stop recheck: transient speed, -1 RPM with stable position, and encoder creep fault");
+    puts("PASS left-side docking: three position modes from process to store and stalled turn");
 }
 
 static void check_long_bench_strafe(void)

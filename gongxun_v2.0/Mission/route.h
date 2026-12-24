@@ -15,6 +15,9 @@ typedef struct {
 } Route;
 
 FieldPoint Route_Home(const RaceConfig *cfg);
+/* 空场专用。在已有路线中插入转身点，返回转身之前要走完的直线数。 */
+bool Route_PlaceTurn(const RaceConfig *cfg, FieldPoint from, Route *route, unsigned *before);
+bool Route_TurnClear(const RaceConfig *cfg, FieldPoint center);
 /* 使用静态 BFS 工作区。仅由 mission 任务调用。 */
 bool Route_AllReachable(const RaceConfig *cfg, const ObstacleMap *map);
 bool Route_Plan(const RaceConfig *cfg, const ObstacleMap *map,

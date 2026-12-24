@@ -61,7 +61,9 @@ static const char *const fault_names[] = {
     "xy_invalid",          /* E52 */
     "xy_limit",            /* E53 */
     "xy_disagree",         /* E54 */
-    "xy_rest"              /* E55 */
+    "xy_rest",             /* E55 */
+    "turn_space",          /* E56 */
+    "turn_failed"          /* E57 */
 };
 
 #define FAULT_COUNT (sizeof(fault_names) / sizeof(fault_names[0]))

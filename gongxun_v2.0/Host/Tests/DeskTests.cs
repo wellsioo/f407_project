@@ -589,6 +589,9 @@ namespace Gongxun.Host
             fake.Input.Enqueue("RACE mode=chassis state=armed stage=check ready=1 pi=0 imu=1 release=1 screen=off error=- zone=2 boot=0\r\n");
             WaitUntil(d,()=>!chassis.IsEnabled && !go.IsEnabled && HasReadout(d.Pages[9].View,"本轮 2 区    请更新主控固件，当前版本不支持上位机发车"));
             string armed="RACE mode=chassis state=armed stage=check ready=1 pi=0 imu=1 screen=off error=- zone=1 hash="+profile.Hash+" ticket=17\r\n";
+            fake.Input.Enqueue(armed);
+            WaitUntil(d,()=>!go.IsEnabled && HasReadout(d.Pages[9].View,"本轮 1 区    请更新主控固件，当前版本不支持左侧对站"));
+            armed=armed.Replace("ticket=17","face=left ticket=17");
             fake.Input.Enqueue(armed.Replace("ready=1","ready=0").Replace("imu=1","imu=0"));
             WaitUntil(d,()=>!go.IsEnabled && HasReadout(d.Pages[9].View,"本轮 1 区    等待 IMU 在线"));
             fake.Input.Enqueue(armed);
@@ -638,6 +641,11 @@ namespace Gongxun.Host
             Check(HasReadout(routePage.View,"最近完成路径点  (2125, 2250) mm"),"planned waypoint retained");
             routePage.Receive(new Frame("RACE mode=chassis state=running stage=go_qr ex=2130 ey=1670 ixy=gap"),103);
             Check(HasReadout(routePage.View,"估算位置    编码器 X 2130 mm    Y 1670 mm\nIMU    采样中断或校验错误"),"no stale IMU position");
+            routePage.Receive(new Frame("RACE mode=chassis state=running stage=go_process action=turn x=1200 y=1200 head10=850 aimdeg=180"),104);
+            Check(HasReadout(routePage.View,"最近完成路径点  (1200, 1200) mm    车头 "+85.0.ToString("0.0")+"°  转向中，目标 180°    目标车左 ↓ −Y"),"turn readout");
+            Child<ComboBox>(routePage.View,b=>(string)b.Tag=="segmentFrom").SelectedIndex=4;
+            Child<ComboBox>(routePage.View,b=>(string)b.Tag=="segmentTo").SelectedIndex=5;
+            Check(routePage.SegmentLabel().Contains("车头← −X") && routePage.SegmentLabel().Contains("车头↑ +Y"),"dock orientation prompt");
             System.Console.WriteLine("PASS WPF segment mode, IMU mount, ticket, motion and arrival feedback");
             Click(Child<Button>(d.Pages[9].View,b=>(string)b.Content=="整场准备"));
             Check(!d.Send("race ready "+profile.Hash) && !d.Send("race trial 22 "+code+" "+profile.Hash),

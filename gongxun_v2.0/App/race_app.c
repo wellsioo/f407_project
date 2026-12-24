@@ -14,6 +14,7 @@
 #include "runtime.h"
 #include <string.h>
 #include <stdio.h>
+#include <math.h>
 
 static struct {
     RaceConfig cfg;
@@ -292,6 +293,8 @@ static void start(uint32_t now)
         sim_at = now - 25U;
     } else {
         RaceIo_StartMode(&io, &request.cfg, io_mode());
+        /* 分段可以从已转向的工位接着跑。把本次上电的 IMU 读数换算为场地零度。 */
+        io.initial.phase -= race.heading_deg;
         io.encoder_position = io.imu_position = race.position;
         io.source = request.test.source;
         io.test_rpm = request.test.rpm;
@@ -321,7 +324,7 @@ static void wait_chassis_command(uint32_t now)
     if (now - reported_at >= 300U) {
         HeadingSample h = Attitude_Heading();
         snprintf(line,sizeof(line),
-            "RACE mode=chassis state=armed stage=check ready=%u pi=0 imu=%u screen=off error=- zone=%ld hash=%lu ticket=%lu xy=%s",
+            "RACE mode=chassis state=armed stage=check ready=%u pi=0 imu=%u screen=off error=- zone=%ld hash=%lu ticket=%lu xy=%s face=left",
             (unsigned)ready,(unsigned)Heading_Fresh(&h,now),(long)request.cfg.zone,
             (unsigned long)remote.hash,(unsigned long)remote.ticket,xy);
         if (t->from) {
@@ -516,6 +519,18 @@ void RaceApp_Poll(uint32_t now)
                 snprintf(line+used, sizeof(line)-used, " ex=%ld ey=%ld ix=%ld iy=%ld",
                          (long)encoder.x, (long)encoder.y, (long)imu.x, (long)imu.y);
             if (added < 0 || (size_t)added >= sizeof(line)-used) line[used] = '\0';
+            if (request.mode == RUN_CHASSIS) {
+                HeadingSample h = Attitude_Heading();
+                int target = race.order.ticket && race.order.action.type == TURN_TO ?
+                             race.order.action.value : race.heading_deg;
+                used = strlen(line);
+                if (Heading_Fresh(&h,now) && h.generation == io.initial.generation) {
+                    int angle = (int)roundf(10.0f*(h.phase - io.initial.phase));
+                    added = snprintf(line+used,sizeof(line)-used," head10=%d aimdeg=%d",
+                                     (angle%3600+3600)%3600,target);
+                    if (added < 0 || (size_t)added >= sizeof(line)-used) line[used] = '\0';
+                }
+            }
         }
         publish(line, now, &race.sight);
     }
