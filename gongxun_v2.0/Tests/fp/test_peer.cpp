@@ -74,6 +74,42 @@ void check_wire()
     std::cout << "PASS FP codec, noise recovery, advisory-only, stale traffic, 300 ms timeout, revoked arm\n";
 }
 
+void check_sequence_window()
+{
+    FpSession s{};
+    FpFrame stop{65535,0,0,0,3,0};
+    FpSession_Init(&s,0);
+    CHECK(FpSession_Input(&s,&stop,1,false)==FP_IGNORE);
+    CHECK(s.have_seq && s.last_ms==1);
+    CHECK(FpSession_Input(&s,&stop,210,false)==FP_IGNORE);
+    auto old=stop;
+    old.seq=65534;
+    CHECK(FpSession_Input(&s,&old,211,false)==FP_IGNORE);
+    CHECK(s.last_seq==65535 && s.last_ms==1);
+    FpSession_Enable(&s,220);
+    FpFrame move{0,500,600,0,3,1};
+    CHECK(FpSession_Input(&s,&move,221,false)==FP_DRIVE);
+    CHECK(FpSession_Input(&s,&stop,222,true)==FP_IGNORE);
+    CHECK(s.last_ms==221);
+
+    FpSession_Init(&s,0);
+    FpFrame pick{100,2,1,257,4,1};
+    CHECK(FpSession_Input(&s,&pick,1,false)==FP_IGNORE);
+    FpSession_Enable(&s,2);
+    CHECK(FpSession_Input(&s,&pick,3,false)==FP_IGNORE && !s.arm_state);
+    CHECK(FpSession_Input(&s,&move,301,false)==FP_IGNORE && s.last_ms==2);
+    FpSession_Tick(&s,302);
+    CHECK(s.error && !s.enabled);
+    FpSession_Init(&s,303);
+    stop.seq=0;
+    CHECK(FpSession_Input(&s,&stop,304,false)==FP_IGNORE);
+    FpSession_Enable(&s,305);
+    pick.seq=1;
+    CHECK(FpSession_Input(&s,&pick,306,false)==FP_ARM);
+    CHECK(FpSession_Input(&s,&pick,307,false)==FP_IGNORE && s.last_ms==306);
+    std::cout << "PASS FP preparation replay, wrap, peer reset and arm retry\n";
+}
+
 // 模拟 gx_mission 交给同机 ROS 的视觉结果，中心在 (320,240)。这些字节不会发给 F407。
 B target_image(const gx::Step& step)
 {
@@ -189,6 +225,7 @@ int main()
 {
     try {
         check_wire();
+        check_sequence_window();
         round_trip();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

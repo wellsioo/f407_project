@@ -69,15 +69,13 @@ FpEvent FpSession_Input(FpSession *s, const FpFrame *f, uint32_t now, bool drive
     if (s->error) return FP_ABORT;
     if (f->type == 2) return FP_ADVICE;   /* 独立建议序号，不能续执行许可 */
     if (f->type != 3 && f->type != 4) return FP_IGNORE;
-    if (!s->enabled) {
-        s->last_seq = f->seq;
-        s->last_ms = now;
-        return FP_IGNORE;
-    }
+    /* 准备和执行共用序号窗口。旧停帧不能续期，启用也不清除窗口。
+     * 对端重启失序时由重新准备建立新会话，不在运动中猜测重启。 */
     if (s->have_seq && (!diff || diff >= 0x8000U)) return FP_IGNORE;
     s->last_seq = f->seq;
     s->have_seq = true;
     s->last_ms = now;
+    if (!s->enabled) return FP_IGNORE;
     if (f->flags > 1) return fail(s, "fp_flags");
     if (!f->flags) {
         if (s->arm_state == 1) return fail(s, "fp_arm_revoked");

@@ -94,6 +94,10 @@ static void check_fp_vehicle(void)
     sprintf(cmd,"fp ready 500 600 0 %lu\n",hash);
     command(cmd,"");
     vehicle_tick();
+    /* 设备持续重放同一停帧不能让过期的准备许可保持有效。 */
+    peer_wait(100);
+    for (i=0;i<3;++i) { --peer_sequence; peer_wait(100); }
+    command("fp status\n","ready=0");
     peer_wait(390);
     assert(!location.flags && !feedback.flags && !Servo_Busy());
     start_fp_host(hash);
