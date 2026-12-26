@@ -5,12 +5,13 @@ using System.Windows.Controls;
 
 namespace Gongxun.Host
 {
-    internal sealed class ProcessDropPage : Module
+    internal sealed partial class ProcessDropPage : Module
     {
         private static readonly string[] AxisKeys = {"rotate","lift","reach"};
-        private static readonly string[] StepNames = {
+        private static readonly string[] OriginalSteps = {
             "空爪到环上方","看环纠偏","转槽取料","回到纠偏点","下降松爪","复核收臂"
         };
+        private string[] StepNames=OriginalSteps;
         private readonly Func<bool> live;
         private readonly RaceProfile profile;
         private readonly ComboBox slot = UI.Select(104,"车槽 1","车槽 2","车槽 3");
@@ -22,7 +23,7 @@ namespace Gongxun.Host
         private readonly Button load, begin, stop, runAll;
         private readonly WrapPanel selectors = new WrapPanel();
         private readonly StackPanel inputs = new StackPanel();
-        private readonly CheckBox ready = new CheckBox {Content="车已停稳，空夹爪，三轴已认零并收拢",Margin=new Thickness(4,5,10,5)};
+        private readonly CheckBox ready = new CheckBox {Content="车已停稳，空夹爪，三轴已认零并收拢，雷达已收，源料正确且目标空闲或已核实码垛底色",Margin=new Thickness(4,5,10,5)};
         private readonly CheckBox allowRunAll = new CheckBox {
             Content="已确认各步无干涉，可连续执行", Margin=new Thickness(4,5,10,5)
         };
@@ -39,7 +40,7 @@ namespace Gongxun.Host
         public override string Group { get { return "运动调试"; } }
 
         public ProcessDropPage(Func<string,bool> send, Func<bool> live, RaceProfile profile)
-            : base(send,"粗加工放料","\uE9D9",390,
+            : base(send,"抓放分步调试","\uE9D9",390,
                 "分步联调。临时目标仅供本次使用，车槽下降极限取已下发参数。看环和复核使用 Q/R。")
         {
             this.live=live;
@@ -52,10 +53,11 @@ namespace Gongxun.Host
             foreach (var item in new UIElement[]{slot,ring,UI.Label("复核颜色"),color,
                 UI.Label("轴限速 RPM"),NumberEditor.For(rpm,5,30,5),load})
                 selectors.Children.Add(item);
+            SetupModes();
             Add(selectors);
             for (int kind=0;kind<2;++kind) {
                 var row=new WrapPanel {Margin=new Thickness(0,0,0,6)};
-                row.Children.Add(UI.Label(kind==0?"车槽取料":"加工放料"));
+                row.Children.Add(poseTitle[kind]);
                 for (int axis=0;axis<3;++axis) {
                     row.Children.Add(UI.Label(new[]{"5 回转","6 升降","7 伸缩"}[axis]));
                     var entry=UI.Entry("0",72);
@@ -66,6 +68,8 @@ namespace Gongxun.Host
                 row.Children.Add(UI.Label("脉冲"));
                 inputs.Children.Add(row);
             }
+            View.Children.Remove(Actions);
+            View.Children.Add(Actions);
             View.Children.Add(inputs);
             begin=UI.Button("核对起始姿态",Begin,true);
             stop=UI.Button("停止 Esc",Stop);
@@ -85,32 +89,34 @@ namespace Gongxun.Host
             View.Children.Add(vision);
             Footer();
             slot.SelectionChanged+=delegate { LoadPoses(); };
-            ring.SelectionChanged+=delegate { LoadPoses(); };
+            ring.SelectionChanged+=delegate { if (ring.SelectedIndex>=0) LoadPoses(); };
             ready.Checked+=delegate { Update(); };
             ready.Unchecked+=delegate { Update(); };
             allowRunAll.Checked+=delegate { Update(); };
             allowRunAll.Unchecked+=delegate { Update(); };
             poses[0,1].TextChanged+=delegate { PaintTraySafety(); };
-            LoadPoses();
+            RefreshMode();
             Update();
         }
 
-        internal bool Active { get { return preparing || id!=0; } }
+        internal bool Active { get { return watching || preparing || id!=0; } }
 
         private void LoadPoses()
         {
             if (Active) return;
             loadedHash=profile.Hash;
-            int[] indices={slot.SelectedIndex+1,ring.SelectedIndex+4};
+            int[] indices={slot.SelectedIndex+1,TargetIndex};
+            ready.IsChecked=false;
             for (int kind=0;kind<2;++kind)
             for (int axis=0;axis<3;++axis)
                 poses[kind,axis].Text=profile["pose["+indices[kind]+"]."+AxisKeys[axis]].Value
                     .ToString(CultureInfo.InvariantCulture);
+            RestoreCandidate();
         }
 
         private void Update()
         {
-            selectors.IsEnabled=inputs.IsEnabled=ready.IsEnabled=!Active;
+            selectors.IsEnabled=inputs.IsEnabled=ready.IsEnabled=methodBar.IsEnabled=!Active;
             begin.IsEnabled=!Active && live() && ready.IsChecked==true;
             stop.IsEnabled=Active && live();
             bool canStep=live() && id!=0 && !pending && nextStep>=1 && nextStep<=stages.Length;
@@ -118,6 +124,7 @@ namespace Gongxun.Host
             runAll.IsEnabled=allowRunAll.IsEnabled && allowRunAll.IsChecked==true;
             for (int i=0;i<stages.Length;++i)
                 stages[i].IsEnabled=canStep && !runningAll && nextStep==i+1;
+            observe.IsEnabled=live() && !Active && profile.BenchSynced;
             PaintTraySafety();
         }
 
@@ -160,6 +167,9 @@ namespace Gongxun.Host
         private void Begin()
         {
             if (Active || !live() || ready.IsChecked!=true) return;
+            if (method.SelectedIndex==2 && candidate.SelectedIndex!=0 && !SavedCandidateMatches()) {
+                Show("本候选点未按本档案保存。先独立示教，在安全高度验证净空。",true); return;
+            }
             if (!profile.BenchSynced) {
                 Show("请先在参数与示教页下发示教范围或整表，再载入本次标定值。",true);
                 return;
@@ -186,7 +196,7 @@ namespace Gongxun.Host
                 Show("车槽目标越过下降极限。核对上方的极限、目标和余量后重试。",true);
                 return;
             }
-            var request=String.Format(CultureInfo.InvariantCulture,"begin {0} {1} {2} {3} {4} {5}",
+            var request=String.Format(CultureInfo.InvariantCulture,Commands[method.SelectedIndex]+" {0} {1} {2} {3} {4} {5}",
                 profile.Hash,slot.SelectedIndex+1,ring.SelectedIndex+1,color.SelectedIndex+1,speed,String.Join(" ",parts));
             if (!Command(request)) return;
             preparing=pending=true;
@@ -230,7 +240,7 @@ namespace Gongxun.Host
         public void Stop()
         {
             if (!Active) return;
-            bool sent=live() && Command("stop");
+            bool sent=live() && (watching?Send("stop"):Command("stop"));
             ResetSession();
             Show(sent ? "已请求停止。夹爪保持当前输出。" :
                 "停止指令未发出。上位机已停止续期，请确认机构停稳。",!sent);
@@ -238,6 +248,7 @@ namespace Gongxun.Host
 
         private void ResetSession()
         {
+            watching=false;
             id=0;
             nextStep=requestedStep=0;
             pending=preparing=false;
@@ -260,10 +271,15 @@ namespace Gongxun.Host
             Update();
             if (!Active) return;
             if (!live()) { ResetSession(); return; }
+            if (watching) {
+                if (deadline==0) deadline=now+17500;
+                if (now>=deadline) {Stop();Show("只读观察未正常结束，检查通信。",true);}
+                return;
+            }
             if (preparing && deadline==0) deadline=now+1800;
             if (now>=deadline) {
                 Stop();
-                Show("主控没有返回放料调试状态。请核对固件与连接后重新准备。",true);
+                Show("主控没有返回抓放调试状态。请核对固件与连接后重新准备。",true);
                 return;
             }
             if (id!=0 && now>=nextBeat) {
@@ -287,7 +303,8 @@ namespace Gongxun.Host
                 case "tray": return "等待料盘换槽";
                 case "grip": return "夹紧";
                 case "open": return "张爪";
-                case "align": return "空环视觉纠偏";
+                case "align": return "目标视觉纠偏";
+                case "recheck": return "下探前重新确认物料颜色与稳定性";
                 case "verify": return "落环视觉复核";
                 default: return "";
             }
@@ -296,6 +313,7 @@ namespace Gongxun.Host
         private static string DescribeFault(string reason)
         {
             switch (reason) {
+                case "radar_extended": return "请在雷达页收回并保持，等待到位后目视确认";
                 case "profile": return "标定表与主控不一致";
                 case "wheel_not_stopped": return "四轮未确认停稳";
                 case "pose_range": return "点位超出软限位或安全高度条件";
@@ -314,6 +332,7 @@ namespace Gongxun.Host
         public override void Receive(Frame f,long now)
         {
             if (!Active) return;
+            if (watching) {ObserveResult(f,now);return;}
             if (f.Type=="ARM" && id!=0 && pending && f.Get("state")=="moving") {
                 int axis;
                 string position=f.Get("rel");
@@ -324,7 +343,8 @@ namespace Gongxun.Host
                 return;
             }
             if (f.Type=="DROPVISION") {
-                vision.Text="目标环 "+f.Get("ring")+" 识别环 "+f.Get("got")+"   Δx "+f.Get("dx")+
+                if (f.Get("id")!="—" && f.Get("id")!=id.ToString()) return;
+                vision.Text=f.Get("place")+"  帧 "+f.Get("frame")+" · "+f.Get("age")+" ms · 目标位 "+f.Get("ring")+" 识别位 "+f.Get("got")+"   Δx "+f.Get("dx")+
                     " / Δy "+f.Get("dy")+" px   有效 "+f.Get("good")+"/"+f.Get("need")+
                     "   "+f.Get("check")+"   累计回转/伸缩修正 "+f.Get("rot")+" / "+f.Get("reach")+" 脉冲";
                 return;
@@ -374,7 +394,8 @@ namespace Gongxun.Host
                 Show((runningAll?"连续执行中 · ":"")+Phase(f.Get("phase")));
             } else {
                 ResetSession();
-                if (state=="done") Show("放后复核通过，三轴已抬高、缩回并回到收车角。");
+                if (state=="done") Show(method.SelectedIndex==1 ?
+                    "固定示教动作结束，未使用视觉。请核实实物落点。" : "视觉复核通过，三轴已回收。请核实实物后记录结果。");
                 else if (state=="canceled") Show("已停止。夹爪保持当前输出。");
                 else Show("已中止 · "+DescribeFault(f.Get("reason")),true);
             }

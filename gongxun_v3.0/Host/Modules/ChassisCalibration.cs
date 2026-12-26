@@ -37,12 +37,13 @@ namespace Gongxun.Host
             });
             applyFit = UI.Button("采纳并下发", delegate {
                 if (held != null || !hasSerial() || profile.Busy) return;
+                bool teaching=profile.BenchSynced && !profile.Synced;
                 string error = fit.Apply();
                 if (error != null) { UpdateFit(error); return; }
-                UploadForTest();
+                UploadForTest(teaching);
             });
-            applyFit.ToolTip = "更新草稿，应用整表到 RAM，保留原 Flash 存档。不会自动试跑";
-            push = UI.Button("下发整表到 RAM", UploadForTest);
+            applyFit.ToolTip = "更新草稿，按当前示教或整表模式下发到 RAM。保留原 Flash 存档，不自动试跑";
+            push = UI.Button("下发整表到 RAM", ()=>UploadForTest(false));
             var skip = UI.Button("跳过本趟", delegate {
                 if (held != null || profile.Busy || fit.Pending == null) return;
                 fit.Skip();
@@ -69,19 +70,19 @@ namespace Gongxun.Host
             if (held == null && !uploading) UpdateFit(null);
         }
 
-        private void UploadForTest()
+        private void UploadForTest(bool teaching)
         {
             if (held != null || profile.Busy || !hasSerial()) return;
             if (profile.Invalid.Count != 0) { UpdateFit(profile.InvalidMessage()); return; }
             uploading = true;
             monitor.IsChecked = false;
-            sync.Upload();
+            if (teaching) sync.Teach(); else sync.Upload();
         }
 
         private void Synced()
         {
             if (profile.Busy) {
-                if (uploading) UpdateFit("正在下发整表，请稍候。");
+                if (uploading) UpdateFit("正在下发参数，请稍候。");
                 return;
             }
             if (profile.BenchSynced) {
@@ -94,7 +95,7 @@ namespace Gongxun.Host
                     System.Globalization.CultureInfo.InvariantCulture);
             }
             if (!fit.Current) { fit.Clear(); tape.Clear(); }
-            UpdateFit(!uploading ? null : profile.Synced ? "已应用到 RAM。请复测，合格后去“参数与示教”保存。" :
+            UpdateFit(!uploading ? null : profile.BenchSynced ? "已应用到 RAM。请复测，合格后去“参数与示教”保存。" :
                 "下发未成功，请到“参数与示教”查看原因。");
             uploading = false;
         }
@@ -111,7 +112,8 @@ namespace Gongxun.Host
                 sample.Cross + " mm    " + (sample.Peak < 0 ? "无连续航向" : "最大偏角 " +
                 (sample.Peak/1000m).ToString("0.00") + "°") + "    填入卷尺读数后按回车。" :
                 profile.Synced ? "整表已同步。按住定距按钮至自动停车，松手中断不计入。" :
-                "如需标定，请先下发整表，或在“参数与示教”读回主控。");
+                profile.BenchSynced ? "示教参数已同步，采纳结果时仍按示教模式下发。" :
+                "如需标定，请先下发示教范围或整表，或读回主控。");
             fitInfo.Text = fit.Summary;
         }
 

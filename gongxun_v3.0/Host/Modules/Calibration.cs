@@ -172,6 +172,8 @@ namespace Gongxun.Host
                 MessageBoxResult.Cancel) == MessageBoxResult.OK && live()) Sync.Datum();
         }
 
+        internal void SelectRadar() { group.SelectedIndex=Array.IndexOf(profile.Groups,profile["scan_out_us"].Group); }
+
         internal void RefreshDraft() { if (!profile.Busy) Draw(); }
 
         private string Selected { get { return (string)group.SelectedItem; } }

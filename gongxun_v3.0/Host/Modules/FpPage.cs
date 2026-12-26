@@ -24,6 +24,7 @@ namespace Gongxun.Host
         private string pending, message;
         private long deadline, refresh, beatAt;
         private uint runTicket, runHash;
+        internal bool BusyOnField { get { return pending!=null || (status!=null && status.Active); } }
         internal bool SendingRemote { get; private set; }
 
         internal FpPage(Func<string,bool> send, Func<bool> live, Func<long> clock,

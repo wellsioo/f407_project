@@ -41,7 +41,7 @@ namespace Gongxun.Host
 
         internal string Begin(int point)
         {
-            if (!profile.Synced) return "请先下发或读回实车整表。";
+            if (!profile.BenchSynced) return "请先下发示教范围或整表，或读回已应用的参数。";
             if (point < 0 || point >= 3) return "采样点无效。";
             if (point == 0) { Reset(); revision = profile.Hash; }
             if (revision != profile.Hash || (point != 0 && points[0] == null)) return "请先在同一份参数下重新采集对中点。";
@@ -95,7 +95,7 @@ namespace Gongxun.Host
 
         internal string Apply()
         {
-            if (!Ready || !profile.Synced) return "请用同一份参数完成三点采样。";
+            if (!Ready || !profile.BenchSynced) return "请用同一份参数完成三点采样。";
             Point o = points[0], a = points[1], b = points[2];
             double ax=a.X-o.X, ay=a.Y-o.Y, bx=b.X-o.X, by=b.Y-o.Y;
             double det = ax*by - ay*bx;

@@ -226,11 +226,12 @@
         <RowDefinition Height="64"/>
         <RowDefinition x:Name="PanelRow" Height="178" MinHeight="122"/>
         <RowDefinition Height="10"/>
-        <RowDefinition Height="*" MinHeight="198"/>
+        <RowDefinition x:Name="LogRow" Height="*" MinHeight="198"/>
         <RowDefinition Height="33"/>
       </Grid.RowDefinitions>
       <Border Background="#141C28" BorderBrush="{StaticResource Edge}" BorderThickness="0,0,0,1" Padding="23,0">
         <DockPanel>
+          <Button DockPanel.Dock="Right" x:Name="FoldLog" Content="日志" Margin="6,0" VerticalAlignment="Center"/>
           <Button DockPanel.Dock="Right" x:Name="StopAll" Margin="12,0,0,0" VerticalAlignment="Center" Foreground="#FF8B8B" BorderBrush="#FF8B8B" Content="停止  Esc" ToolTip="请求主控停止运动，请核实停稳。不会主动松开夹爪。"/>
           <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
             <Ellipse x:Name="StateDot" Fill="#748399" Width="8" Height="8" Margin="0,0,8,0"/>
@@ -248,10 +249,14 @@
         </DockPanel>
       </Border>
       <ScrollViewer Grid.Row="1" Margin="22,0,22,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" x:Name="PageScroll">
-        <StackPanel x:Name="PageHost"/>
+        <StackPanel>
+          <StackPanel x:Name="FieldTop"/>
+          <StackPanel x:Name="PageHost"/>
+          <StackPanel x:Name="FieldBottom"/>
+        </StackPanel>
       </ScrollViewer>
-      <GridSplitter Grid.Row="2" Background="Transparent" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" ToolTip="上下拖动分配面板与终端的高度"/>
-      <Border Grid.Row="3" Background="#0A1019" BorderBrush="{StaticResource Edge}" BorderThickness="1" CornerRadius="10" Margin="22,0">
+      <GridSplitter x:Name="LogDivider" Grid.Row="2" Background="Transparent" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" ToolTip="上下拖动分配面板与终端的高度"/>
+      <Border x:Name="LogPanel" Grid.Row="3" Background="#0A1019" BorderBrush="{StaticResource Edge}" BorderThickness="1" CornerRadius="10" Margin="22,0">
         <Grid>
           <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="*"/><RowDefinition Height="59"/></Grid.RowDefinitions>
           <Border Background="#161F2C" BorderBrush="{StaticResource Edge}" BorderThickness="0,0,0,1" CornerRadius="10,10,0,0" Padding="14,0,9,0">

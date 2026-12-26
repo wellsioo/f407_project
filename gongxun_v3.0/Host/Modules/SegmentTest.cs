@@ -20,28 +20,41 @@ namespace Gongxun.Host
         private readonly TextBlock legResult=UI.Text("",13,UI.Mint);
         private string expectedLeg;
         private bool expectSurvey;
-        private uint reviewTicket;
+        private uint reviewTicket, reviewRun;
+        private int reviewPosts;
+        internal bool BusyOnField { get { return running || hostArmed || remoteRunning; } }
+        internal event Action StageSettingsChanged;
+        internal string Strategy { get { return controller.SelectedItem+" · "+legMode.SelectedItem+" · "+legRpm.Text+" RPM"; } }
+        private bool MapCurrent()
+        {
+            return live() && hostArmed && expectSurvey && reviewTicket!=0 && clock()-lastChassis<750 &&
+                clock()-Field.Received<750 && Field.Pose!=null && Field.Pose.Mode=="chassis" &&
+                Field.Pose.Run==reviewRun && Field.Pose.State=="idle" && reviewPosts>0 && Field.Pose.Posts.Count==reviewPosts &&
+                Field.Pose.Zone==profile["zone"].Value;
+        }
         private readonly WrapPanel radarRow=new WrapPanel();
         private readonly TextBlock radarTip=UI.Text("",13,UI.Gold);
         private Button extendRadar, surveyRoute, stowRadar, retractRadar;
 
-        internal void RadarHold(bool extend)
+        internal bool RadarHold(bool extend)
         {
             if (!live() || running || !profile.BenchSynced || profile["servo[2].port"].Value!=1) {
                 Warn("请先连接实车、停止任务，并下发包含 PB4 雷达的示教范围。");
-                return;
+                return false;
             }
             int width=profile[extend?"scan_out_us":"scan_in_us"].Value;
-            if (Send("cfg hold 1 "+width)) radarTip.Text="已请求"+(extend?"伸出":"收回")+" "+width+" µs，请目视核对到位。";
+            if (!Send("cfg hold 1 "+width)) return false;
+            radarTip.Text="已请求"+(extend?"伸出":"收回")+" "+width+" µs，请目视核对到位。";
+            return true;
         }
 
         private void StowSurvey()
         {
             uint current=reviewTicket;
-            if (current==0 || !live() || !hostArmed || !expectSurvey || clock()-lastChassis>=750) return;
+            if (!MapCurrent()) return;
             if (MessageBox.Show("已逐一核对地图柱位和实物、起点及车头，无漏检、误报，收回路径无干涉？确认只收回雷达。",
                 "核实障碍地图",MessageBoxButton.OKCancel,MessageBoxImage.Warning,MessageBoxResult.Cancel)!=MessageBoxResult.OK) return;
-            if (current==reviewTicket && live() && hostArmed && expectSurvey && clock()-lastChassis<750 &&
+            if (current==reviewTicket && MapCurrent() &&
                 RemoteCommand("race stow "+current)) reviewTicket=0;
         }
 
@@ -49,8 +62,7 @@ namespace Gongxun.Host
         {
             if (surveyRoute==null) return;
             extendRadar.IsEnabled=retractRadar.IsEnabled=surveyRoute.IsEnabled=available && live();
-            stowRadar.IsEnabled=live() && reviewTicket!=0 && hostArmed && expectSurvey && clock()-lastChassis<750 &&
-                Field.Pose!=null && Field.Pose.State=="idle" && Field.Pose.Posts.Count>0 && Field.Pose.Zone==profile["zone"].Value;
+            stowRadar.IsEnabled=MapCurrent();
             radarRow.Visibility=segmentTools.Visibility;
         }
 
@@ -95,15 +107,15 @@ namespace Gongxun.Host
             legMount.Tag="segmentMount"; legRpm.Tag="segmentRpm"; legAdvance.Tag="segmentAdvance";
             controller.Tag="chassisControl"; turnRpm.Tag="turnRpm";
             controller.ToolTip="分段和整圈共用。坐标闭环持续修正 X、Y 和车头角度，原定距用于对照。";
-            turnRpm.ToolTip="空场原地转向的电机限速，5–200 RPM。临近目标角度自动减速。";
+            turnRpm.ToolTip="原地转向的电机限速，5–200 RPM。临近目标角度自动减速。";
             var route=new WrapPanel { Margin=new Thickness(0,0,0,5) };
             foreach (var item in new UIElement[]{UI.Text("空场分段   ",14,UI.Mint),legFrom,UI.Label("→"),legTo,
                          legAdvance,UI.Button("分段准备",PrepareSegment),UI.Label("仅分段使用所选起终点")})
                 route.Children.Add(item);
             var control=new WrapPanel();
-            foreach (var item in new UIElement[]{UI.Text("空场共用   ",14,UI.Mint),controller,legMode,
+            foreach (var item in new UIElement[]{UI.Text("行驶设置   ",14,UI.Mint),controller,legMode,
                       UI.Label("IMU +X"),legMount,UI.Label("行驶 RPM"),NumberEditor.For(legRpm,5,200,5),
-                      UI.Label("转向 RPM"),NumberEditor.For(turnRpm,5,200,5)})
+                      UI.Row(UI.Label("转向 RPM"),NumberEditor.For(turnRpm,5,200,5))})
                 control.Children.Add(item);
             legHint.TextWrapping=legResult.TextWrapping=TextWrapping.Wrap;
             legMount.ToolTip="按模块 +X 箭头选择方向。纯 IMU 控制必选，其他模式可选以显示独立 IMU 坐标。";
@@ -123,8 +135,8 @@ namespace Gongxun.Host
             View.Children.Add(radarRow);
             View.Children.Add(legResult);
             foreach (var box in new[]{legFrom,legTo,legAdvance,legMode,legMount,controller})
-                box.SelectionChanged+=delegate { RefreshLeg(); };
-            legRpm.TextChanged+=delegate { RefreshLeg(); };
+                box.SelectionChanged+=delegate { RefreshLeg(); if (StageSettingsChanged!=null) StageSettingsChanged(); };
+            legRpm.TextChanged+=delegate { RefreshLeg(); if (StageSettingsChanged!=null) StageSettingsChanged(); };
             turnRpm.TextChanged+=delegate { RefreshLeg(); };
             RefreshLeg();
         }
@@ -183,7 +195,7 @@ namespace Gongxun.Host
             reviewTicket=0;
             radarTip.Text=survey?"等待本轮 Q/R 地图，请保持车身静止":"";
             legResult.Text="";
-            Note.Text="已请求"+(segment?"分段":"整圈")+"准备，请核对起点和控制方式。";
+            Note.Text="已请求"+(survey?"带柱扫图":segment?"分段":"空场整圈")+"准备，请核对起点和控制方式。";
         }
 
         private void ShowLegResult(Frame f)

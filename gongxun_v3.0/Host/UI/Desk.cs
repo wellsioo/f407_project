@@ -49,7 +49,7 @@ namespace Gongxun.Host
         }
     }
 
-    internal sealed class Desk
+    internal sealed partial class Desk
     {
         internal readonly Window Window;
         internal readonly Terminal Console;
@@ -139,10 +139,12 @@ namespace Gongxun.Host
                     survey.FromControl(page==chassis ? 0 : page==arm ? 1 : 2, () => ShowPage(Array.IndexOf(Pages,page)));
                     ShowPage(Array.IndexOf(Pages,survey));
                 });
+            ConfigureFieldDesk();
             Group("任务工作台",home,chassis,processDrop,race);
             Group("硬件调试",Pages[2],stepper,arm,servo,scoreboard);
             Group("参数与任务",calibration,survey,Pages[5]);
             Group("通信与诊断",fp,pi,Pages[1],Pages[0]);
+            CollapseTools();
             Window.SizeChanged+=delegate {FitPanel();};
             OpenModule(home);
             Find<Button>("StopAll").Click+=delegate { StopAll(); };
@@ -190,6 +192,7 @@ namespace Gongxun.Host
         {
             OpenModule(race);
             race.SelectTask(number);
+            if (number>0) book.Choose((number-1)%12<3?"抓取":"放置","单件 "+number);
         }
 
         private void Group(string title,params Module[] members)
@@ -219,6 +222,10 @@ namespace Gongxun.Host
 
         internal void ShowPage(int page)
         {
+            if (page!=active && (radarLab.Pending || cameraLab.Pending)) {
+                Notify("正在与树莓派传输，请等待请求结束再切页。",true);
+                return;
+            }
             if (page!=active && Pages[active]==race) race.LeaveRun();
             if (page!=active && Pages[active]==fp) fp.LeaveRun();
             if (page!=active && Pages[active]==processDrop) processDrop.Stop();
@@ -228,6 +235,7 @@ namespace Gongxun.Host
             if (page != active && Pages[active] == servo) servo.ClearTrial();
             if (page != active && Pages[active] == pi && pi.Active) pi.Cancel(true);
             active=page;
+            SetWorkspace(Pages[page]);
             if (Pages[page]==home) home.Refresh(clock.ElapsedMilliseconds);
             if (Pages[page]==race) race.ShowAllTasks();
             if (Pages[active] == calibration) calibration.RefreshDraft();
@@ -246,7 +254,7 @@ namespace Gongxun.Host
             EnablePage();
             Find<ScrollViewer>("PageScroll").ScrollToTop();
             FitPanel();
-            row.Height=new GridLength(Math.Min(row.MaxHeight,Pages[page].Height));
+            ArrangeLog();
         }
 
         private void EnablePage()
@@ -269,7 +277,7 @@ namespace Gongxun.Host
             connect.Margin=new Thickness(compact?10:0,0,0,0);
             ports.Width=compact?96:126;
             double available=Window.ActualHeight>0?Window.ActualHeight:Window.Height;
-            row.MaxHeight=Math.Max(row.MinHeight,available-350);
+            row.MaxHeight=Math.Max(row.MinHeight,available-(logFolded?105:350));
             bool shortWindow=available<870;
             foreach(var button in buttons) {
                 button.MinHeight = available < 690 ? 28 : shortWindow ? 33 : 40;
@@ -361,6 +369,7 @@ namespace Gongxun.Host
 
         private void ResetPages()
         {
+            book.ResetSession();
             foreach(var page in Pages) page.Reset();
         }
 
@@ -410,8 +419,12 @@ namespace Gongxun.Host
             if (!Protocol.IsCommand(line))
             { Notify("指令须为 1 至 79 个可打印 ASCII 字符，末尾自动添加 CRLF。",true);return false; }
             var request=new Frame(line);
+            if ((radarLab.Pending || cameraLab.Pending) && request.Type!="stop" && line!="race stop" &&
+                line!="fp stop" && line!="pwm off" && line!="drop stop" && request.Type!="ping") {
+                Notify("树莓派标定或取图尚未结束。",true);return false;
+            }
             if (request.Type=="drop" && (Pages[active]!=processDrop || !processDrop.Sending || simulator!=null)) {
-                Notify("请在粗加工放料页准备后使用分步或连跑按钮。",true);
+                Notify("请在抓放分步调试页准备后使用分步或连跑按钮。",true);
                 return false;
             }
             if (request.Type=="race" && (request.Word(1)=="segment" || request.Word(1)=="chassis" || request.Word(1)=="survey" || request.Word(1)=="stow") &&
@@ -545,7 +558,7 @@ namespace Gongxun.Host
                         "途中会原地转向。按起点提示摆车，收好机械臂和雷达，确认线束不外伸。\n" +
                         "本次没有雷达避障。确认仅进入准备，清空车道后点“上位机启动”。\n")+
                         "保持本页打开，按 Esc 或点停止，断联会请求停车。",
-                        "确认空场底盘实车测试",MessageBoxButton.OKCancel,MessageBoxImage.Warning,MessageBoxResult.Cancel);
+                        surveyRun?"确认带柱巡航预检":"确认空场底盘实车测试",MessageBoxButton.OKCancel,MessageBoxImage.Warning,MessageBoxResult.Cancel);
                     if (answer!=MessageBoxResult.OK || !Connected || link!=original || !profile.BenchSynced ||
                         Pages[active]!=race || request.Word(2)!=profile.Hash.ToString()) return false;
                 }
@@ -579,6 +592,7 @@ namespace Gongxun.Host
                 if(simulator!=null) {Accept(DateTime.Now,"TX",line); simulator.Send(line);}
                 else {
                     link.Send(line);
+                    book.Sent(request,clock.ElapsedMilliseconds);
                     if (request.Type=="fp") fp.Sent(request);
                 }
                 return true;
@@ -603,13 +617,15 @@ namespace Gongxun.Host
             if(f.Type=="GONGXUN") Notify(source+"    ·    "+f.Word(1)+"    ·    "+f.Get("clock")+"    ·    复位标志 "+f.Get("reset_csr"));
             long now=clock.ElapsedMilliseconds;
             // 排队后才绘制的状态保留原接收时间，防止过期回包短暂解锁结束动作。
-            long receivedAt = f.Type=="FP" || f.Type=="RACE" || f.Type=="FIELD" ? now-Math.Max(0L,(long)(DateTime.Now-when).TotalMilliseconds) : now;
-            foreach(var page in Pages) page.Receive(f,page==fp || page==race || f.Type=="FIELD" ? receivedAt : now);
+            long receivedAt = f.Type=="FP" || f.Type=="RACE" || f.Type=="FIELD" || f.Type=="SIGHT" || f.Type=="DROP" ? now-Math.Max(0L,(long)(DateTime.Now-when).TotalMilliseconds) : now;
+            if(link!=null && simulator==null) book.Receive(f,now-Math.Max(0L,(long)(DateTime.Now-when).TotalMilliseconds));
+            foreach(var page in Pages) page.Receive(f,page==fp || page==race || page==processDrop || f.Type=="FIELD" ? receivedAt : now);
         }
 
         internal void Tick()
         {
             if(closing) return;
+            fieldLink.Tick(clock.ElapsedMilliseconds);
             if(inbox!=null)
             {
                 string error;

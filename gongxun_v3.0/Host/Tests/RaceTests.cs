@@ -149,15 +149,16 @@ namespace Gongxun.Host
             CheckTransfer(p);
             CheckBoardProfile();
             CheckDistance();
-            CheckVision();
+            CheckVision(false);
+            CheckVision(true);
             System.Console.WriteLine("PASS profile, calibration ACKs, capture, telemetry and four C scenarios");
         }
 
-        private static void CheckVision()
+        private static void CheckVision(bool teaching)
         {
             var p = new RaceProfile();
             p.Edit(p["stable_frames"], "10");
-            p.BoardHash = p.Hash;
+            if (teaching) p.BenchHash=p.Hash; else p.BoardHash = p.Hash;
             var sent = new Queue<string>();
             var sync = new RaceSync(p, s => { sent.Enqueue(s); return true; },
                 (s, failed) => { if (failed) throw new Exception(s); });
@@ -208,6 +209,12 @@ namespace Gongxun.Host
             Expect(fit.Apply() == null && p["diameter_um"].Value == 72200 && !p.Synced && !p.Measured.Any(), "accept diameter");
             fit.Begin("l",1000,"60/lock");
             Expect(fit.Finish(new Frame(data+"l")) != null, "unsynced rejected");
+            p.BenchHash=p.Hash;
+            fit.Begin("l",1000,"60/lock");
+            Expect(!p.Synced && fit.Finish(new Frame(data.Replace("76000","72200")+"l"))==null &&
+                fit.Record("920")==null && fit.Suggested==108, "teaching-only tape calibration");
+            fit.Clear();
+            p.BenchHash=null;
             p.BoardHash = p.Hash;
             fit.Begin("l",1000,"60/lock");
             Expect(fit.Finish(new Frame(data+"l")) != null, "wrong geometry");

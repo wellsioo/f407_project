@@ -268,6 +268,22 @@ namespace Gongxun.Host
                 "workbench is home without reindexing legacy modules");
             Check(d.Find<StackPanel>("Navigation").Children.OfType<Button>().Select(b=>(int)b.Tag)
                 .OrderBy(i=>i).SequenceEqual(Enumerable.Range(0,16)),"each module registered exactly once");
+            string report="service=gongxun-field-v1\nuart=open\nuart_recent=1\nuart_business=0\nradar_zone1=verified=1 swap=1\nfront_age_ms=42\n";
+            string summary=FieldLink.Summary(report);
+            Check(summary.Contains("仅有心跳") && summary.Contains("区 1 已标定") && summary.Contains("区 2 未确认") &&
+                summary.Contains("前摄帧龄 42 ms") && summary.Contains("夹爪帧龄 无帧"),"service snapshot distinguishes unknown and heartbeat");
+            var shortcuts=d.Find<StackPanel>("Navigation").Children.OfType<StackPanel>().First();
+            foreach (string name in new[]{"雷达标定","设备连接","相机标定","原料抓取","雷达标定"}) {
+                Click(shortcuts.Children.OfType<Button>().First(b=>b.Content.ToString().Contains(name)));
+                Render(d,"field-"+name);
+            }
+            Click(d.Find<Button>("FoldLog"));
+            Check(d.Find<Border>("LogPanel").Visibility==Visibility.Visible,"field logs available");
+            d.ShowPage(15);
+            double[] delta=RingAlignment.Compare(new[]{new Point(0,0),new Point(10,0),new Point(20,0)},
+                new[]{new Point(0,2),new Point(0,22),new Point(0,42)});
+            Check(Math.Abs(delta[0]+10)<.01 && Math.Abs(delta[1]-22)<.01 && Math.Abs(delta[2]-90)<.01 &&
+                Math.Abs(delta[3]-2)<.01 && delta[4]<.01,"three-ring pixel transform");
             var home=d.Pages[15].View;
             var editor=Child<TextBox>(home,b=>b.MaxLength==15);
             editor.Text="156+213+516+231";
@@ -695,6 +711,19 @@ namespace Gongxun.Host
             routePage.Receive(new Frame("RACE mode=chassis state=done stage=finish ctl=pose src=3 px=2125 py=1200 gx=2125 gy=1200"),100);
             Check(Child<TextBlock>(routePage.View,b=>b.Text.Contains("坐标闭环 · 航向卡尔曼"))!=null,"Kalman control readout");
             requests.Clear();
+            var surveyPage=new RacePage(s=>{requests.Add(s);return true;},()=>true,profile,s=>{},()=>100L);
+            var stow=Child<Button>(surveyPage.View,b=>(string)b.Content=="③ 核图后收回");
+            Click(Child<Button>(surveyPage.View,b=>(string)b.Content=="② 扫柱并预检全程"));
+            Check(requests.Single()=="race survey "+profile.Hash+" pc 60 3 0 pose 30","survey preflight only");
+            surveyPage.Receive(new Frame(armed.Trim().Replace("ready=1","ready=0")+" survey=review posts=1 maprun=40"),100);
+            string map="FIELD mode=chassis state=idle run=39 t=99 zone=1 x=2250 y=2250 yaw_md=0 imu=0 n=1 p=4B04B0";
+            surveyPage.Receive(new Frame(map),100);
+            surveyPage.EnableControls();
+            Check(!stow.IsEnabled,"old map blocked");
+            surveyPage.Receive(new Frame(map.Replace("run=39","run=40")),100);
+            surveyPage.EnableControls();
+            Check(stow.IsEnabled && !Child<Button>(surveyPage.View,b=>(string)b.Content=="上位机启动").IsEnabled,"same map only permits stow");
+            requests.Clear();
             segmentMode.SelectedIndex=PositionModes.Inertial;
             Click(prepareLeg);
             Check(requests.Count==0,"require IMU mounting");
@@ -814,6 +843,20 @@ namespace Gongxun.Host
             page.Receive(new Frame("DROP state=ready id=91 step=3 next=4"),75);
             page.Tick(80);
             Check(requests.Last()=="drop stop" && !align.IsEnabled,"explicit stop");
+            page.SelectMethod(2);
+            page.Tick(100);
+            requests.Clear();
+            Click(Child<Button>(page.View,b=>(string)b.Content=="只看目标 15 s"));
+            Check(requests.Single().StartsWith("sight 1 src ") && !begin.IsEnabled,"source observation only");
+            foreach (int i in new[]{1,2,2})
+                page.Receive(new Frame("SIGHT place=raw1 frame="+i+" good=3 need=3 reason=ok"),100+50*i);
+            Check(Child<TextBlock>(page.View,b=>b.Text.Contains("最长 50 ms"))!=null,"stable source window");
+            page.Receive(new Frame("RACE mode=look state=done"),260);
+            Check(!page.Active && requests.Count==1,"no movement after observing");
+            Child<CheckBox>(page.View,b=>true).IsChecked=true;
+            Click(begin);
+            Check(requests.Last().StartsWith("drop pick "+profile.Hash+" 1 1 1 "), "raw pick from central point");
+            page.Stop();
             d.ShowPage(14);
             Check(!d.Send("drop step 91 2"),"block raw movement entry");
             Click(Child<Button>(d.Pages[14].View,b=>(string)b.Content=="载入标定值"));
@@ -1144,6 +1187,9 @@ namespace Gongxun.Host
                     hardware.Shutdown();
                     return 0;
                 }
+                CameraLabTests.Run();
+                RadarLabTests.Run();
+                TrialBookTests.Run();
                 PiTests.Run();
                 FpTests.Run();
                 RaceTests.Run(Folder);

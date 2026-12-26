@@ -27,7 +27,7 @@ namespace Gongxun.Host
         internal int Count { get { return records.Count; } }
         internal bool Lateral { get { return Count != 0 && records[0].Lateral; } }
         internal RaceField Field { get { return profile[Lateral ? "strafe_pct" : "diameter_um"]; } }
-        internal bool Current { get { return profile.Synced && revision == profile.Hash; } }
+        internal bool Current { get { return profile.BenchSynced && revision == profile.Hash; } }
 
         internal DistanceFit(RaceProfile p) { profile = p; }
 
@@ -48,7 +48,7 @@ namespace Gongxun.Host
             bool lateral = dir == "l" || dir == "r";
             if (Count > 0 && (Lateral != lateral || setup != testSetup)) Clear();
             Pending = null;
-            revision = profile.Synced ? (uint?)profile.Hash : null;
+            revision = profile.BenchSynced ? (uint?)profile.Hash : null;
             setup = testSetup;
             goal = target;
             direction = dir;
@@ -59,7 +59,7 @@ namespace Gongxun.Host
             string wanted = direction;
             direction = null;
             if (f.Get("loc")!="—" && f.Get("loc")!="enc") return "仅编码器定位可标定轮径和横移补偿。";
-            if (!Current) return "请先下发整表或读回已应用的档案，再跑定距。";
+            if (!Current) return "请先下发示教范围、整表或读回已应用的档案，再跑定距。";
             var s = new Sample { Dir = f.Get("dir") };
             int err;
             if (f.Type != "MOVE" || f.Word(1) != "done" || wanted == null || s.Dir != wanted ||

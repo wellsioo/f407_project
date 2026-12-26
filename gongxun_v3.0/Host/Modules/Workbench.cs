@@ -43,7 +43,7 @@ namespace Gongxun.Host
                 UI.Button("取料单件",()=>select(Trial(0)),true),
                 UI.Button("三轴示教",()=>open(arm)),UI.Button("夹爪与料盘",()=>open(servo)));
             Section("03    物料放置","六步放料单独选槽与环。其余单件按任务码分配",
-                UI.Button("粗加工六步",()=>open(drop),true),
+                UI.Button("粗加工六步",()=>{((ProcessDropPage)drop).SelectMethod(0);open(drop);},true),
                 UI.Button("加工放置",()=>select(Trial(1))),UI.Button("加工取回",()=>select(Trial(2))),
                 UI.Button("暂存或码垛",()=>select(Trial(3))));
             Section("04    整场比赛","先校验通信与参数，离线演练不连接实车",

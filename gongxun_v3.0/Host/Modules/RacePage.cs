@@ -311,7 +311,7 @@ namespace Gongxun.Host
         private void Inspect()
         {
             if (!live() || !Check(true)) return;
-            if (!profile.Synced) { Warn("请先下发或读回主控参数，核对树莓派串口波特率。"); return; }
+            if (!profile.BenchSynced) { Warn("请先下发示教范围或读回主控参数，核对树莓派串口波特率。"); return; }
             string[] targets = { "src", "dst", "verify" };
             if (Send("sight " + (trial.SelectedIndex+1) + " " + targets[subject.SelectedIndex] + " " +
                      code.Text.Trim() + " " + profile.Hash)) {
@@ -559,7 +559,7 @@ namespace Gongxun.Host
             }
             bool mapped = chassisRun && (expectSurvey || f.Get("survey")!="—" || (Field.Pose!=null && Field.Pose.Posts.Count>0));
             reviewTicket=0;
-            if (hostArmed && expectSurvey && f.Get("survey")=="review" && MatchLeg(f) &&
+            if (hostArmed && expectSurvey && f.Get("survey")=="review" && int.TryParse(f.Get("posts"),out reviewPosts) && MatchLeg(f) && uint.TryParse(f.Get("maprun"),out reviewRun) &&
                 f.Get("hash")==profile.Hash.ToString() && profile.BenchSynced)
                 uint.TryParse(f.Get("ticket"),out reviewTicket);
             if (!running) expectSurvey=false;
