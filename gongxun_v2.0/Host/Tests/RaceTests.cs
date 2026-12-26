@@ -15,7 +15,7 @@ namespace Gongxun.Host
         public static void Run(string folder)
         {
             var p = new RaceProfile();
-            Expect(p.Fields.Count == 133 && p.Groups.Length == 14, "resource");
+            Expect(p.Fields.Count == 134 && p.Groups.Length == 14, "resource");
             Expect(p["servo[0].port"].Value == 2 && p["servo[1].port"].Value == 3 &&
                    p["servo[2].port"].Value == 1, "PB4 radar, PB5 claw, PB6 tray");
             var oldServoMapping = new RaceProfile();
@@ -59,20 +59,29 @@ namespace Gongxun.Host
             Expect(!p.Edit(p["zone"], "5") && p.Invalid.Count == 1, "range");
             p.Load(file);
             Expect(p.Hash == original && p.Measured.Contains("三轴软限位") && !p.Invalid.Any(), "file round trip");
-            /* 兼容旧 124 字段 .gx2 档案（保留默认容错与联调字段）。 */
+            /* 旧标定档补齐新增字段，保留组顺序和已验证的数据。 */
             string legacyFile = Path.Combine(folder, "legacy.gx2");
-            foreach (int n in new[] {124,128,129}) {
+            foreach (int n in new[] {124,128,129,133}) {
                 var legacy = new List<string> { "# gongxun_v2", "# hash=" + p.HashPrefix(n) };
                 legacy.AddRange(p.Fields.Take(n).Select(f => f.Key + "=" + f.Value));
                 File.WriteAllLines(legacyFile, legacy);
                 p.Load(legacyFile);
-                Expect(p.Hash == original && p["key_input"].Value == 0, "legacy " + n);
+                Expect(p.Hash == original && p["key_input"].Value == 0 && p["tray_depth"].Value==0, "legacy " + n);
                 legacy[2] = "zone=2";
                 File.WriteAllLines(legacyFile, legacy);
                 bool rejected = false;
                 try { p.Load(legacyFile); } catch (InvalidDataException) { rejected = true; }
                 Expect(rejected && p.Hash == original, "damaged legacy " + n);
             }
+            int safetyLimit;
+            p["pose[2].lift"].Value=-1050;
+            Expect(p.TryTrayLiftLimit(out safetyLimit) && safetyLimit==-950,"shallowest slot sets default limit");
+            p["tray_depth"].Value=1300;
+            Expect(p.TryTrayLiftLimit(out safetyLimit) && safetyLimit==-1300,"independent lowered limit");
+            p["lift_sign"].Value=-1;
+            p["axis[1].max"].Value=5000;
+            Expect(p.TryTrayLiftLimit(out safetyLimit) && safetyLimit==1300,"opposite lift sign");
+            p.Load(file);
             Expect(p.EditDisplay(p["track_um"], "216.258") && p["track_um"].Value == 216258, "convert mm");
             Expect(!p.EditDisplay(p["ratio_milli"], "1.0001"), "refuse excess precision");
             Expect(p.EditDisplay(p["kp100"], "1.23") && p["kp100"].Value == 123, "gain units");

@@ -91,11 +91,13 @@ bool FpApp_StartDriveCheck(const RaceConfig *cfg, uint16_t x, uint16_t y, uint16
 
 bool FpApp_Abort(void)
 {
-    bool active;
+    bool active, owns_bus;
     Runtime_Lock();
     active = request.active;
+    owns_bus = active && !request.listen;
     if (active) request.cancel = true;
     Runtime_Unlock();
+    if (owns_bus) MotorBus_Abort();
     return active;
 }
 

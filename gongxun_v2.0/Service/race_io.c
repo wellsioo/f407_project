@@ -17,8 +17,10 @@ bool RaceIo_OpenMode(const RaceConfig *c, RaceIoMode mode, uint32_t now)
     if (mode == RACE_IO_BLIND) return true;
     if (!Attitude_Open((uint32_t)c->imu_baud)) return false;
     if (mode == RACE_IO_CHASSIS) return true;
-    return PiLink_Open((uint32_t)c->pi_baud, now) &&
-           (!c->screen_port || Screen_Start(c, NULL, 0, 0, true, now));
+    if (!PiLink_Open((uint32_t)c->pi_baud, now)) return false;
+    if (c->screen_port && !Screen_Start(c, NULL, 0, 0, true, now) && !c->tolerant_mode)
+        return false;
+    return true;
 }
 
 bool RaceIo_Open(const RaceConfig *c, uint32_t now)
@@ -74,10 +76,17 @@ void RaceIo_Stop(void)
     Servo_LockAll();
 }
 
-static bool submit_arm(const RaceConfig *c, const Action *a, uint32_t now)
+static bool submit_arm(RaceIo *io, const RaceConfig *c, const Action *a, uint32_t now)
 {
     const AxisLimit *limit = &c->axis[a->channel];
     ArmRequest req = {.action = ARM_READ};
+    io->arm_collision = false;
+    if (a->type == MOVE_AXIS &&
+        (io->arm_known != 7U ||
+         !RaceConfig_ArmSafeMove(c, (ArmAxis)a->channel, a->value, io->arm_pos))) {
+        io->arm_collision = true;
+        return false;
+    }
     req.id = axis_id[WHEEL_COUNT + a->channel];
     req.action = a->type == MOVE_AXIS ? ARM_TARGET : ARM_READ;
     req.rpm = (uint16_t)limit->rpm;
@@ -268,9 +277,9 @@ static bool issue(RaceIo *io, Race *r, const RaceOrder *order, uint32_t now)
             io->checking_stop = true;
             return MotorBus_CheckStopped(now);
         }
-        return submit_arm(r->cfg, a, now);
+        return submit_arm(io, r->cfg, a, now);
     case MOVE_AXIS:
-        return submit_arm(r->cfg, a, now);
+        return submit_arm(io, r->cfg, a, now);
     case TURN_TO:
         return submit_turn(io,r,a,now);
     case DRIVE_LINE:
@@ -405,8 +414,8 @@ static bool motor_complete(RaceIo *io, Race *r, const Action *a, RaceReply *repl
             if (begin_line(io, r, a, now)) return false;
             reply->error = "drive_busy";
         } else if (a->type == READ_AXIS) {
-            if (submit_arm(r->cfg, a, now)) return false;
-            reply->error = "arm_busy";
+            if (submit_arm(io, r->cfg, a, now)) return false;
+            reply->error = io->arm_collision ? "arm_collision" : "arm_busy";
         }
     } else if (a->type == TURN_TO) {
         if (out.reason != MOTOR_TURN_DONE) reply->error = "turn_failed";
@@ -429,7 +438,28 @@ static bool motor_complete(RaceIo *io, Race *r, const Action *a, RaceReply *repl
             return false;
         } else reply->error = "drive_busy";
     } else if (a->type == READ_AXIS) {
-        reply->error = check_start_pose(r->cfg, a->channel, &out.arm);
+        if (out.reason != MOTOR_ARM || out.arm.id != axis_id[WHEEL_COUNT + a->channel] ||
+            out.arm.action != ARM_READ) reply->error = "axis_fault";
+        else {
+            reply->error = check_start_pose(r->cfg, a->channel, &out.arm);
+            if (!reply->error) {
+                io->arm_pos[a->channel] = out.arm.relative;
+                io->arm_known |= (uint8_t)(1U << a->channel);
+            }
+        }
+    } else if (a->type == MOVE_AXIS) {
+        if (out.reason != MOTOR_ARM || out.arm.id != axis_id[WHEEL_COUNT + a->channel] ||
+            out.arm.action != ARM_TARGET || !(out.arm.valid & 1U) ||
+            out.arm.moving || out.arm.sample.rpm != 0 || !(out.arm.sample.flags & 2U) ||
+            Arm_Health(&out.arm.sample) != ARM_OK) reply->error = "axis_fault";
+        else if (out.arm.sample.ppr != (uint32_t)r->cfg->axis[a->channel].ppr)
+            reply->error = "arm_config";
+        else if (!RaceConfig_InRange(r->cfg, (ArmAxis)a->channel, out.arm.relative))
+            reply->error = "axis_range";
+        else {
+            io->arm_pos[a->channel] = out.arm.relative;
+            io->arm_known |= (uint8_t)(1U << a->channel);
+        }
     }
     return true;
 }
@@ -477,7 +507,7 @@ void RaceIo_Poll(RaceIo *io, Race *r, uint32_t now)
                 Race_Reply(r, &reply, now);
                 return;
             }
-            Race_Fail(r, "dispatch");
+            Race_Fail(r, io->arm_collision ? "arm_collision" : "dispatch");
         }
         return;
     }

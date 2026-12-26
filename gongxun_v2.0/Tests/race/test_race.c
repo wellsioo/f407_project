@@ -158,6 +158,36 @@ static void scan_and_correction(void)
     assert(searched && corrected && blocked && r.state == RACE_DONE);
 }
 
+static void check_nominal_recovery(void)
+{
+    Race r;
+    RaceReply reply;
+    Rehearsal sim;
+    RaceConfig c = cfg;
+    unsigned frames = 0, returns = 0;
+    c.tolerant_mode = 1;
+    assert(Rehearsal_Init(&sim,example,0));
+    assert(Race_Begin(&r,&c,0,1,example));
+    for (uint32_t now=0; now<20000 && r.state==RACE_RUNNING; now+=20) {
+        const RaceOrder *o = Race_Next(&r,now);
+        if (!o) continue;
+        Rehearsal_Respond(&sim,o,&reply);
+        if (o->action.type == AIM && o->action.where.place == RAW) {
+            assert(frames < 2);
+            reply.image.dx = ++frames == 1 ? 16 : 1800;
+        } else if (frames == 2 && o->action.type == MOVE_AXIS) {
+            ToolPose raw = c.pose[RAW_POSE];
+            const int32_t expected[] = {c.folded_reach, raw.rotate, raw.reach, raw.lift};
+            const ArmAxis axes[] = {ARM_REACH, ARM_ROTATE, ARM_REACH, ARM_LIFT};
+            assert(o->action.channel == axes[returns] && o->action.value == expected[returns]);
+            if (++returns == 4) break;
+        }
+        assert(Race_Reply(&r,&reply,now));
+    }
+    assert(returns == 4);
+    puts("PASS corrected source returns to nominal before descending");
+}
+
 static void check_view_only(void)
 {
     static const char *const reasons[] = {"old","stale","confidence","color","slot","unstable","offset","ok"};
@@ -364,6 +394,77 @@ static void check_offline_route(void)
     assert(!Race_BeginChassis(&r, &c, 0) && !strcmp(r.error,"no_route"));
 }
 
+static void check_arm_collision_interlock(void)
+{
+    RaceConfig c;
+    int32_t pos[ARM_AXES];
+    RaceConfig_Default(&c);
+    /* 复用实车标定（车槽共用取放点：rotate=50, lift=-1000, reach=3662；粗加工 lift=-11300）。 */
+    c.axis[ARM_ROTATE].min = -464;   c.axis[ARM_ROTATE].max = 6400;
+    c.axis[ARM_LIFT].min = -12000;   c.axis[ARM_LIFT].max = 100;
+    c.axis[ARM_REACH].min = -100;    c.axis[ARM_REACH].max = 4400;
+    c.pose[TRAY_1] = c.pose[TRAY_2] = c.pose[TRAY_3] = (ToolPose){50, -1000, 3662};
+    c.pose[PROCESS_1] = (ToolPose){3882, -11300, 3465};
+    c.pose[PROCESS_2] = (ToolPose){5014, -11300, 1140};
+    c.pose[PROCESS_3] = (ToolPose){6090, -11300, 3976};
+    /* 1. 车槽上方下压到车槽高度 -1000 允许，深于 -1000（砸车）拦截。 */
+    pos[ARM_ROTATE] = 50; pos[ARM_LIFT] = 0; pos[ARM_REACH] = 3662;
+    assert(RaceConfig_ArmSafeMove(&c, ARM_LIFT, -1000, pos));
+    assert(!RaceConfig_ArmSafeMove(&c, ARM_LIFT, -1050, pos));
+    assert(!RaceConfig_ArmSafeMove(&c, ARM_LIFT, -11300, pos));
+    /* 2. 7 轴缩在收车位（reach=0）时，无论车内车外均禁止下压。 */
+    pos[ARM_ROTATE] = 50; pos[ARM_LIFT] = 0; pos[ARM_REACH] = 0;
+    assert(!RaceConfig_ArmSafeMove(&c, ARM_LIFT, -1000, pos));
+    pos[ARM_ROTATE] = 5014; pos[ARM_LIFT] = 0; pos[ARM_REACH] = 0;
+    assert(!RaceConfig_ArmSafeMove(&c, ARM_LIFT, -11300, pos));
+    /* 3. 车外工位且 7 轴已伸出（含视觉纠偏 -300）允许下压到 -11300。 */
+    pos[ARM_ROTATE] = 5014; pos[ARM_LIFT] = 0; pos[ARM_REACH] = 1140;
+    assert(RaceConfig_ArmSafeMove(&c, ARM_LIFT, -11300, pos));
+    pos[ARM_REACH] = 840;
+    assert(RaceConfig_ArmSafeMove(&c, ARM_LIFT, -11300, pos));
+    /* 4. 6 轴未抬回安全高度时，禁止 5 轴回转或 7 轴伸缩，允许抬回 safe_lift。 */
+    pos[ARM_ROTATE] = 50; pos[ARM_LIFT] = -1000; pos[ARM_REACH] = 3662;
+    assert(!RaceConfig_ArmSafeMove(&c, ARM_ROTATE, 3882, pos));
+    assert(!RaceConfig_ArmSafeMove(&c, ARM_REACH, 0, pos));
+    assert(RaceConfig_ArmSafeMove(&c, ARM_LIFT, 0, pos));
+
+    /* 深槽示教点不能放宽未标定的默认车内极限。 */
+    pos[ARM_LIFT] = 0;
+    c.pose[TRAY_2].lift = -1500;
+    assert(RaceConfig_ArmSafeMove(&c, ARM_LIFT, -1000, pos));
+    assert(!RaceConfig_ArmSafeMove(&c, ARM_LIFT, -1050, pos));
+    c.pose[TRAY_2].lift = -1000;
+
+    /* 单独实测的车内安全深度允许微调，并继续拦截超深目标。 */
+    c.tray_depth = 1300;
+    assert(RaceConfig_ArmSafeMove(&c, ARM_LIFT, -1200, pos));
+    assert(!RaceConfig_ArmSafeMove(&c, ARM_LIFT, -1400, pos));
+    c.tray_depth = 0;
+
+    /* 一个同角工位不应解除对其它真实车槽位置的保护。 */
+    c.pose[PROCESS_1].rotate = 50;
+    assert(!RaceConfig_ArmSafeMove(&c, ARM_LIFT, -11300, pos));
+    c.pose[PROCESS_1].rotate = 3882;
+
+    /* 升降电机反向时，限制随物理下降方向翻转。 */
+    c.lift_sign = -1;
+    c.axis[ARM_LIFT].min = -100;
+    c.axis[ARM_LIFT].max = 12000;
+    for (unsigned i = 0; i < POSE_COUNT; ++i) c.pose[i].lift = -c.pose[i].lift;
+    c.pose[TRAY_2].lift = 1500;
+    assert(RaceConfig_ArmSafeMove(&c, ARM_LIFT, 1000, pos));
+    assert(!RaceConfig_ArmSafeMove(&c, ARM_LIFT, 1050, pos));
+    c.tray_depth = 1300;
+    assert(RaceConfig_ArmSafeMove(&c, ARM_LIFT, 1200, pos));
+    assert(!RaceConfig_ArmSafeMove(&c, ARM_LIFT, 1400, pos));
+
+    RaceConfig_Default(&c);
+    assert(!RaceConfig_Check(&c));
+    c.pose[PROCESS_2].reach = c.folded_reach;
+    assert(RaceConfig_Check(&c));
+    puts("PASS arm collision interlock: signed tray depth, shallow fallback, same angle, retracted reach, low-lift lock");
+}
+
 int main(void)
 {
     unsigned z, n;
@@ -372,10 +473,12 @@ int main(void)
         for (n = 0; n <= FROZEN_CAMERA; ++n) exercise(z, n, 0);
     for (n = 1; n <= 24; ++n) exercise(1, 0, n);
     scan_and_correction();
+    check_nominal_recovery();
     check_view_only();
     failures();
     check_v2_features();
     check_offline_route();
+    check_arm_collision_interlock();
     puts("PASS race: 2 starts, 4 maps/faults, 24 single transfers, QR recovery, vision, timeouts, v2 tolerance/blind/chassis_only");
     return 0;
 }

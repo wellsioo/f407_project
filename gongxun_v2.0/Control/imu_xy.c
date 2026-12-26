@@ -24,9 +24,15 @@ static void invalidate(ImuXY *xy, const char *reason)
     }
 }
 
+static bool xy_recent(uint32_t now, uint32_t stamp)
+{
+    /* sensor 任务优先级高于 mission/debug，跨 1–2 tick 抢占时允许 stamp 略超前 now。 */
+    return now - stamp <= MAX_GAP_MS || stamp - now <= 2U;
+}
+
 const char *ImuXY_Ready(const ImuXY *xy, uint32_t now)
 {
-    if (now - xy->last > MAX_GAP_MS) return "frames";
+    if (!xy_recent(now, xy->last)) return "frames";
     if (!xy->valid) return xy->issue ? xy->issue : "frames";
     if (xy->quiet_count < 35U || xy->last - xy->quiet_since < 700U) return "rest";
     return NULL;
@@ -125,7 +131,7 @@ XYResult ImuXY_Peek(const ImuXY *xy, XYChannel channel, uint32_t now)
     const XYRun *r = &xy->run[channel];
     XYResult out = {0};
     if (!r->active) out.status = r->error ? r->error : "reset";
-    else if (!xy->valid || now - xy->last > MAX_GAP_MS) out.status = "gap";
+    else if (!xy->valid || !xy_recent(now, xy->last)) out.status = "gap";
     if (out.status) return out;
     out.status = "live";
     out.ms = xy->last - r->start;

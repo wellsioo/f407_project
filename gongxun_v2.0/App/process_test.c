@@ -13,6 +13,7 @@ typedef enum { WAIT_NONE, WAIT_WHEELS, WAIT_ARM, WAIT_PWM, WAIT_VISION } WaitKin
 
 static struct {
     RaceConfig cfg;
+    RaceConfig limits; /* 不受临时目标和纠偏影响的已下发配置 */
     ProcessTestSetup setup;
     Action actions[12];
     RaceOrder watch;
@@ -50,8 +51,9 @@ void ProcessTest_Report(void)
 
 static void end(const char *state, const char *reason)
 {
-    if (test.waiting == WAIT_ARM) MotorBus_Abort();
+    if (test.waiting == WAIT_ARM || test.waiting == WAIT_WHEELS) MotorBus_Abort();
     if (test.pi_open) PiLink_Cancel();
+    Servo_LockAll();
     test.active = test.working = false;
     test.waiting = WAIT_NONE;
     test.next = 0;
@@ -178,13 +180,28 @@ const char *ProcessTest_Begin(const RaceConfig *cfg, const ProcessTestSetup *set
     if (setup->slot<1 || setup->slot>3 || setup->station<1 || setup->station>3 ||
         setup->color<1 || setup->color>6 || setup->rpm<ARM_MIN_RPM || setup->rpm>ARM_MAX_RPM)
         return "args";
-    error = RaceConfig_Check(cfg);
+    error = RaceConfig_CheckBench(cfg);
     if (error) return error;
     if (!cfg->servo[CLAW].port || !cfg->servo[TRAY].port) return "wiring";
     if (!valid_pose(cfg,setup->tray) || !valid_pose(cfg,setup->ring)) return "pose_range";
+    /* 仅检查本次涉及的两个舵机、视觉及两个目标。未标定的其它站点不阻塞分步调试。 */
+    const ServoLimit *claw = &cfg->servo[CLAW], *tray = &cfg->servo[TRAY];
+    int32_t us = cfg->tray_us[setup->slot-1];
+    if (cfg->open_us < claw->low || cfg->open_us > claw->high ||
+        cfg->closed_us < claw->low || cfg->closed_us > claw->high ||
+        cfg->open_us == cfg->closed_us) return "claw";
+    if (us < tray->low || us > tray->high) return "tray";
+    if (cfg->rotate_x100 * cfg->reach_y100 == cfg->rotate_y100 * cfg->reach_x100)
+        return "camera_matrix";
+    if ((setup->tray.lift - RaceConfig_TrayFloor(cfg)) * cfg->lift_sign < 0 ||
+        (setup->tray.lift - RaceConfig_LiftFloor(cfg,setup->tray.rotate,setup->tray.reach)) * cfg->lift_sign < 0 ||
+        (setup->ring.lift - RaceConfig_LiftFloor(cfg,setup->ring.rotate,setup->ring.reach)) * cfg->lift_sign < 0)
+        return "arm_collision";
     memset(&test,0,sizeof(test));
+    test.limits = *cfg;
     test.cfg = *cfg;
     test.setup = *setup;
+    /* 视觉换算以临时环位为基准，防碰撞只读 limits。 */
     test.cfg.pose[PROCESS_1+setup->station-1] = setup->ring;
     if (++session_id == 0) ++session_id;
     test.id = session_id;
@@ -222,6 +239,11 @@ static bool issue_arm(const Action *a, uint32_t now)
                     .expected_ppr=(uint32_t)c->axis[i].ppr};
     test.more_travel = false;
     if (a->type == MOVE_AXIS) {
+        if (test.verified_axes != 7U ||
+            !RaceConfig_ArmSafeMove(&test.limits, (ArmAxis)i, a->value, test.actual)) {
+            end("fault", "arm_collision");
+            return false;
+        }
         /* 保持用户设定的低速。长行程分成多次经编码器确认的位移。 */
         int32_t limit = (int32_t)((ARM_MAX_TRAVEL_MS-500U)*r.expected_ppr*r.rpm/60000U);
         int32_t delta = a->value-test.actual[i];
@@ -230,7 +252,10 @@ static bool issue_arm(const Action *a, uint32_t now)
             test.more_travel = true;
         }
     }
-    if (!MotorBus_Arm(&r,now)) return false;
+    if (!MotorBus_Arm(&r,now)) {
+        end("fault", "axis_busy");
+        return false;
+    }
     if (a->type == MOVE_AXIS || !test.step) test.target[i] = a->value;
     test.waiting = WAIT_ARM;
     test.phase = a->type == READ_AXIS ? "read" : "axis";
@@ -299,7 +324,16 @@ static bool poll_vision(uint32_t now)
                   (long)test.cfg.stable_frames,VisionGate_Name(check),
                   (long)test.align.rotate,(long)test.align.reach);
     if (decision == IMAGE_UNSAFE) { end("fault","vision_limit"); return false; }
-    if (decision == IMAGE_READY) { PiLink_Cancel(); return true; }
+    if (decision == IMAGE_READY) {
+        if (a.type == AIM && (test.setup.ring.lift - RaceConfig_LiftFloor(&test.limits,
+                test.setup.ring.rotate + align->rotate, test.setup.ring.reach + align->reach))
+                * test.limits.lift_sign < 0) {
+            end("fault","arm_collision");
+            return false;
+        }
+        PiLink_Cancel();
+        return true;
+    }
     if (decision != IMAGE_CORRECT) return false;
     PiLink_Cancel();
     test.count = test.index = 0;
@@ -333,7 +367,7 @@ void ProcessTest_Poll(uint32_t now)
             const char *error = check_arm(&out,a);
             if (error) { end("fault",error); return; }
             if (test.more_travel) {
-                if (!issue_arm(a,now)) end("fault","axis_busy");
+                (void)issue_arm(a,now);
                 return;
             }
         } else if (test.waiting == WAIT_PWM) {
@@ -354,7 +388,7 @@ void ProcessTest_Poll(uint32_t now)
     }
     const Action *a = &test.actions[test.index];
     if (a->type == READ_AXIS || a->type == MOVE_AXIS) {
-        if (!issue_arm(a,now)) end("fault","axis_busy");
+        (void)issue_arm(a,now);
     } else if (a->type == SET_SERVO) {
         const ServoLimit *s = &test.cfg.servo[a->channel];
         if (!Servo_Hold((PwmPort)(s->port-1),(uint16_t)a->value)) { end("fault","servo"); return; }

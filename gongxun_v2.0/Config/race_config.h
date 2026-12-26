@@ -30,7 +30,7 @@ typedef enum {
 } PoseId;
 
 /* 全部是 int32_t。参数表的字段路径同时用作串口键名和电脑档案键名。 */
-typedef struct {
+typedef struct RaceConfig {
     int32_t zone, body_mm, margin_mm, yaw_limit, travel_rpm;
     int32_t diameter_um, track_um, base_um, ratio_milli, strafe_pct;
     int32_t motor_sign[4], kp100, kd100, arrival_mm, ramp, brake;
@@ -53,6 +53,7 @@ typedef struct {
     int32_t chassis_only;              /* 1 纯底盘巡航联调（跳过臂与舵机） */
     int32_t key_input;                 /* 旧档保留字段，不参与启动 */
     int32_t ki100, turn_kp100, turn_ki100, turn_kd100;
+    int32_t tray_depth; /* 0 沿用最浅槽深，正值从安全高度沿下降方向计 */
 } RaceConfig;
 
 typedef struct {
@@ -74,4 +75,9 @@ const char *RaceConfig_CheckBench(const RaceConfig *cfg);
 const char *RaceConfig_CheckRoute(const RaceConfig *cfg);
 const char *RaceConfig_Check(const RaceConfig *cfg);
 bool RaceConfig_InRange(const RaceConfig *cfg, ArmAxis axis, int32_t pulses);
+/* 基于三轴当前真实脉冲 pos[ARM_AXES] 检查本次单轴目标是否满足防砸车/防低位横扫约束。 */
+int32_t RaceConfig_TrayFloor(const RaceConfig *cfg);
+int32_t RaceConfig_LiftFloor(const RaceConfig *cfg, int32_t rotate, int32_t reach);
+bool RaceConfig_ArmSafeMove(const RaceConfig *cfg, ArmAxis axis, int32_t target,
+                            const int32_t pos[ARM_AXES]);
 #endif

@@ -239,9 +239,11 @@ void Attitude_Poll(uint32_t now)
     if (Serial_RxFault(PORT_IMU)) {
         interrupt_probe();
         JY901S_Init(&imu);
+        Runtime_Lock();
         memset(&xy, 0, sizeof(xy));
         motion.valid = false;
         manual_result.status = NULL;
+        Runtime_Unlock();
         publish();
     }
     while (budget-- && Serial_Read(PORT_IMU, &byte)) {
@@ -249,16 +251,16 @@ void Attitude_Poll(uint32_t now)
         if (type == 0x52U || type == 0x53U) publish();
         if (type == 0x53U) {
             XYResult raw;
+            Runtime_Lock();
             ImuXY_Update(&xy, &imu);
             raw = ImuXY_Peek(&xy, XY_MOVE, now);
-            Runtime_Lock();
             motion.valid = !strcmp(raw.status,"live");
             motion.stamp = xy.last;
             motion.x = raw.raw_x;
             motion.y = raw.raw_y;
-            Runtime_Unlock();
             if (xy.run[XY_MANUAL].active && xy.last - xy.run[XY_MANUAL].start >= 7500U)
                 manual_result = ImuXY_End(&xy, XY_MANUAL, now);
+            Runtime_Unlock();
         }
     }
     poll_probe(now);

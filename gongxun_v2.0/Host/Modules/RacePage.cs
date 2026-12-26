@@ -50,7 +50,7 @@ namespace Gongxun.Host
 
         public RacePage(Func<string, bool> send, Func<bool> live, RaceProfile profile, Action<string> trace, Func<long> clock)
             : base(send, "整场与单件", "\uE768", 550,
-                   "空场底盘可独立实车测试。原整场联动使用 Q/R，树莓派备份程序请用“树莓派 FP”。")
+                   "正式整场使用已下发的实测参数和严格防撞检查。空场底盘可独立测试，树莓派备份程序请用“树莓派 FP”。")
         {
             this.live = live;
             this.profile = profile;
@@ -71,10 +71,11 @@ namespace Gongxun.Host
             blind = UI.Button("无视觉盲测", () => Prepare(true, true));
             blind.ToolTip = "仅需三轴与舵机（无需树莓派、IMU、四轮），就绪后点击“上位机启动”执行指定一次抓放配合。";
             ready = UI.Button("整场准备", () => Prepare(false, false));
+            ready.ToolTip = "核对参赛必测项、三轴参考点和相关设备。就绪后点击“上位机启动”。";
             chassis = UI.Button("空场底盘准备", () => PrepareChassis(false));
             chassis.ToolTip = "需配套新版固件。仅准备，不发车。无需树莓派、任务码和串口屏，无雷达避障。";
             go = UI.Button("上位机启动", StartRemote, true);
-            go.ToolTip = "空场底盘专用。点击将启动实车。保持本页和串口连接，按 Esc 或点停止。";
+            go.ToolTip = "启动已就绪的测试或整场。保持串口连接，按 Esc 或点停止可中止。";
             var actions = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
             actions.Children.Add(trial);
             actions.Children.Add(single);

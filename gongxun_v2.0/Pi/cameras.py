@@ -30,24 +30,34 @@ class Camera:
 
     def capture(self):
         source = int(self.device) if self.device.isdecimal() else self.device
-        capture = cv2.VideoCapture(source)
-        try:
-            width, height = self.video.getint("width"), self.video.getint("height")
-            capture.set(cv2.CAP_PROP_FRAME_WIDTH, width)
-            capture.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
-            capture.set(cv2.CAP_PROP_FPS, self.video.getint("fps"))
-            capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-            number = 0
-            while not self.closed.is_set():
-                ok, frame = capture.read()
-                if not ok or frame.shape[:2] != (height, width):
-                    print("相机读帧失败或分辨率不符", self.device, flush=True)
-                    return
-                number = (number + 1) & 0xFFFFFFFF
-                self.latest = Picture(number, monotonic(), frame)
-        finally:
-            self.latest = None
-            capture.release()
+        width, height = self.video.getint("width"), self.video.getint("height")
+        fps = self.video.getint("fps")
+        number = 0
+        while not self.closed.is_set():
+            capture = cv2.VideoCapture(source)
+            try:
+                capture.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+                capture.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+                capture.set(cv2.CAP_PROP_FPS, fps)
+                capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+                failures = 0
+                while not self.closed.is_set():
+                    ok, frame = capture.read()
+                    if not ok or frame is None or frame.shape[:2] != (height, width):
+                        failures += 1
+                        if failures >= 5:
+                            print("相机连续读帧失败，尝试重连", self.device, flush=True)
+                            break
+                        self.closed.wait(0.02)
+                        continue
+                    failures = 0
+                    number = (number + 1) & 0xFFFFFFFF
+                    self.latest = Picture(number, monotonic(), frame)
+            finally:
+                self.latest = None
+                capture.release()
+            if not self.closed.is_set():
+                self.closed.wait(0.2)
 
     def close(self):
         self.closed.set()

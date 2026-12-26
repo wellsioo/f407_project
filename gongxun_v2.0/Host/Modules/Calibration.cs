@@ -252,6 +252,8 @@ namespace Gongxun.Host
             editor.Tag = f.Key;
             editor.ToolTip = f.Key + "   " + RaceProfile.Display(f, f.Min) + " 至 " +
                 RaceProfile.Display(f, f.Max) + "    初值 " + RaceProfile.Display(f, f.Initial);
+            if (f.Key == "tray_depth")
+                editor.ToolTip = "从 6 轴安全高度沿下降方向计算的最大脉冲数。0 使用三个车槽中最浅的位置，独立设置更深的边界前须实测车内净空。";
             var unit = UI.Text(RaceProfile.Unit(f), 12, UI.Muted);
             unit.Width = 73;
             unit.TextWrapping = TextWrapping.Wrap;

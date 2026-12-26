@@ -99,6 +99,12 @@ int main(void)
     begin(); feed(0,1,50); feed(0,0,20); rejected("drift");
     begin(); imu.angle_deg[1] = 25; feed(0,0,20); rejected("mount");
     begin(); imu.accel_ms += 30; rejected("gap");
+    /* 跨任务 1 ms 抢占回归：now 比 xy.last 落后 1 ms 不得触发无符号下溢误报 gap。 */
+    begin();
+    feed(0, 0, 10);
+    assert(ImuXY_Ready(&xy, imu.accel_ms - 1U) == NULL);
+    r = ImuXY_Peek(&xy, XY_MOVE, imu.accel_ms - 1U);
+    assert(!strcmp(r.status, "live"));
     puts("PASS IMU XY: rest, signed translation, tilt, yaw, wrap, endpoint bias, fault rejection");
     return 0;
 }

@@ -257,6 +257,25 @@ static void check_integral(void)
         assert(Heading_Update(&c,&s,k*100,30)==HEADING_OK);
         close_to(c.integral.rpm,k==34 ? .5f : 0);
     }
+    /* 过冲回拉回归：高速扫过 0.2° 后过冲至 -2.0°，再收敛回 0.1° 不得误报 TURN_STALLED。 */
+    s.phase = 0; s.rate = 0; s.angle_ms = s.gyro_ms = 5000;
+    assert(Heading_Start(&c, &s, 5000, gains, 90));
+    s.phase = 89.8f; s.rate = 25.0f; s.angle_ms = s.gyro_ms = 5500;
+    assert(Heading_Update(&c, &s, 5500, 30) == HEADING_OK);
+    s.phase = 92.0f; s.rate = -2.0f; s.angle_ms = s.gyro_ms = 6800;
+    assert(Heading_Update(&c, &s, 6800, 30) == HEADING_OK);
+    s.phase = 90.1f; s.rate = 0.5f; s.angle_ms = s.gyro_ms = 7400;
+    assert(Heading_Update(&c, &s, 7400, 30) == HEADING_OK && !c.done);
+    s.phase = 90.0f; s.rate = 0.0f; s.angle_ms = s.gyro_ms = 7620;
+    assert(Heading_Update(&c, &s, 7620, 30) == HEADING_OK && c.done);
+    s.phase=0; s.rate=0; s.angle_ms=s.gyro_ms=8000;
+    assert(Heading_Start(&c,&s,8000,gains,90));
+    for (unsigned i=0;i<=20;++i) {
+        s.phase=i%2 ? 90.2f : 89.8f;
+        s.rate=i%2 ? -12.0f : 12.0f;
+        s.angle_ms=s.gyro_ms=8100+100*i;
+        assert(Heading_Update(&c,&s,s.angle_ms,30)==(i==20 ? TURN_STALLED : HEADING_OK));
+    }
     puts("PASS heading PID: sample, limit, saturation, new run, turn reset");
 }
 

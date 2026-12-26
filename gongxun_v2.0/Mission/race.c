@@ -308,6 +308,15 @@ static bool tolerate_vision(Race *r, const Action *a, const char *warn)
 {
     r->align.active = false;
     r->align.correcting = 0;
+    if (a->type == AIM && warn && !strcmp(warn, "aim_nominal")) {
+        /* 保留 AIM 索引，沿原纠偏路径回到示教点。收到全部到位回执才允许下降。 */
+        if (r->align.rotate || r->align.reach) {
+            r->align.correcting = r->align.rotate ? 3 : 1;
+            r->align.rotate = r->align.reach = 0;
+            Race_NoteWarning(r, warn);
+            return true;
+        }
+    }
     if (a->type == VERIFY_DROP) {
         if (!Match_Commit(&r->match, &r->transfer)) {
             Race_Fail(r, "inventory");
@@ -336,7 +345,7 @@ static bool time_left(Race *r, uint32_t now)
     /* 空场底盘由电脑续期，计时仅用于记录。单动作超时和断联保护仍独立执行。 */
     if (!r->offline_drive && !r->observing && r->elapsed >= (uint32_t)c->round_ms)
         Race_Fail(r, "round_timeout");
-    else if (r->align.active) {
+    else if (r->align.active && !r->align.correcting) {
         const Action *a = &r->recipe.actions[r->index];
         int32_t limit = a->where.place == RAW ? c->seek_ms : c->vision_ms;
         if (now - r->align.started >= (uint32_t)limit) {
@@ -565,6 +574,8 @@ bool Race_Reply(Race *r, const RaceReply *reply, uint32_t now)
         ++r->index;
     } else if (r->align.correcting) {
         --r->align.correcting;
+        /* 正常纠偏后再次观察，容错退回时 active 已清零。 */
+        if (!r->align.correcting && !r->align.active) ++r->index;
     } else if (is_image(a->type)) {
         accept_image(r, &reply->image);
     } else if (a->type == SCAN_CODE) {

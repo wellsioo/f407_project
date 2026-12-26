@@ -59,7 +59,7 @@ static void command(char *line, uint32_t now)
         Console_Print("fp listen/status/go/stop/finish | fp ready <x_mm> <y_mm> <cw_cdeg> <hash>\r\n");
         Console_Print("fp drivecheck x_mm y_mm cw_cdeg hash rpm\r\n");
         Console_Print("pidiag <id> <mode> <zone> <slot> | pidiag stop\r\n");
-        Console_Print("arm <5..7> read/zero/clear/mark/run/jog/goto\r\n");
+        Console_Print("arm <5..7> read/zero/clear/mark/run/jog/goto/target\r\n");
         Console_Print("fold <hash> <5..30 rpm> | keep | stop\r\n");
     } else if (argc == 1U && !strcmp(argv[0], "ports")) {
         unsigned i;

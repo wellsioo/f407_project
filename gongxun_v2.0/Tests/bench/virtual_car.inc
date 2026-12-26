@@ -16,7 +16,7 @@ static char queued_reply[256];
 static uint32_t reply_at;
 static unsigned long pending_ticket;
 static bool full_timing;
-static unsigned motor_moves, shown, frame_number;
+static unsigned motor_moves, shown, frame_number, last_arm_speed;
 static bool drop_encoder, suppress_pong, lateral_error;
 static bool saw_reverse_trim;
 typedef enum { STOP_NORMAL, STOP_NOISY_RPM, STOP_CREEP, STOP_RPM_RECOVERS } StopFeedback;
@@ -115,6 +115,7 @@ static void virtual_motor(void)
         pos = 0;
         for (i = 6; i < 10; ++i) pos = pos*256 + bytes[i];
         assert(!arm_rpm[id] && pos > 0);
+        last_arm_speed = bytes[3]*256 + bytes[4];
         if (watch_fold_order) {
             assert(fold_move_count < sizeof(fold_moves)/sizeof(fold_moves[0]));
             fold_moves[fold_move_count++] = id;
@@ -1063,28 +1064,81 @@ static void check_fold(uint32_t original_hash)
            (unsigned long)(tick - then));
 }
 
+static void check_manual_arm_rejected(const char *line, const char *reason)
+{
+    unsigned moves_before = motor_moves;
+    command(line, "");
+    for (unsigned i = 0; i < 1000 && !strstr((char *)bytes, reason); ++i)
+        vehicle_tick();
+    assert(strstr((char *)bytes, reason));
+    assert(MotorBus_Idle() && motor_moves == moves_before);
+}
+
+static void check_manual_arm_done(const char *line, unsigned speed)
+{
+    unsigned before = motor_moves;
+    command(line, "");
+    for (unsigned i=0; i<5000 && !strstr((char *)bytes,"state=done"); ++i) {
+        if (!(i % 80)) inject(PORT_DEBUG,"keep\n",5);
+        vehicle_tick();
+    }
+    assert(strstr((char *)bytes,"state=done") && MotorBus_Idle());
+    assert(motor_moves==before+1 && last_arm_speed==speed);
+}
+
 static void check_process_drop(uint32_t hash)
 {
     ArmTeaching refs[ARM_AXES] = {{0}};
     char cmd[80], beat[40];
     unsigned old_moves=motor_moves;
-    RaceConfig c;
-    RaceConfig_Default(&c);
+    RaceConfig defaults, c;
+    RaceConfig_Default(&defaults);
+    c = defaults;
     c.axis[ARM_ROTATE].max=6400;
     c.axis[ARM_LIFT].min=-12000;
     c.axis[ARM_REACH].max=4400;
+    c.tray_depth = 1300;
+    c.pose[TRAY_1] = c.pose[TRAY_2] = c.pose[TRAY_3] = (ToolPose){50, -1000, 3662};
+    c.pose[PROCESS_2] = (ToolPose){5014, -11300, 1140};
     command("cfg begin\n","state=begin");
-    command("cfg set axis[0].max 6400\n","state=set");
-    command("cfg set axis[1].min -12000\n","state=set");
-    command("cfg set axis[2].max 4400\n","state=set");
+    for (unsigned i = 0; i < race_field_count; ++i) {
+        const RaceField *field = &race_fields[i];
+        int32_t value = RaceConfig_Get(&c, field);
+        if (value == RaceConfig_Get(&defaults, field)) continue;
+        snprintf(cmd, sizeof(cmd), "cfg set %s %ld\n", field->key, (long)value);
+        command(cmd, "state=set");
+    }
     sprintf(cmd,"cfg bench %lu\n",(unsigned long)RaceConfig_Hash(&c));
     command(cmd,"state=bench");
+
+    /* 车槽上方可读三轴，但不得直接下探到场地工位的深度。 */
+    const int32_t tray_above[ARM_AXES] = {50, 0, 3662};
+    for (unsigned i = 0; i < ARM_AXES; ++i) {
+        refs[i].valid = 1;
+        refs[i].options = 6;
+        refs[i].last = (int32_t)lround(tray_above[i] * 65536.0 / 3200.0);
+        arm_target[i+5] = encoder[i+5] = refs[i].last;
+    }
+    assert(MotorBus_References(refs));
+    check_manual_arm_rejected("arm 6 target -11300 10\n", "ERR ARM id=6 reason=collision");
+    arm_target[6] = encoder[6] = refs[ARM_LIFT].last = -20480;
+    assert(MotorBus_References(refs));
+    check_manual_arm_rejected("arm 5 target 5014 10\n", "ERR ARM id=5 reason=low_lift");
+    check_manual_arm_rejected("arm 5 jog +33 20\n", "ERR ARM id=5 reason=low_lift");
+    check_manual_arm_done("arm 5 jog +32 20\n",5);
+    check_manual_arm_done("arm 6 target -1050 10\n",10);
+    assert(fabs(encoder[6]*3200.0/65536.0+1050)<1);
+    old_moves = motor_moves;
+
     for (unsigned i=0;i<ARM_AXES;++i) {
-        refs[i].valid=1;
-        refs[i].options=6;
+        refs[i].last=0;
         arm_target[i+5]=encoder[i+5]=0;
     }
     assert(MotorBus_References(refs));
+    sprintf(cmd,"drop begin %lu 1 2 1 10 50 -11300 3662 5014 -11300 1140\n",
+            (unsigned long)RaceConfig_Hash(&c));
+    command(cmd, "DROP state=refused reason=arm_collision");
+    assert(!ProcessTest_Active() && MotorBus_Idle() && motor_moves == old_moves && !Servo_Busy());
     watch_process_only=process_vision_offset=true;
     sprintf(cmd,"drop begin %lu 1 2 1 10 50 -1000 3662 5014 -11300 1140\n",
             (unsigned long)RaceConfig_Hash(&c));
@@ -1142,12 +1196,16 @@ static void check_process_drop(uint32_t hash)
     watch_process_only=false;
     assert(MotorBus_References(NULL));
     command("cfg begin\n","state=begin");
-    command("cfg set axis[0].max 5000\n","state=set");
-    command("cfg set axis[1].min -4000\n","state=set");
-    command("cfg set axis[2].max 4000\n","state=set");
+    for (unsigned i = 0; i < race_field_count; ++i) {
+        const RaceField *field = &race_fields[i];
+        int32_t value = RaceConfig_Get(&defaults, field);
+        if (value == RaceConfig_Get(&c, field)) continue;
+        snprintf(cmd, sizeof(cmd), "cfg set %s %ld\n", field->key, (long)value);
+        command(cmd, "state=set");
+    }
     sprintf(cmd,"cfg apply %lu\n",(unsigned long)hash);
     command(cmd,"state=applied");
-    puts("PASS process drop: real pose values, staged, corrected 20 pulses and 10 RPM long lift");
+    puts("PASS manual and process drop: unsafe target rejected, staged real poses, correction and long lift");
 }
 
 static void check_automatic(void)

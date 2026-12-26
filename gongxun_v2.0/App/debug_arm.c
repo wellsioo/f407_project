@@ -6,7 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
-static bool parse(unsigned argc, char **v, ArmRequest *r)
+bool DebugArm_Parse(unsigned argc, char **v, ArmRequest *r)
 {
     uint32_t id, rpm, steps;
     if (argc < 3U || !Console_Number(v[1], 7U, &id) || id < 5U) return false;
@@ -21,6 +21,15 @@ static bool parse(unsigned argc, char **v, ArmRequest *r)
     if (argc == 5U) {
         if (!Console_Number(v[4], ARM_MAX_RPM, &rpm)) return false;
         r->rpm = (uint16_t)rpm;
+    }
+    if (argc == 5U && !strcmp(v[2],"target")) {
+        const char *p = v[3];
+        bool negative = *p == '-';
+        if (negative || *p == '+') ++p;
+        if (rpm < ARM_MIN_RPM || !Console_Number(p,100000U,&steps)) return false;
+        r->action = ARM_TARGET;
+        r->target = negative ? -(int32_t)steps : (int32_t)steps;
+        return true;
     }
     if (argc == 5U && !strcmp(v[2],"run")) {
         if ((*v[3] != '+' && *v[3] != '-') || v[3][1] != '\0') return false;
@@ -45,11 +54,24 @@ static bool parse(unsigned argc, char **v, ArmRequest *r)
 void DebugArm_Command(unsigned argc, char **v, uint32_t now)
 {
     ArmRequest r = {.action = ARM_READ};
-    if (!parse(argc, v, &r)) {
+    if (!DebugArm_Parse(argc, v, &r)) {
         Console_Print("ERR ARM id=%u reason=args\r\n", (unsigned)r.id);
         return;
     }
     DebugRace_BoundArm(&r);
+    if (Arm_IsMotion(&r) && !r.manual) {
+        /* 首次装配还没有相对零点，不能保证连续行程。只允许低速找标记。 */
+        if (r.action != ARM_JOG || r.pulses < -32 || r.pulses > 32) {
+            Console_Print("ERR ARM id=%u reason=profile\r\n",(unsigned)r.id);
+            return;
+        }
+        r.rpm = ARM_MIN_RPM;
+    }
+    if (r.action == ARM_TARGET && (r.target < r.lower || r.target > r.upper)) {
+        Console_Print("ERR ARM id=%u reason=range lo=%ld hi=%ld target=%ld\r\n",
+                      (unsigned)r.id,(long)r.lower,(long)r.upper,(long)r.target);
+        return;
+    }
     if (!MotorBus_Arm(&r, now))
         Console_Print("ERR ARM id=%u reason=busy\r\n", (unsigned)r.id);
 }
@@ -66,7 +88,12 @@ void DebugArm_Report(const ArmReport *r)
     const ArmSample *s = &r->sample;
     char rel[13], a[13], b[13];
     if (r->error != ARM_OK) {
-        Console_Print("ERR ARM id=%u reason=%s\r\n", (unsigned)r->id, Arm_ErrorName(r->error));
+        if (r->has_limits)
+            Console_Print("ERR ARM id=%u reason=%s rel=%ld lo=%ld hi=%ld target=%ld refused=%u\r\n",
+                          (unsigned)r->id,Arm_ErrorName(r->error),(long)r->relative,
+                          (long)r->lo,(long)r->hi,(long)r->target,
+                          (unsigned)(r->error==ARM_COLLISION || r->error==ARM_LOW_LIFT));
+        else Console_Print("ERR ARM id=%u reason=%s\r\n", (unsigned)r->id, Arm_ErrorName(r->error));
     } else if (r->action == ARM_CLEAR) {
         Console_Print("ARM id=%u state=clear\r\n", (unsigned)r->id);
     } else {

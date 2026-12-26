@@ -76,8 +76,10 @@ static HeadingStatus turn_update(HeadingControl *c, const HeadingSample *s,
     if (now-c->start_ms >= timeout_ms) return TURN_TIMEOUT;
     if (magnitude > angle+5.0f)
         return TURN_REVERSED;
-    if (magnitude < c->best_error-0.5f) {
-        c->best_error = magnitude;
+    /* 高速掠过目标只记一次进展，反复掠过不能刷新卡滞计时。 */
+    float score = (fabsf(s->rate) > 4.0f && magnitude < 1.0f) ? 1.0f : magnitude;
+    if (score < c->best_error-0.5f) {
+        c->best_error = score;
         c->progress_ms = now;
     }
     if (magnitude <= 1.0f) {
@@ -104,7 +106,7 @@ static HeadingStatus turn_update(HeadingControl *c, const HeadingSample *s,
         else if (fabsf(pid)<4.0f) c->output = c->error<0 ? -4.0f : 4.0f;
         else c->output = clamp(pid,(float)rpm);
     }
-    if (!c->done && now-c->progress_ms>=2000U) return TURN_STALLED;
+    if (!c->done && !c->stabilizing && now-c->progress_ms>=2000U) return TURN_STALLED;
     return HEADING_OK;
 }
 

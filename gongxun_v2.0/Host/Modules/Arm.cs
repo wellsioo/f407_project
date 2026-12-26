@@ -14,6 +14,7 @@ namespace Gongxun.Host
         private readonly Func<bool> live;
         private readonly ComboBox axis = UI.Select(136, "5    底座回转", "6    垂直升降", "7    前后伸缩");
         private readonly TextBox pulses = UI.Entry("32", 66), rpm = UI.Entry("10", 56);
+        private readonly TextBox target = UI.Entry("", 80);
         private readonly WrapPanel teaching = new WrapPanel { Margin = new Thickness(0,0,0,10) };
         private readonly StackPanel steps, speeds;
         private RaceProfile profile;
@@ -21,18 +22,23 @@ namespace Gongxun.Host
         private readonly CheckBox unlock = new CheckBox { Content="已核对行程，允许本轴运动" };
         private readonly TextBlock info = UI.Text("", 13, UI.Muted);
         private readonly TextBlock points = UI.Text("", 13, UI.Accent);
+        private readonly TextBlock motionDetails = UI.Text("", 13, UI.Muted);
         private readonly Button read, zero, a, b, clear, minus, plus, runMinus, runPlus, goZero, goA, goB;
-        private readonly Button fold;
+        private readonly Button fold, moveTarget;
         private Button held;
         private string pending;
         private bool ready, referenced, markedA, markedB, stoppingRun, postStopRead;
+        private int? currentPosition, requestedPosition, pointA, pointB;
         private long started, feedback, nextKeep, autoReadAt;
         private int stopReadRetries;
         internal string Id { get { return (axis.SelectedIndex + 5).ToString(CultureInfo.InvariantCulture); } }
-        public bool Moving { get { return pending=="jog" || pending=="goto" || pending=="run" || pending=="fold"; } }
+        internal string BeginProblem { get; private set; }
+        public bool Moving { get { return pending=="jog" || pending=="goto" || pending=="run" ||
+            pending=="fold" || pending=="target"; } }
 
         public ArmPage(Func<string,bool> send, Func<bool> live)
-            : base(send, "机械臂调试", "\uE7C2", 448, "先读取当前轴，确认驱动器就绪。升降轴须做好防坠支撑。")
+            : base(send, "机械臂调试", "\uE7C2", 485,
+                "手动调试。先读取当前轴，确认驱动器就绪。升降轴须做好防坠支撑。")
         {
             this.live = live;
             read = Action("读取状态", "read");
@@ -58,6 +64,13 @@ namespace Gongxun.Host
             runPlus = HoldButton("按住 + CW", "+");
             Row(UI.Label("单步"), minus, plus, UI.Label("连续"), runMinus, runPlus,
                 UI.Label("松手即停并刷新位置"));
+            target.Tag = "armTarget";
+            target.ToolTip = "以本轴的参考点为 0，使用当前限速";
+            moveTarget = UI.Button("移到目标", ()=>Move("target",target.Text.Trim()));
+            Row(UI.Label("相对参考点目标"), target, UI.Label("脉冲"), moveTarget);
+            motionDetails.TextWrapping = TextWrapping.Wrap;
+            motionDetails.Margin = new Thickness(0,0,0,10);
+            View.Children.Add(motionDetails);
 
             zero = Action("设参考点", "zero");
             a = Action("记 A", "mark a");
@@ -72,7 +85,8 @@ namespace Gongxun.Host
             Row(points);
             View.Children.Add(teaching);
             Footer();
-            axis.SelectionChanged += delegate { Leave(); };
+            axis.SelectionChanged += delegate { Leave(); target.Clear(); };
+            target.TextChanged += delegate { if (!Moving) requestedPosition=null; PaintMotionDetails(); };
             unlock.Checked += delegate { Update(); };
             unlock.Unchecked += delegate { if (Moving) RequestStop(); else Update(); };
             Reset();
@@ -209,6 +223,45 @@ namespace Gongxun.Host
             goA.IsEnabled = goZero.IsEnabled && markedA;
             goB.IsEnabled = goZero.IsEnabled && markedB;
             fold.IsEnabled = idle && held==null && profile!=null && live();
+            target.IsEnabled = idle;
+            moveTarget.IsEnabled = canMove && referenced;
+            PaintMotionDetails();
+        }
+
+        private string AxisBounds()
+        {
+            if (profile==null || !profile.BenchSynced || axis.SelectedIndex<0) return null;
+            string key = "axis["+axis.SelectedIndex+"]";
+            return profile[key+".min"].Value+" 到 "+profile[key+".max"].Value;
+        }
+
+        private static string Pulses(int? position)
+        {
+            return position.HasValue ? position.Value.ToString(CultureInfo.InvariantCulture) : "—";
+        }
+
+        private void PaintMotionDetails()
+        {
+            int goal;
+            int? shownTarget = requestedPosition;
+            if (!Moving && !shownTarget.HasValue && ParsePosition(target.Text.Trim(),out goal)) shownTarget=goal;
+            string bounds=AxisBounds();
+            motionDetails.Text="当前位置 "+Pulses(currentPosition)+"   ·   目标 "+Pulses(shownTarget)+" 脉冲   ·   "+
+                (bounds==null ? "限位未同步，请下发示教范围。无表仅能 ≤32 脉冲找零" : "已同步软限位 "+bounds+" 脉冲")+
+                "。低位回转和伸缩只允许 ≤32 脉冲点动，主控限速 5 RPM。";
+        }
+
+        private string TargetProblem(string input)
+        {
+            int goal;
+            if (!ParsePosition(input,out goal)) return "目标应填相对参考点的整数脉冲。";
+            if (!referenced) return "请先设置本轴参考点。";
+            string bounds=AxisBounds();
+            if (bounds==null) return "请先下发示教范围，再移动到目标脉冲。";
+            string key="axis["+axis.SelectedIndex+"]";
+            if (goal<profile[key+".min"].Value || goal>profile[key+".max"].Value)
+                return "目标 "+goal+" 超出本轴软限位 "+bounds+" 脉冲。";
+            return null;
         }
 
         private static bool InRange(string text, int max, int min=1)
@@ -266,6 +319,7 @@ namespace Gongxun.Host
         // moving frame into a new action or start sending keeps for it.
         internal bool Begin(Frame command, long now)
         {
+            BeginProblem = null;
             string verb = command.Word(2), arg = command.Word(3);
             if (Transferring || pending!=null || command.Word(1)!=Id || (verb!="read" && !live())) return false;
             bool valid;
@@ -287,10 +341,22 @@ namespace Gongxun.Host
                     valid = command.Words.Length==5 && InRange(command.Word(4),30,5)
                          && ((arg=="0" && goZero.IsEnabled) || (arg=="a" && goA.IsEnabled) || (arg=="b" && goB.IsEnabled));
                     break;
+                case "target":
+                    BeginProblem = TargetProblem(arg);
+                    valid = command.Words.Length==5 && InRange(command.Word(4),30,5)
+                         && moveTarget.IsEnabled && BeginProblem==null;
+                    if (!valid && BeginProblem==null && !InRange(command.Word(4),30,5))
+                        BeginProblem = "限速请填 5–30 RPM。";
+                    break;
                 default: valid = false; break;
             }
             if (!valid) return false;
             if (verb=="zero" || verb=="clear") unlock.IsChecked = false;
+            int amount;
+            if (verb=="target" && ParsePosition(arg,out amount)) requestedPosition=amount;
+            else if (verb=="jog" && ParsePosition(arg,out amount)) requestedPosition=currentPosition+amount;
+            else if (verb=="goto") requestedPosition=arg=="0" ? (int?)0 : arg=="a" ? pointA : pointB;
+            else if (verb=="run") requestedPosition=null;
             pending = verb;
             started = feedback = now;
             nextKeep = now+100;
@@ -311,6 +377,7 @@ namespace Gongxun.Host
             ReleaseHeld();
             pending = null;
             ready = referenced = markedA = markedB = stoppingRun = postStopRead = false;
+            currentPosition = requestedPosition = pointA = pointB = null;
             autoReadAt = -1;
             stopReadRetries = 0;
             unlock.IsChecked = false;
@@ -389,7 +456,8 @@ namespace Gongxun.Host
                 }
                 return;
             }
-            long maxTime = pending=="run" ? 60000 : pending=="fold" ? 40000 : 13000;
+            long maxTime = pending=="target" ? 63000 :
+                pending=="run" ? 60000 : pending=="fold" ? 40000 : 13000;
             if (now-feedback>=1000 || now-started>=maxTime) {
                 Fail("等待反馈超时。请检查机构是否停稳，再读取状态。");
                 return;
@@ -405,7 +473,7 @@ namespace Gongxun.Host
             switch(code) {
                 case "args": return "检查动作参数、脉冲数和转速";
                 case "speed": return "预计单轴行程用时超限，请核对行程并选择合适的限速";
-                case "profile": return "请先重新下发示教范围或整表";
+                case "profile": return "请下发示教范围或整表。无表时仅能用 ≤32 脉冲点动找零，限 5 RPM";
                 case "busy": case "moving": return "总线忙或电机未停稳";
                 case "offline": case "uart": case "tx": case "protocol": case "ack": return "检查电机地址、供电和串口回包";
                 case "config": case "mode": return "核对 Emm 闭环、16 细分和速度倍率";
@@ -413,7 +481,10 @@ namespace Gongxun.Host
                 case "fault": case "stalled": return "检查使能、保护状态和卡阻";
                 case "brake": return "已到软限位停车缓冲区，请停稳后读回，必要时小步反向点动";
                 case "range": case "limit": return "检查限位和本次行程";
-                case "unreferenced": return "请重新设置本轴参考点";
+                case "collision": case "arm_collision": return RaceMessages.Text("arm_collision");
+                case "low_lift": return "请先将 6 号轴抬至安全高度，或使用 5/7 号轴的小步点动（至多 32 脉冲，限 5 RPM）";
+                case "reference": return "请读取并设置参与防撞判断的轴参考点，再重试";
+                case "unreferenced": return "请核对本轴及相关轴的参考点";
                 case "unmarked": return "请先记录该示教点";
                 case "changed": return "基准或配置已改变，请重新标定";
                 case "timeout": case "lease": return "动作或续期超时";
@@ -423,10 +494,28 @@ namespace Gongxun.Host
             }
         }
 
+        private static bool ParsePosition(string text, out int value)
+        {
+            return int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out value);
+        }
+
         private static bool Position(string text)
         {
             int value;
-            return int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out value);
+            return ParsePosition(text,out value);
+        }
+
+        private string RejectedMoveDetails(Frame f)
+        {
+            int reported;
+            int? position=ParsePosition(f.Get("rel"),out reported)?(int?)reported:currentPosition;
+            int? goal=ParsePosition(f.Get("target"),out reported)?(int?)reported:requestedPosition;
+            string lo=f.Get("lo"), hi=f.Get("hi");
+            bool reportedBounds=Position(lo)&&Position(hi);
+            string bounds=reportedBounds?lo+" 到 "+hi:AxisBounds();
+            if (!position.HasValue && !goal.HasValue && bounds==null) return "";
+            return "\n当前位置 "+Pulses(position)+"   ·   目标 "+Pulses(goal)+
+                (reportedBounds?"   ·   本次范围 ":"   ·   软限位 ")+(bounds??"—")+"（脉冲）";
         }
 
         public override void Receive(Frame f, long now)
@@ -456,7 +545,20 @@ namespace Gongxun.Host
             }
             if (f.Type=="ERR" && f.Word(1)=="ARM" && f.Get("id")==Id) {
                 string reason = f.Get("reason");
-                Fail("轴 "+Id+"   "+Reason(reason)+"   ·   "+reason);
+                string details=Moving || Position(f.Get("rel")) || Position(f.Get("target")) ? RejectedMoveDetails(f) : "";
+                // 只有固件明确在发运动帧前拒绝，才保留解锁。运行中故障仍按原流程停止。
+                int observed;
+                if (Moving && f.Get("refused")=="1" && (reason=="low_lift" || reason=="collision") &&
+                    ParsePosition(f.Get("rel"),out observed)) {
+                    ReleaseHeld();
+                    pending=null;
+                    currentPosition=observed;
+                    Values[2]=f.Get("rel");
+                    Update();
+                    Status("未发出动作。"+Reason(reason)+details,true);
+                    return;
+                }
+                Fail("轴 "+Id+"   "+Reason(reason)+"   ·   "+reason+details);
                 return;
             }
             if (f.Type!="ARM" || pending==null || f.Get("id")!=Id) return;
@@ -481,9 +583,13 @@ namespace Gongxun.Host
             Sample(now);
             Values[0] = f.Get("pos");
             Values[1] = f.Get("rpm");
-            referenced = Position(f.Get("rel"));
-            markedA = referenced && Position(f.Get("a"));
-            markedB = referenced && Position(f.Get("b"));
+            int relative, mark;
+            referenced = ParsePosition(f.Get("rel"),out relative);
+            currentPosition = referenced ? (int?)relative : null;
+            pointA = referenced && ParsePosition(f.Get("a"),out mark)?(int?)mark:null;
+            pointB = referenced && ParsePosition(f.Get("b"),out mark)?(int?)mark:null;
+            markedA = pointA.HasValue;
+            markedB = pointB.HasValue;
             Values[2] = referenced ? f.Get("rel") : "未设置";
             TeachPoints(markedA ? f.Get("a") : "—", markedB ? f.Get("b") : "—");
             string error = null;

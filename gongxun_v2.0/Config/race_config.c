@@ -69,6 +69,64 @@ bool RaceConfig_InRange(const RaceConfig *cfg, ArmAxis axis, int32_t pulses)
            pulses >= cfg->axis[axis].min && pulses <= cfg->axis[axis].max;
 }
 
+/* 均用有符号的轴坐标返回。调试页传入的临时目标不能参与求边界。 */
+int32_t RaceConfig_TrayFloor(const RaceConfig *c)
+{
+    int32_t depth = c->tray_depth;
+    if (!depth) {
+        depth = INT32_MAX;
+        for (unsigned i = TRAY_1; i <= TRAY_3; ++i) {
+            int32_t d = (c->safe_lift - c->pose[i].lift) * c->lift_sign;
+            if (d < depth) depth = d;
+        }
+    }
+    return depth > 0 ? c->safe_lift - depth * c->lift_sign : c->safe_lift;
+}
+
+int32_t RaceConfig_LiftFloor(const RaceConfig *c, int32_t rotate, int32_t reach)
+{
+    int32_t floor = RaceConfig_TrayFloor(c);
+    int32_t lo = c->folded_rotate, hi = lo;
+    int32_t ext = (reach - c->folded_reach) * c->reach_sign;
+    int32_t margin = c->start_tolerance;
+    int32_t end = c->lift_sign > 0 ? c->axis[ARM_LIFT].min : c->axis[ARM_LIFT].max;
+    if (ext <= margin) return c->safe_lift;
+    for (unsigned i = TRAY_1; i <= TRAY_3; ++i) {
+        if (c->pose[i].rotate < lo) lo = c->pose[i].rotate;
+        if (c->pose[i].rotate > hi) hi = c->pose[i].rotate;
+    }
+    if ((end - floor) * c->lift_sign > 0) floor = end;
+    /* 车内扇区是独立硬约束。同角或未测工位不能关闭保护。 */
+    if (rotate >= lo - margin && rotate <= hi + margin) return floor;
+
+    /* 在车外，按同一工位的回转和伸长配对，不能拼接不同工位的最小值。 */
+    for (unsigned i = 0; i < POSE_COUNT; ++i) {
+        const ToolPose *p = &c->pose[i];
+        int32_t required = (p->reach - c->folded_reach) * c->reach_sign;
+        int32_t room = c->adjust_limit + margin;
+        if (i >= TRAY_1 && i <= TRAY_3) continue;
+        if (p->rotate >= lo - margin && p->rotate <= hi + margin) continue;
+        if (required <= margin || rotate < p->rotate - room || rotate > p->rotate + room) continue;
+        if (ext >= required - room && ext >= required / 2) return end;
+    }
+    return floor;
+}
+
+bool RaceConfig_ArmSafeMove(const RaceConfig *c, ArmAxis axis, int32_t target,
+                            const int32_t pos[ARM_AXES])
+{
+    if (!c || !pos || !c->lift_sign || !c->reach_sign ||
+        !RaceConfig_InRange(c, axis, target)) return false;
+    if (axis != ARM_LIFT) {
+        int32_t delta = target - pos[axis];
+        return (delta >= -c->start_tolerance && delta <= c->start_tolerance) ||
+               (c->safe_lift - pos[ARM_LIFT]) * c->lift_sign <= c->start_tolerance;
+    }
+    /* 即使处于禁区也允许向上脱离。 */
+    if ((target - pos[ARM_LIFT]) * c->lift_sign >= 0) return true;
+    return (target - RaceConfig_LiftFloor(c, pos[ARM_ROTATE], pos[ARM_REACH])) * c->lift_sign >= 0;
+}
+
 static bool valid_pulse(const ServoLimit *s, int32_t us)
 {
     return us >= s->low && us <= s->high;
@@ -124,6 +182,10 @@ static const char *check_arm(const RaceConfig *c)
             !RaceConfig_InRange(c, ARM_REACH, p->reach)) return "pose_range";
         if ((c->safe_lift - p->lift) * c->lift_sign <= 0 ||
             (p->reach - c->folded_reach) * c->reach_sign < 0) return "clearance";
+        if (i >= TRAY_1 && i <= TRAY_3 &&
+            (p->lift - RaceConfig_TrayFloor(c)) * c->lift_sign < 0) return "tray_depth";
+        if ((p->lift - RaceConfig_LiftFloor(c,p->rotate,p->reach)) * c->lift_sign < 0)
+            return "arm_clearance";
     }
     for (i = 0; i < 3; ++i)
         if ((c->pose[STACK_1+i].lift - c->pose[STORE_1+i].lift) * c->lift_sign <= 0)
@@ -167,6 +229,9 @@ const char *RaceConfig_CheckBench(const RaceConfig *c)
     if (!RaceConfig_InRange(c, ARM_LIFT, c->safe_lift) ||
         !RaceConfig_InRange(c, ARM_ROTATE, c->folded_rotate) ||
         !RaceConfig_InRange(c, ARM_REACH, c->folded_reach)) return "folded";
+    if (!c->lift_sign || !c->reach_sign) return "axis_sign";
+    if (c->tray_depth && !RaceConfig_InRange(c, ARM_LIFT, RaceConfig_TrayFloor(c)))
+        return "tray_depth";
     return check_servos(c, true);
 }
 

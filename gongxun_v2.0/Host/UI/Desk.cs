@@ -393,7 +393,7 @@ namespace Gongxun.Host
             { Notify("指令须为 1 至 79 个可打印 ASCII 字符，末尾自动添加 CRLF。",true);return false; }
             var request=new Frame(line);
             if (request.Type=="drop" && (Pages[active]!=processDrop || !processDrop.Sending || simulator!=null)) {
-                Notify("请在粗加工放料调试页使用分步按钮。",true);
+                Notify("请在粗加工放料页准备后使用分步或连跑按钮。",true);
                 return false;
             }
             if (request.Type=="race" && (request.Word(1)=="segment" || request.Word(1)=="chassis") &&
@@ -460,7 +460,8 @@ namespace Gongxun.Host
             } else if (isArm && !(calibrationRequest && request.Word(2) == "read")) {
                 if (Pages[active]==arm && request.Word(1)==arm.Id) {
                     if (!arm.Begin(request,clock.ElapsedMilliseconds)) {
-                        Notify("请核对所选轴和参数。实机运动须先读取状态、解锁，等当前指令完成。",true);
+                        Notify(arm.BeginProblem ??
+                            "请核对所选轴和参数。实机运动须先读取状态、解锁，等当前指令完成。",true);
                         return false;
                     }
                 } else if (request.Word(2)!="read") {

@@ -1,4 +1,5 @@
 #include "arm_link.h"
+#include "race_config.h"
 #include "axis_pack.h"
 #include "robot_config.h"
 #include <string.h>
@@ -13,9 +14,11 @@ static struct {
     ArmTeaching *teach;
     ArmMove move;
     Phase phase;
+    int32_t pos[ARM_AXES];
+    uint8_t probe_mask, query_id;
     ZdtBus reader;
     uint32_t start, tx_ms, motion_ms, report_ms;
-    bool waiting, moving, confirming;
+    bool waiting, moving, confirming, retrying;
     uint8_t raw[33], used, retries_left;
 } job;
 
@@ -25,17 +28,39 @@ void ArmLink_References(const ArmTeaching *points)
     else memset(history, 0, sizeof(history));
 }
 
+/* 同一个总线请求内先采集关联轴，最后读执行轴，途中不允许插入其它动作。 */
+static void select_axis(void)
+{
+    job.query_id = job.request.id;
+    for (unsigned axis = 0; axis < ARM_AXES; ++axis) {
+        if (job.probe_mask & (1U << axis)) {
+            job.query_id = (uint8_t)(5U + axis);
+            break;
+        }
+    }
+    job.teach = NULL;
+    for (unsigned i = WHEEL_COUNT; i < AXIS_COUNT; ++i)
+        if (axis_id[i] == job.query_id) job.teach = &history[i-WHEEL_COUNT];
+    job.phase = OPTIONS;
+    memset(&job.report.sample,0,sizeof(job.report.sample));
+}
+
 void ArmLink_Begin(const ArmRequest *r, uint32_t now)
 {
-    unsigned i;
     memset(&job, 0, sizeof(job));
     job.request = *r;
     job.report.action = r->action;
     job.report.id = r->id;
     job.start = now;
     job.retries_left = r->read_retries;
-    for (i = WHEEL_COUNT; i < AXIS_COUNT; ++i)
-        if (axis_id[i] == r->id) job.teach = &history[i-WHEEL_COUNT];
+    if (r->manual) {
+        unsigned axis = r->id - 5U;
+        job.probe_mask = (uint8_t)(7U & ~(1U << axis));
+        /* 有升降参考即可向上脱离，不要求其它轴也已认标。 */
+        if (axis == ARM_LIFT && (r->action == ARM_JOG || r->action == ARM_RUN) &&
+            r->pulses * r->manual->lift_sign > 0) job.probe_mask = 0;
+    }
+    select_axis();
 }
 
 bool ArmLink_InMotion(void) { return job.moving; }
@@ -71,9 +96,9 @@ static ArmLinkStep fail(ArmError error)
 void ArmLink_Feed(uint8_t byte, uint32_t now)
 {
     if (!job.waiting) {
-        /* Discard a previous job's trailing bytes before the first query.
-         * Additional traffic between the preflight and FD is ambiguous. */
-        if (job.phase != OPTIONS) ArmLink_Fail(ARM_PROTOCOL);
+        /* Discard a previous job's trailing bytes before the first query or
+         * late bytes from a timed-out read query that is about to be retried. */
+        if (job.phase != OPTIONS && !job.retrying) ArmLink_Fail(ARM_PROTOCOL);
     } else if (job.phase == SETTINGS || job.phase == RECEIPT) {
         if (job.used == sizeof(job.raw)) ArmLink_Fail(ARM_PROTOCOL);
         else job.raw[job.used++] = byte;
@@ -88,12 +113,84 @@ static ArmLinkStep publish(bool moving, uint32_t now)
     return moving ? LINK_PROGRESS : LINK_COMPLETE;
 }
 
+static ArmError check_manual(const ArmSample *s)
+{
+    ArmRequest *r = &job.request;
+    const RaceConfig *c = r->manual;
+    unsigned axis = r->id - 5U;
+    ArmReport *out = &job.report;
+    Arm_Describe(job.teach, out);
+    if (!(out->valid & 1U)) return ARM_UNREFERENCED;
+    if (s->ppr != r->expected_ppr) return ARM_CONFIG;
+    int32_t here = out->relative;
+    int32_t goal = r->target;
+    if (r->action == ARM_GOTO) {
+        if (!(out->valid & (1U << r->point))) return ARM_UNMARKED;
+        goal = r->point == 1 ? out->a : r->point == 2 ? out->b : 0;
+    } else if (r->action == ARM_RUN) goal = r->pulses > 0 ? r->upper : r->lower;
+    else if (r->action == ARM_JOG) goal = here + r->pulses;
+    out->has_limits = true;
+    out->lo = r->lower;
+    out->hi = r->upper;
+    out->target = goal;
+    job.pos[axis] = here;
+    if (goal < r->lower || goal > r->upper) return ARM_RANGE;
+    if (axis == ARM_LIFT && (goal - here) * c->lift_sign < 0) {
+        int32_t floor = RaceConfig_LiftFloor(c,job.pos[ARM_ROTATE],job.pos[ARM_REACH]);
+        if (c->lift_sign > 0) out->lo = floor;
+        else out->hi = floor;
+        if ((here - floor) * c->lift_sign <= 0 ||
+            (r->action != ARM_RUN && (goal - floor) * c->lift_sign < 0)) return ARM_COLLISION;
+        /* 按住运动也必须对动态下限提前刹车。 */
+        r->lower = out->lo;
+        r->upper = out->hi;
+        if (r->action == ARM_RUN) goal = out->target = floor;
+    }
+    if (axis != ARM_LIFT && (c->safe_lift - job.pos[ARM_LIFT])*c->lift_sign > c->start_tolerance) {
+        if (r->action != ARM_JOG || r->pulses < -32 || r->pulses > 32) return ARM_LOW_LIFT;
+        /* 小步也不能越过车内边界。检查整个步长，防止多次微调穿过禁区。 */
+        for (int32_t x = here; ; x += goal > here ? 1 : -1) {
+            job.pos[axis] = x;
+            int32_t floor = RaceConfig_LiftFloor(c,job.pos[ARM_ROTATE],job.pos[ARM_REACH]);
+            if ((job.pos[ARM_LIFT] - floor)*c->lift_sign < 0) return ARM_COLLISION;
+            if (x == goal) break;
+        }
+        r->rpm = ARM_MIN_RPM;
+    }
+    int32_t remaining = goal > here ? r->upper - here : here - r->lower;
+    if (r->action == ARM_RUN && remaining <= (int32_t)(r->rpm * s->ppr * r->guard_ms / 60000U) + 64)
+        r->rpm = ARM_MIN_RPM;
+    return ARM_OK;
+}
+
 static ArmLinkStep evaluate(uint32_t now)
 {
     ArmSample *s = &job.report.sample;
     ArmError error;
     bool done;
     if (!job.moving) {
+        if (job.request.manual && !job.confirming) {
+            ArmRequest read = {.action = ARM_READ};
+            error = Arm_Prepare(&read,s,job.teach,&job.move);
+            if (error != ARM_OK) return fail(error);
+            error = Arm_Health(s);
+            if (error != ARM_OK) return fail(error);
+            if (s->rpm) return fail(ARM_MOVING);
+            if (job.probe_mask) {
+                unsigned axis = job.query_id - 5U;
+                ArmReport probe = {.sample = *s};
+                if (s->ppr != (uint32_t)job.request.manual->axis[axis].ppr) return fail(ARM_CONFIG);
+                Arm_Describe(job.teach,&probe);
+                if (!(probe.valid & 1U)) return fail(ARM_UNREFERENCED);
+                if (!RaceConfig_InRange(job.request.manual,(ArmAxis)axis,probe.relative)) return fail(ARM_RANGE);
+                job.pos[axis] = probe.relative;
+                job.probe_mask &= ~(1U << axis);
+                select_axis();
+                return LINK_WAIT;
+            }
+            error = check_manual(s);
+            if (error != ARM_OK) return fail(error);
+        }
         error = Arm_Prepare(&job.request, s, job.teach, &job.move);
         if (error != ARM_OK) return fail(error);
         if (!job.move.pulses) {
@@ -135,6 +232,7 @@ static bool retry_read_query(void)
     --job.retries_left;
     zdt_cancel(&job.reader);
     job.waiting = false;
+    job.retrying = true;
     job.used = 0;
     return true;
 }
@@ -150,7 +248,7 @@ static ArmLinkStep receive(uint32_t now)
     if (job.phase == SETTINGS) {
         ZdtEmmConfig cfg;
         if (job.used < 33U) return LINK_WAIT;
-        if (job.raw[0] != job.request.id ||
+        if (job.raw[0] != job.query_id ||
             !zdt_parse_emm_config(job.raw, job.used, &cfg)) {
             if (retry_read_query()) return LINK_WAIT;
             return fail(ARM_CONFIG);
@@ -218,7 +316,7 @@ static ArmLinkStep receive(uint32_t now)
 ArmLinkStep ArmLink_Poll(uint32_t now, bool writable, ZdtFrame *frame)
 {
     static const uint8_t codes[] = {ZDT_OPTIONS, 0x42U, ZDT_BOTH_FLAGS, ZDT_SPEED, ZDT_POSITION};
-    uint8_t id = job.request.id;
+    uint8_t id = job.query_id;
     if (!job.teach) return fail(ARM_ARGS);
     if (job.request.action == ARM_CLEAR) {
         memset(job.teach, 0, sizeof(*job.teach));
@@ -233,6 +331,7 @@ ArmLinkStep ArmLink_Poll(uint32_t now, bool writable, ZdtFrame *frame)
     job.tx_ms = now;
     job.used = 0;
     job.waiting = true;
+    job.retrying = false;
     if (job.phase == MOVE) {
         if (job.request.action == ARM_RUN) {
             if (!zdt_pack_emm_speed(frame, id, job.request.pulses < 0,

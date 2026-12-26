@@ -46,6 +46,7 @@ void DebugRace_Init(void)
     loaded = Profile_Load(&current) && !wiring_mismatch(&current);
     teaching = loaded && Profile_Saved()->mode == BOOT_TEACH_MARKS;
     applied = loaded && !teaching;
+    if (loaded) DebugMotion_Apply(&current);
 }
 
 static void header(const char *state);
@@ -76,6 +77,7 @@ void DebugRace_BoundArm(ArmRequest *request)
     if (!Arm_IsMotion(request) || request->id < 5U || request->id > 7U) return;
     if (!applied && !teaching && !Profile_Saved()->generation) return;
     axis = &current.axis[request->id - 5U];
+    request->manual = &current;
     request->expected_ppr = (uint32_t)axis->ppr;
     request->lower = axis->min;
     request->upper = axis->max;

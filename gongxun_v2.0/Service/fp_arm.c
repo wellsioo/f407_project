@@ -21,6 +21,8 @@ static struct {
     uint32_t since;
     bool ready;
     const char *error;
+    int32_t pos[ARM_AXES];
+    uint8_t known;
 } arm;
 
 bool FpArm_Busy(void) { return arm.job != IDLE; }
@@ -159,6 +161,12 @@ static bool issue(const Action *a, uint32_t now)
     } else if ((a->type == READ_AXIS || a->type == MOVE_AXIS) && a->channel < ARM_AXES) {
         const AxisLimit *limit = &arm.cfg->axis[a->channel];
         ArmRequest r = {.action = ARM_READ};
+        if (a->type == MOVE_AXIS &&
+            (arm.known != 7U ||
+             !RaceConfig_ArmSafeMove(arm.cfg, (ArmAxis)a->channel, a->value, arm.pos))) {
+            fail("arm_collision");
+            return false;
+        }
         r.id = axis_id[WHEEL_COUNT + a->channel];
         if (a->type == MOVE_AXIS) r.action = ARM_TARGET;
         r.rpm = (uint16_t)limit->rpm;
@@ -204,6 +212,8 @@ static const char *axis_result(const Action *a, const MotorOutcome *out)
         if (report->relative < folded - c->start_tolerance ||
             report->relative > folded + c->start_tolerance) return "not_folded";
     } else if (!(sample->flags & 2U)) return "axis_fault";
+    arm.pos[a->channel] = report->relative;
+    arm.known |= (uint8_t)(1U << a->channel);
     /* ARM_TARGET 的到位误差及连续静止样本已由 Arm_Observe 在总线任务核验。 */
     return NULL;
 }
@@ -222,7 +232,7 @@ void FpArm_Poll(uint32_t now)
     }
     a = &arm.recipe.actions[arm.index];
     if (arm.phase == ISSUE) {
-        if (!issue(a, now)) fail("dispatch");
+        if (!issue(a, now) && arm.job != IDLE) fail("dispatch");
         return;
     }
     if (arm.phase == WAIT_SERVO) {

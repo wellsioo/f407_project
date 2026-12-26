@@ -1,6 +1,7 @@
 /* RM0090，STM32F40x 扇区 5..7，每个 128 KiB。3.3 V 板按 32 位编程。
  * 单 Bank 擦写会暂停 Flash 取指。上层只在静止时保存或擦除，禁止在 ISR 调用。 */
 #include "flash_store.h"
+#include "board.h"
 #include "stm32f407xx.h"
 #include "FreeRTOS.h"
 #include "task.h"
@@ -51,6 +52,7 @@ bool FlashStore_Program(unsigned sector, unsigned offset, const uint32_t *data, 
     unsigned i;
     if (!base || !data || !count || offset >= STORE_WORDS || count > STORE_WORDS-offset)
         return false;
+    Board_WatchdogFeed();
     taskENTER_CRITICAL();
     ok = begin_write();
     if (ok) {
@@ -67,6 +69,7 @@ bool FlashStore_Program(unsigned sector, unsigned offset, const uint32_t *data, 
         end_write();
     }
     taskEXIT_CRITICAL();
+    Board_WatchdogFeed();
     if (!ok) return false;
     for (i = 0; i < count; ++i)
         if (base[offset+i] != data[i]) return false;
@@ -79,6 +82,7 @@ bool FlashStore_Erase(unsigned sector)
     bool ok;
     unsigned i;
     if (!base) return false;
+    Board_WatchdogFeed();
     taskENTER_CRITICAL();
     ok = begin_write();
     if (ok) {
@@ -90,6 +94,7 @@ bool FlashStore_Erase(unsigned sector)
         end_write();
     }
     taskEXIT_CRITICAL();
+    Board_WatchdogFeed();
     if (!ok) return false;
     for (i = 0; i < STORE_WORDS; ++i) if (base[i] != UINT32_MAX) return false;
     return true;

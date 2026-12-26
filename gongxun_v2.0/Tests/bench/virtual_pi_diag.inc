@@ -64,6 +64,31 @@ static void diag_start(unsigned id, const char *args, bool reply)
     if (!reply) assert(!strstr((char *)bytes, "state=ok"));
 }
 
+static void check_retried_frame_age(void)
+{
+    const RaceOrder order = {.action = {.type = AIM, .where = {PROCESS, 1}}, .ticket = 13};
+    const char *watch = "WATCH aim process 1 0 1";
+    RaceReply reply;
+    unsigned long wire_ticket;
+
+    assert(PiLink_Open(115200, tick));
+    assert(PiLink_Probe(&order, 1, tick));
+    PiLink_Poll(tick);
+    wire_ticket = diag_request(watch);
+    assert(wire_ticket);
+
+    /* 首次 OBS 丢失，对端收到同一票号后照原样返回缓存。 */
+    tick += 200;
+    PiLink_Poll(tick);
+    assert(diag_request(watch) == wire_ticket);
+    diag_answer(wire_ticket, "OBS 301 20 95 0 1 3 -4 1");
+    tick += 20;
+    PiLink_Poll(tick);
+    assert(PiLink_Reply(&reply) && reply.ticket == order.ticket && !reply.error);
+    assert(reply.image.frame == 301 && reply.image.age_ms == 240);
+    puts("PASS Pi cached observation: retry does not reset frame age");
+}
+
 static void check_pi_diag(void)
 {
     unsigned long ticket;
@@ -170,4 +195,5 @@ static void check_pi_diag(void)
     assert(strstr((char *)bytes, "dx=30 dy=-51 hits=3"));
     assert(strstr((char *)bytes, "item=run state=done"));
     puts("PASS Pi diagnostics: link, map, QR, rings, stale frames, timeout, cancel, no motion");
+    check_retried_frame_age();
 }

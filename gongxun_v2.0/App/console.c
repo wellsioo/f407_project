@@ -4,7 +4,7 @@
 
 void Console_Print(const char *format, ...)
 {
-    char text[320];
+    char text[384];
     va_list args;
     int n;
     va_start(args, format);
@@ -32,7 +32,11 @@ void Console_Poll(Port port, LineReader *r, LineHandler handler, uint32_t now)
 {
     uint8_t ch;
     unsigned budget = 96U;
-    if (Serial_RxFault(port)) r->discard = true;
+    if (Serial_RxFault(port)) {
+        r->discard = true;
+        r->last_ms = now;
+    }
+    if (r->discard && !r->length && now - r->last_ms >= 300U) r->discard = false;
     if (r->length && now - r->last_ms > 3000U) r->discard = true;
     while (budget-- && Serial_Read(port, &ch)) {
         r->last_ms = now;

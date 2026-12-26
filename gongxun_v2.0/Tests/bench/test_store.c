@@ -4,9 +4,9 @@
 #include <string.h>
 #include <assert.h>
 
-static void check_legacy_pid(void)
+static void check_legacy_pid(unsigned count, bool uneven)
 {
-    uint32_t words[137] = {0x32505847UL,7,1,129,0,0,0};
+    uint32_t words[141] = {0x32505847UL,7,1,count,0,0,0};
     uint32_t crc=UINT32_MAX;
     unsigned i, bit;
     RaceConfig c,restored;
@@ -14,21 +14,29 @@ static void check_legacy_pid(void)
     RaceConfig_Default(&c);
     c.strafe_pct=110;
     c.kp100=2000;
-    words[4]=RaceConfig_HashPrefix(&c,129);
-    for (i=0;i<129;i++) words[7+i]=(uint32_t)RaceConfig_Get(&c,&race_fields[i]);
-    for (i=1;i<136;i++) {
+    if (uneven) {
+        c.pose[TRAY_2].lift=-1050;
+        words[5]=8191;
+        words[6]=BOOT_MATCH;
+    }
+    words[4]=RaceConfig_HashPrefix(&c,count);
+    for (i=0;i<count;i++) words[7+i]=(uint32_t)RaceConfig_Get(&c,&race_fields[i]);
+    for (i=1;i<count+7;i++) {
         crc^=words[i];
         for (bit=0;bit<32;bit++) crc=(crc>>1)^((crc&1)?0xEDB88320UL:0);
     }
-    words[136]=~crc;
-    assert(FlashStore_Program(PROFILE_SECTOR_A,0,words,137));
+    words[count+7]=~crc;
+    assert(FlashStore_Program(PROFILE_SECTOR_A,0,words,count+8));
     assert(Profile_Load(&restored) && !memcmp(&restored,&c,sizeof(c)));
     assert(Profile_Saved()->hash==RaceConfig_Hash(&c) && !restored.ki100 && !restored.turn_ki100);
+    assert(restored.tray_depth==0);
+    if (uneven) assert(Profile_Saved()->recovered && Profile_Saved()->mode==BOOT_TEACH_MARKS);
+    restored.tray_depth=1300;
     restored.ki100=15;
     restored.turn_ki100=5;
     assert(!Profile_Save(&restored,0,BOOT_MANUAL));
     assert(Profile_Load(&c) && !memcmp(&restored,&c,sizeof(c)));
-    puts("PASS legacy Flash 129 fields and PID round trip");
+    printf("PASS legacy Flash %u fields and independent depth round trip\n",count);
 }
 
 static void check_power_cuts(void)
@@ -102,7 +110,9 @@ static void check_rollover(void)
 int main(void)
 {
     check_power_cuts();
-    check_legacy_pid();
+    check_legacy_pid(129,false);
+    check_legacy_pid(133,false);
+    check_legacy_pid(133,true);
     check_rollover();
     return 0;
 }

@@ -302,7 +302,7 @@ static void feedback(const DriveCycle *cycle, DriveOutput *out)
             turns[i] = ((float)cycle->encoder_delta[i] * (float)r->polarity[i]) / ZDT_COUNTS_PER_TURN;
         }
         if (has_enc) {
-            float rel_yaw = 0.0f;
+            float rel_yaw = pose.yaw;
             if (Heading_Fresh(s, cycle->now))
                 rel_yaw = Chassis_Wrap(s->phase - move_yaw_origin);
             /* 横移补偿属于车体系，先补偿，再按 IMU 航向投影到本段坐标。 */
@@ -356,6 +356,7 @@ static void feedback(const DriveCycle *cycle, DriveOutput *out)
             float lateral = r->travel.cross_target_mm-cross;
             float quality = hypotf(rem,lateral) + 2.0f*fabsf(control.error);
             float band = fminf(3.0f, r->travel.arrival_mm*0.6f);
+            if (fabsf(s->rate) > 4.0f && quality < 2.0f) quality = 2.0f;
             if (quality+1.0f < best_pose_error) {
                 best_pose_error = quality;
                 pose_progress_ms = cycle->now;

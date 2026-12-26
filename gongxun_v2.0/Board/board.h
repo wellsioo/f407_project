@@ -20,4 +20,7 @@ void Board_SetLed(bool on);
 void Board_FaultSave(const uint32_t words[4]);
 bool Board_FaultLoad(uint32_t words[4]);
 void Board_FaultClear(void);
+void Board_WatchdogStart(void);
+void Board_WatchdogFeed(void);
+void Board_EmergencyStop(void);
 #endif

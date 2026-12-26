@@ -49,7 +49,7 @@ const char *Arm_ErrorName(ArmError error)
     static const char *const name[] = {
         "ok","args","busy","offline","protocol","config","mode","response",
         "fault","limit","moving","range","speed","unreferenced","unmarked",
-        "changed","timeout","lease","reversed","stalled","tx","uart","canceled","ack","brake"
+        "changed","timeout","lease","reversed","stalled","tx","uart","canceled","ack","brake","collision","low_lift"
     };
     return (unsigned)error < sizeof(name)/sizeof(name[0]) ? name[error] : "unknown";
 }
@@ -230,17 +230,21 @@ ArmError Arm_Prepare(const ArmRequest *r, const ArmSample *s,
     count = distance(m->pulses, 0);
     if (r->action != ARM_TARGET && count > ARM_MAX_RETURN_TURNS * s->ppr) return ARM_RANGE;
     duration = (uint32_t)((uint64_t)count * 60000U / (s->ppr * r->rpm));
-    if (duration > ARM_MAX_TRAVEL_MS) return ARM_SPEED;
+    /* 手动绝对目标允许长行程，沿用逐帧反馈、急停和 300 ms 续租。 */
+    if (duration > (r->manual && r->action == ARM_TARGET ? ARM_MAX_RUN_MS : ARM_MAX_TRAVEL_MS))
+        return ARM_SPEED;
+    m->commanded = (int32_t)from_zero(m->origin, m->pulses, s->ppr);
     m->timeout_ms = duration + ARM_SETTLE_MS;
-    m->best = distance(m->origin, m->target);
+    m->best = distance(m->origin, m->commanded);
     return ARM_OK;
 }
 
 ArmError Arm_Observe(ArmMove *m, const ArmSample *s, uint32_t elapsed, bool *done)
 {
     ArmError status = Arm_Health(s);
-    uint32_t error = distance(s->position, m->target);
-    uint32_t travel = distance(m->target, m->origin);
+    int32_t goal = (m->pulses && m->commanded != m->origin) ? m->commanded : m->target;
+    uint32_t error = distance(s->position, goal);
+    uint32_t travel = distance(goal, m->origin);
     uint32_t window = travel / 2U;
     *done = false;
     if (status != ARM_OK) return status;
@@ -249,7 +253,7 @@ ArmError Arm_Observe(ArmMove *m, const ArmSample *s, uint32_t elapsed, bool *don
         return ARM_LIMIT;
     if (window > SETTLED_COUNTS) window = SETTLED_COUNTS;
     if (error > travel + SETTLED_COUNTS) return ARM_REVERSED;
-    if ((m->pulses > 0 ? s->position > m->target : s->position < m->target) &&
+    if ((m->pulses > 0 ? s->position > goal : s->position < goal) &&
         error > DRIFT_COUNTS) return ARM_RANGE;
     if (error + 8U < m->best) {
         m->best = error;

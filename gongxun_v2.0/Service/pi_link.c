@@ -11,11 +11,19 @@ static struct {
     char line[PI_LINE_SIZE], request[112];
     unsigned used;
     bool discard, received, ping_ok;
-    uint32_t ping_at, pong_at, request_at, sent_at, ticket;
+    uint32_t ping_at, pong_at, request_at, sent_at, ticket, wire_ticket;
     int32_t zone;
     ActionType expected;
     RaceReply reply;
 } link;
+/* 线上传给树莓派的非 PING 票号全进程单调递增，避免跨模式/故障切换时被对端拒收。 */
+static uint32_t next_wire_ticket;
+
+static uint32_t alloc_wire_ticket(void)
+{
+    if (++next_wire_ticket == 0U) ++next_wire_ticket;
+    return next_wire_ticket;
+}
 
 /* CRC-16/CCITT-FALSE，覆盖星号之前的 ASCII 正文。 */
 uint16_t PiLink_Crc(const char *text)
@@ -57,6 +65,7 @@ bool PiLink_Alive(uint32_t now)
 void PiLink_Cancel(void)
 {
     link.ticket = 0;
+    link.wire_ticket = 0;
     link.received = false;
 }
 
@@ -67,7 +76,8 @@ static bool request(const RaceOrder *order, int32_t zone, unsigned batch,
     const Action *a = &order->action;
     char *dst = link.request;
     size_t size = sizeof(link.request);
-    unsigned long id = (unsigned long)order->ticket;
+    uint32_t wire = alloc_wire_ticket();
+    unsigned long id = (unsigned long)wire;
     int n;
     PiLink_Cancel();
     link.zone = zone;
@@ -99,6 +109,7 @@ static bool request(const RaceOrder *order, int32_t zone, unsigned batch,
     if (n < 1 || n >= (int)size || !send_line(dst)) return false;
     link.expected = a->type;
     link.ticket = order->ticket;
+    link.wire_ticket = wire;
     link.request_at = link.sent_at = now;
     return true;
 }
@@ -120,8 +131,8 @@ void PiLink_SendFault(const Race *r, uint8_t fault_id)
     unsigned picked = r ? (unsigned)r->match.actual.picked : 0U;
     unsigned placed = r ? (unsigned)r->match.actual.placed : 0U;
     if (!r || !r->cfg->fault_screen) return;
-    snprintf(body, sizeof(body), "Q 999999 SHOW %s %u %u fault:E%02u",
-             code, picked, placed, (unsigned)fault_id);
+    snprintf(body, sizeof(body), "Q %lu SHOW %s %u %u fault:E%02u",
+             (unsigned long)alloc_wire_ticket(), code, picked, placed, (unsigned)fault_id);
     (void)send_line(body);
 }
 
@@ -183,7 +194,7 @@ static bool parse_image(char *p, uint32_t now, Observation *img)
         !number(&p, 100, &confidence) || !number(&p, 6, &color) ||
         !number(&p, 3, &slot) || !pixel(&p, &img->dx) || !pixel(&p, &img->dy) ||
         !number(&p, 1, &stable) || *p) return false;
-    /* 无需两板对时。叠加整次往返时间，宁可拒绝偏老的帧。 */
+    /* 同一 ticket 重发时树莓派可能返回缓存帧。只用首次请求时间，不能刷新帧龄。 */
     img->age_ms += now - link.request_at;
     img->slot = (uint8_t)slot;
     img->color = (uint8_t)color;
@@ -215,9 +226,9 @@ static void parse_line(uint32_t now)
         }
         return;
     }
-    if (id != link.ticket || link.received) return;
+    if (!link.ticket || id != link.wire_ticket || link.received) return;
     memset(r, 0, sizeof(*r));
-    r->ticket = id;
+    r->ticket = link.ticket;
     if (!strcmp(type, "ERR")) {
         /* 仅接受已知故障码，不把外部文本拼入终端或用作指令。 */
         if (!strcmp(p, "radar")) r->error = "pi_radar";
@@ -244,7 +255,7 @@ void PiLink_Poll(uint32_t now)
 {
     uint8_t b;
     unsigned budget = 400;
-    if (Serial_RxFault(PORT_PI)) link.discard = true;
+    if (Serial_RxFault(PORT_PI) && link.used) link.discard = true;
     while (budget-- && Serial_Read(PORT_PI, &b)) {
         if (b == '\r' || b == '\n') {
             link.line[link.used] = 0;

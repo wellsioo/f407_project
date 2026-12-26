@@ -21,6 +21,9 @@ typedef struct {
     uint16_t test_rpm, turn_rpm;
     bool pose_control;
     RaceIoMode mode;
+    int32_t arm_pos[ARM_AXES];
+    uint8_t arm_known;
+    bool arm_collision;
 } RaceIo;
 
 void RaceIo_Travel(const RaceConfig *cfg, TravelCalibration *travel);

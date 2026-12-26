@@ -192,3 +192,73 @@ void Board_FaultClear(void)
     if (base[0] == 0xFFFFFFFFUL) return;
     (void)FlashStore_Erase(LOG_SECTOR);
 }
+
+/* 3.2 s 硬件独立看门狗（高于 128 KiB Flash 擦除耗时），调试停机时冻结计数器。 */
+void Board_WatchdogStart(void)
+{
+    DBGMCU->APB1FZ |= DBGMCU_APB1_FZ_DBG_IWDG_STOP;
+    uint32_t started = Board_Millis();
+    IWDG->KR = 0xCCCCU; /* 先启动 IWDG 及 LSI，再等待跨时钟域更新 */
+    IWDG->KR = 0x5555U;
+    IWDG->PR = 4U;      /* LSI (~32 kHz) / 64 = 500 Hz */
+    IWDG->RLR = 1600U;  /* ~3.2 s */
+    while (IWDG->SR & (IWDG_SR_PVU | IWDG_SR_RVU)) {
+        if (Board_Millis() - started >= 50U) {
+            __disable_irq();
+            Board_EmergencyStop();
+            NVIC_SystemReset();
+        }
+    }
+    IWDG->KR = 0xAAAAU;
+}
+
+void Board_WatchdogFeed(void)
+{
+    IWDG->KR = 0xAAAAU;
+}
+
+/* 不依赖调度器或串口中断：直接关舵机 PWM，若 USART3 已开启则轮询发送 1..7 轴急停帧。 */
+static void emergency_uart3_byte(uint8_t byte)
+{
+    uint32_t spin = 200000U;
+    while (!(USART3->SR & USART_SR_TXE) && --spin) {}
+    if (spin) USART3->DR = byte;
+}
+
+void Board_EmergencyStop(void)
+{
+    uint8_t id;
+    if (RCC->APB1ENR & RCC_APB1ENR_TIM3EN) {
+        TIM3->CCER = 0U;
+        TIM3->CR1 = 0U;
+    }
+    if (RCC->APB1ENR & RCC_APB1ENR_TIM4EN) {
+        TIM4->CCER = 0U;
+        TIM4->CR1 = 0U;
+    }
+    if ((RCC->APB1ENR & RCC_APB1ENR_USART3EN) && (USART3->CR1 & USART_CR1_TE)) {
+        USART3->CR1 &= ~USART_CR1_TXEIE;
+        for (id = 1U; id <= 7U; ++id) {
+            emergency_uart3_byte(id);
+            emergency_uart3_byte(0xFEU);
+            emergency_uart3_byte(0x98U);
+            emergency_uart3_byte(0x00U);
+            emergency_uart3_byte(0x6BU);
+        }
+        {
+            uint32_t spin = 400000U;
+            while (!(USART3->SR & USART_SR_TC) && --spin) {}
+        }
+    }
+}
+
+void HardFault_Handler(void)
+{
+    __disable_irq();
+    Board_EmergencyStop();
+    for (;;) {}
+}
+
+void MemManage_Handler(void) { HardFault_Handler(); }
+void BusFault_Handler(void)  { HardFault_Handler(); }
+void UsageFault_Handler(void){ HardFault_Handler(); }

@@ -64,7 +64,8 @@ static const char *const fault_names[] = {
     "xy_rest",             /* E55 */
     "turn_space",          /* E56 */
     "turn_failed",         /* E57 */
-    "pose_lost"            /* E58 */
+    "pose_lost",           /* E58 */
+    "arm_collision"        /* E59 */
 };
 
 #define FAULT_COUNT (sizeof(fault_names) / sizeof(fault_names[0]))
@@ -160,33 +161,35 @@ void FaultLog_Init(void)
 void FaultLog_Record(const Race *race, const char *error_override, MatchStage stage_override)
 {
     uint32_t w[4];
+    FaultRecord rec;
     const char *err = error_override ? error_override : (race ? race->error : NULL);
     uint8_t id = Fault_Id(err);
     if (!id) return;
-    memset(&last_record, 0, sizeof(last_record));
+    memset(&rec, 0, sizeof(rec));
     last_seq = (uint16_t)(last_seq + 1U);
     if (!last_seq) last_seq = 1U;
-    last_record.seq = last_seq;
-    last_record.code_id = id;
+    rec.seq = last_seq;
+    rec.code_id = id;
     if (race) {
-        last_record.stage = (uint8_t)(error_override ? stage_override : race->segment);
-        last_record.action = race->order.ticket ? (uint8_t)race->order.action.type : 0x0FU;
-        last_record.batch = race->batch;
-        last_record.item = race->item;
-        last_record.pick = race->match.actual.picked;
-        last_record.put = race->match.actual.placed;
-        last_record.tolerated = race->tolerated;
-        last_record.elapsed_ms = race->elapsed;
-        last_record.x_mm = (int16_t)(race->position.x > 32767 ? 32767 :
-                                     race->position.x < -32768 ? -32768 : race->position.x);
-        last_record.y_mm = (int16_t)(race->position.y > 32767 ? 32767 :
-                                     race->position.y < -32768 ? -32768 : race->position.y);
+        rec.stage = (uint8_t)(error_override ? stage_override : race->segment);
+        rec.action = race->order.ticket ? (uint8_t)race->order.action.type : 0x0FU;
+        rec.batch = race->batch;
+        rec.item = race->item;
+        rec.pick = race->match.actual.picked;
+        rec.put = race->match.actual.placed;
+        rec.tolerated = race->tolerated;
+        rec.elapsed_ms = race->elapsed;
+        rec.x_mm = (int16_t)(race->position.x > 32767 ? 32767 :
+                             race->position.x < -32768 ? -32768 : race->position.x);
+        rec.y_mm = (int16_t)(race->position.y > 32767 ? 32767 :
+                             race->position.y < -32768 ? -32768 : race->position.y);
     } else {
-        last_record.stage = (uint8_t)stage_override;
-        last_record.action = 0x0FU;
+        rec.stage = (uint8_t)stage_override;
+        rec.action = 0x0FU;
     }
+    last_record = rec;
     has_record = true;
-    pack_record(&last_record, w);
+    pack_record(&rec, w);
     Board_FaultSave(w);
 }
 

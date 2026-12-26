@@ -473,12 +473,10 @@ void RaceApp_Poll(uint32_t now)
         standby = request.from_power ? 3U : 0U;
         reported_at = now - 300U;
         if (real && !RaceIo_OpenMode(&request.cfg, io_mode(), now)) {
-            if (request.from_power || !request.cfg.tolerant_mode || io_mode() != RACE_IO_FULL) {
-                record_and_show_fault(NULL, "ports", CHECK_ROBOT);
-                publish("RACE mode=- state=fault stage=check error=ports err_code=E39 tol=0 warn=-", now, NULL);
-                release_request();
-                return;
-            }
+            record_and_show_fault(NULL, "ports", CHECK_ROBOT);
+            publish("RACE mode=- state=fault stage=check error=ports err_code=E39 tol=0 warn=-", now, NULL);
+            release_request();
+            return;
         }
         if (!real) start(now);
     }

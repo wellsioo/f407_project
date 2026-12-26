@@ -230,7 +230,7 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
     <a href="#servo">舵机脉宽 ↓</a>
     <a href="#field">场地与外廓 ↓</a>
     <a href="#vision">视觉三点 ↓</a>
-    <a href="#table">查 133 项参数 ↓</a>
+    <a href="#table">查 134 项参数 ↓</a>
   </div>
   <div class="roadmap" aria-label="标定路线图">
     <a href="#first"><b>01–02</b>接线与上位机启停</a>
@@ -283,7 +283,7 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
       <text x="410" y="134" font-size="11.5" fill="#dcecf2" text-anchor="middle" class="mono">KEY: PC1 · LED: PC0</text>
       <rect x="325" y="152" width="170" height="28" rx="6" fill="#1c4154"/>
       <text x="410" y="170" font-size="11.5" fill="#dcecf2" text-anchor="middle" class="mono">PWM: PB4/PB5/PB6/(PB7)</text>
-      <text x="410" y="203" font-size="11" fill="#9bc2cc" text-anchor="middle">双扇区 Flash 存 133 项参数</text>
+      <text x="410" y="203" font-size="11" fill="#9bc2cc" text-anchor="middle">双扇区 Flash 存 134 项参数</text>
 
       <!-- Right column: Motors, Pi, Servos -->
       <rect x="596" y="16" width="210" height="72" rx="9" fill="#e5f5f2" stroke="#8ec8bf" stroke-width="1.5"/>
@@ -532,6 +532,11 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
     <h2 data-n="05">三轴原点与软限位</h2>
     <span class="goal">产出：3 处实体标线 + <code>axis[0..2].min/max</code> + <code>lift_sign / reach_sign</code></span>
   </div>
+  <h3>按操作选入口</h3>
+  <p><b>手动调试</b>　无表时只允许每次最多 32 脉冲、5 RPM 找零，此时没有实测软限位保护。请在「参数与示教」下发示教范围，按固定标记对齐三轴后认标。进入「机械臂调试」，读取状态、核对行程后解锁。目标脉冲相对本轴零点，输入后点「移到目标」。低位回转和伸缩只允许每次最多 32 脉冲点动，限速 5 RPM。要大幅移动，先抬到安全高度。</p>
+  <p><b>车内限深</b>　在「三轴软限位」设置 <code>tray_depth</code>。0 取三个车槽中最浅的深度。正值表示从安全高度向下的脉冲数，务必根据实测净空留出余量。临时改放料目标不会改此边界。深降前先在安全高度记录对应工位的回转和伸缩，再下发示教范围。</p>
+  <p><b>分步联调</b>　「粗加工放料」选车槽与加工环，核对目标和剩余深度，准备后逐步执行。空爪看环和放后复核需要 Q/R。逐步确认通过后可勾选无干涉，再点「连续执行剩余步骤」。停止或断联后重新准备，夹爪可能仍在保持。</p>
+  <p><b>正式比赛</b>　实测并下发整表后到「整场与单件」准备，在上位机启动。空场底盘单独测试不要求接树莓派。</p>
   <div class="g-fig">
     <figure class="fig">
       <svg viewBox="0 0 490 232" role="img" aria-label="三轴机械臂结构与软限位区间示意">
@@ -973,7 +978,7 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
     <div class="mode-card">
       <b class="mtitle">只恢复参数</b>
       <p class="sub" style="margin:0 0 6px">联调阶段</p>
-      <p style="margin:0;font-size:13px">上电仅载入 133 项参数到 RAM，不认标记、不待赛。</p>
+      <p style="margin:0;font-size:13px">上电仅载入 134 项参数到 RAM，不认标记、不待赛。</p>
     </div>
     <div class="mode-card mid">
       <b class="mtitle">恢复参数并认标记</b>
@@ -1045,7 +1050,7 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
 <!-- 14 -->
 <section id="table">
   <div class="sec-head">
-    <h2 data-n="14">参数与记录（133 项）</h2>
+    <h2 data-n="14">参数与记录（134 项）</h2>
     <span class="goal">本地打开 <code>.gx2</code> 离线核对范围与校验值，不连串口</span>
   </div>
   <div class="tools">
@@ -1245,6 +1250,7 @@ FIELD(ki100, 0, 0, 500)                           /* 底盘与保向 | 保向 I 
 FIELD(turn_kp100, 160, 1, 2000)                   /* 底盘与保向 | 定角 P | × 100 */
 FIELD(turn_ki100, 0, 0, 500)                      /* 底盘与保向 | 定角 I | × 100 */
 FIELD(turn_kd100, 18, 0, 1000)                    /* 底盘与保向 | 定角 D | × 100 */
+FIELD(tray_depth, 0, 0, 200000)                   /* 三轴软限位 | 车内允许下降深度（0 取最浅槽） | 脉冲 */
 </script>
 <script>
 'use strict';
@@ -1383,7 +1389,7 @@ function decodeProfile(text) {
     if (!pair || data.has(pair[1])) throw Error('存在重复字段或错误行');
     data.set(pair[1], Number(pair[2]));
   }
-  if (![124, 128, 129, fields.length].includes(data.size)) throw Error('字段数量不符');
+  if (![124, 128, 129, 133, fields.length].includes(data.size)) throw Error('字段数量不符');
   let h = 2166136261;
   const mix = b => { h = Math.imul(h ^ b, 16777619) >>> 0; };
   for (const f of fields.slice(0, data.size)) {

@@ -2,6 +2,7 @@
 #include "FreeRTOS.h"
 #include "task.h"
 #include "board.h"
+#include "stm32f407xx.h"
 #include "bench.h"
 #include "console.h"
 #include "queue.h"
@@ -16,7 +17,9 @@ static StackType_t bus_stack[1024], control_stack[768], sensor_stack[512], missi
 static StackType_t idle_stack[configMINIMAL_STACK_SIZE], debug_stack[1024], safety_stack[256];
 static TaskHandle_t bus_task, control_task, sensor_task, mission_task, debug_task, safety_task;
 static volatile uint32_t bus_ms, debug_ms, sensor_ms, mission_ms, health_count;
-static volatile uint32_t max_debug_gap, max_bus_gap;
+static volatile uint32_t max_debug_gap, max_bus_gap, debug_stalls;
+static volatile uint32_t control_since;
+static volatile bool control_busy;
 
 /* The bus hands one immutable snapshot to the controller at a time. */
 typedef struct {
@@ -40,6 +43,7 @@ void Kernel_Fatal(const char *file, uint32_t line)
     taskDISABLE_INTERRUPTS();
     fault_file = file; /* inspect these two variables over SWD */
     fault_line = line;
+    Board_EmergencyStop();
     for (;;) {}
 }
 
@@ -98,13 +102,19 @@ bool Dispatch_Control(const DriveCycle *cycle, DriveOutput *output)
     TickType_t elapsed = 0;
     work.cycle = *cycle;
     work.ticket = ++ticket;
-    if (xQueueSend(control_queue, &work, 0) != pdPASS) return false;
+    control_since = Board_Millis();
+    control_busy = true;
+    if (xQueueSend(control_queue, &work, 0) != pdPASS) {
+        control_busy = false;
+        return false;
+    }
     do {
         if (!xTaskNotifyWait(0U, UINT32_MAX, &reply, CONTROL_WAIT_TICKS - elapsed))
             return false;
         elapsed = xTaskGetTickCount() - start;
-        if (reply == work.ticket && elapsed < CONTROL_WAIT_TICKS) {
+        if (reply == work.ticket && elapsed <= CONTROL_WAIT_TICKS) {
             /* Only this task can submit another cycle. */
+            control_busy = false;
             *output = completed;
             return true;
         }
@@ -119,6 +129,7 @@ static void run_control(void *arg)
     for (;;) {
         if (xQueueReceive(control_queue, &work, portMAX_DELAY) == pdPASS) {
             Drive_Update(&work.cycle, &completed);
+            control_busy = false;
             xTaskNotify(bus_task, work.ticket, eSetValueWithOverwrite);
         }
     }
@@ -168,15 +179,30 @@ static void run_safety(void *arg)
 {
     TickType_t wake = xTaskGetTickCount();
     (void)arg;
+    Board_WatchdogStart();
     for (;;) {
         uint32_t now = Board_Millis();
-        if (now - debug_ms > 100U || now - sensor_ms > 100U || now - bus_ms > 30U ||
-            now - mission_ms > 100U) {
+        uint32_t bus_gap = now - bus_ms;
+        bool ctrl_stalled = control_busy && (now - control_since > 30U);
+        if (now - debug_ms > 100U) {
+            /* 低优先级调试任务短暂被高优先级抢占只记数，不误杀正在进行的比赛。 */
+            ++debug_stalls;
+        }
+        if (now - sensor_ms > 100U || bus_gap > 30U || now - mission_ms > 100U || ctrl_stalled) {
             (void)RaceApp_Abort();
             MotorBus_Abort();
+            if (bus_gap > 100U) {
+                /* 总线任务已无法继续执行，直接寄存器级急停兜底。 */
+                /* 直接急停后绝不恢复旧 TX 队列。复位不会自动认标发车。 */
+                __disable_irq();
+                Board_EmergencyStop();
+                NVIC_SystemReset();
+            }
+        } else {
+            Board_WatchdogFeed();
         }
         ++health_count;
-        vTaskDelayUntil(&wake, pdMS_TO_TICKS(50));
+        vTaskDelayUntil(&wake, pdMS_TO_TICKS(20));
     }
 }
 

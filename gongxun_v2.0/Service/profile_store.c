@@ -38,12 +38,12 @@ static bool permitted(const RaceConfig *c, unsigned mask, BootMode mode)
     return mode == BOOT_MANUAL || (mask & MEASURED_AXES) != 0;
 }
 
-static bool decode(const volatile uint32_t *src, RaceConfig *candidate)
+static bool decode(const volatile uint32_t *src, RaceConfig *candidate, bool *review)
 {
     unsigned i, count = src[COUNT], tail = PAYLOAD + count;
-    /* 旧版只缺末尾的 PID 参数，先按原来的长度校验，再用默认值补齐。 */
+    /* 兼容未带 PID 或车槽独立限深的旧版，先按原来的长度校验，再用默认值补齐。 */
     if (src[COMMIT] != RECORD_TAG || src[FORMAT] != FORMAT_VERSION ||
-        (count != race_field_count && count != 129U) || tail >= SLOT_WORDS) return false;
+        (count != race_field_count && count != 133U && count != 129U) || tail >= SLOT_WORDS) return false;
     for (i = SEQUENCE; i <= tail; ++i) data[i] = src[i];
     if (data[MODE] > BOOT_TEACH_MARKS || checksum(data+SEQUENCE, tail-SEQUENCE) != data[tail])
         return false;
@@ -62,7 +62,16 @@ static bool decode(const volatile uint32_t *src, RaceConfig *candidate)
         candidate->screen_port = 5;
         return !error;
     }
-    return !RaceConfig_Check(candidate);
+    const char *issue = RaceConfig_Check(candidate);
+    /* 旧记录的 CRC 及原表哈希都已通过。新限深规则不通过时仅供读回与示教，
+     * 不回落到更早的整表，更不能用旧待赛模式自动认标。 */
+    if (count != race_field_count && issue &&
+        (!strcmp(issue,"tray_depth") || !strcmp(issue,"arm_clearance"))) {
+        data[MODE] = BOOT_TEACH_MARKS;
+        *review = true;
+        return true;
+    }
+    return !issue;
 }
 
 static void remember(unsigned sector, unsigned index)
@@ -82,6 +91,7 @@ bool Profile_Load(RaceConfig *cfg)
     unsigned sector, slot, end[2] = {0, 0};
     unsigned valid[2] = {0, 0}, a, b;
     memset(&saved, 0, sizeof(saved));
+    bool legacy_review = false;
     active_sector = PROFILE_SECTOR_A;
     next_slot = 0;
     /* 从两区尾端寻找有效记录。遇到中断的写入，保留前一份且禁止自动待赛。 */
@@ -89,14 +99,16 @@ bool Profile_Load(RaceConfig *cfg)
         const volatile uint32_t *base = FlashStore_Data(sector);
         for (slot = SLOT_COUNT; slot > 0; --slot) {
             const volatile uint32_t *src = base + (slot-1U)*SLOT_WORDS;
+            bool review = false;
             uint32_t n = src[SEQUENCE];
             if (n == UINT32_MAX && src[COMMIT] == UINT32_MAX) continue;
             if (!end[sector-PROFILE_SECTOR_A]) end[sector-PROFILE_SECTOR_A] = slot;
-            if (!n || n == UINT32_MAX || !decode(src, &candidate)) continue;
+            if (!n || n == UINT32_MAX || !decode(src, &candidate, &review)) continue;
             valid[sector-PROFILE_SECTOR_A] = slot;
             if (n > saved.generation) {
                 *cfg = candidate;
                 remember(sector, slot-1U);
+                legacy_review = review;
             }
             break;
         }
@@ -108,6 +120,7 @@ bool Profile_Load(RaceConfig *cfg)
     next_slot = end[a];
     saved.recovered = end[a] != valid[a] ||
                       ((!saved.generation || next_slot == SLOT_COUNT) && end[b] != valid[b]);
+    saved.recovered |= legacy_review;
     return saved.generation != 0;
 }
 

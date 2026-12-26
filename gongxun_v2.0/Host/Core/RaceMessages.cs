@@ -41,7 +41,11 @@ namespace Gongxun.Host
             {"axis_config","请检查轴参数"}, {"arm_config","检查 Emm 模式、应答、细分、使能及静止状态"},
             {"axis_ack","机械轴未确认指令"}, {"axis_offline","机械轴通信超时"},
             {"axis_fault","机械轴反馈异常"}, {"axis_speed","机械轴速度或单段时长超限"},
-            {"axis_stall","机械轴未按预期移动"}, {"distance","停车里程超差"}, {"yaw","航向偏差过大"},
+            {"axis_stall","机械轴未按预期移动"},
+            {"arm_collision","当前姿态超出防撞边界，请核对升降高度、回转和伸缩"},
+            {"tray_depth","检查车槽目标和下降极限。0 按三个车槽中最浅的标定高度保护"},
+            {"arm_clearance","工位下降前缺少安全间隙，请复核回转、伸缩和升降示教"},
+            {"distance","停车里程超差"}, {"yaw","航向偏差过大"},
             {"cross_track","停车横向里程超差，请检查轮速、保向和打滑"},
             {"tray_fixed","固定车槽需要三个不同的平面点位"}, {"tray_duplicate","三个换槽脉宽必须不同"},
             {"process_duplicate","加工位重合"}, {"store_duplicate","下层点位重合"}, {"stack_duplicate","上层点位重合"},
@@ -61,7 +65,7 @@ namespace Gongxun.Host
             {"round_timeout","整轮超时"}, {"qr_timeout","无法识码"}, {"axis_range","超过轴限位"},
             {"blind","无视觉单件"}, {"commit","巡航打卡"},
             {"verify_skip","复核超时已放行"}, {"slot_skip","车槽免检放行"},
-            {"aim_nominal","视觉超限按标称点放行"}, {"aim_timeout","对准超时按当前点放行"},
+            {"aim_nominal","视觉超限，使用原示教点"}, {"aim_timeout","对准超时按当前点放行"},
             {"raw_blind","转盘超时盲抓放行"}, {"arrival_tol","里程超差已记残差继续"},
             {"screen_skip","刷屏异常已跳过"}, {"endgame_home","时限临近保底回家"}
         };

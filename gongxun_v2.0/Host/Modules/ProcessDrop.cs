@@ -19,24 +19,28 @@ namespace Gongxun.Host
         private readonly TextBox rpm = UI.Entry("10",48);
         private readonly TextBox[,] poses = new TextBox[2,3];
         private readonly Button[] stages = new Button[6];
-        private readonly Button load, begin, stop;
+        private readonly Button load, begin, stop, runAll;
         private readonly WrapPanel selectors = new WrapPanel();
         private readonly StackPanel inputs = new StackPanel();
         private readonly CheckBox ready = new CheckBox {Content="车已停稳，空夹爪，三轴已认零并收拢",Margin=new Thickness(4,5,10,5)};
+        private readonly CheckBox allowRunAll = new CheckBox {
+            Content="已确认各步无干涉，可连续执行", Margin=new Thickness(4,5,10,5)
+        };
         private readonly TextBlock feedback = UI.Text("",14,UI.Mint);
+        private readonly TextBlock traySafety = UI.Text("",13,UI.Muted);
         private readonly TextBlock vision = UI.Text("",13,UI.Light);
         private long deadline, nextBeat, nextStatus;
         private uint id, loadedHash;
         private int nextStep, requestedStep;
         private readonly string[] targets = {"—","—","—"};
         private readonly string[] actual = {"—","—","—"};
-        private bool preparing, pending;
+        private bool preparing, pending, runningAll;
         internal bool Sending { get; private set; }
         public override string Group { get { return "运动调试"; } }
 
         public ProcessDropPage(Func<string,bool> send, Func<bool> live, RaceProfile profile)
             : base(send,"粗加工放料","\uE9D9",390,
-                "选择车槽、加工环和实际物料颜色。输入值仅供本次测试。看环和复核使用 Q/R。")
+                "分步联调。临时目标仅供本次使用，车槽下降极限取已下发参数。看环和复核使用 Q/R。")
         {
             this.live=live;
             this.profile=profile;
@@ -66,6 +70,8 @@ namespace Gongxun.Host
             begin=UI.Button("核对起始姿态",Begin,true);
             stop=UI.Button("停止 Esc",Stop);
             View.Children.Add(UI.Row(ready,begin,stop));
+            runAll=UI.Button("连续执行剩余步骤",RunAll);
+            View.Children.Add(UI.Row(allowRunAll,runAll));
             var steps=new WrapPanel {Margin=new Thickness(0,8,0,8)};
             for (int i=0;i<stages.Length;++i) {
                 int step=i+1;
@@ -73,7 +79,8 @@ namespace Gongxun.Host
                 steps.Children.Add(stages[i]);
             }
             View.Children.Add(steps);
-            feedback.TextWrapping=vision.TextWrapping=TextWrapping.Wrap;
+            feedback.TextWrapping=vision.TextWrapping=traySafety.TextWrapping=TextWrapping.Wrap;
+            View.Children.Add(traySafety);
             View.Children.Add(feedback);
             View.Children.Add(vision);
             Footer();
@@ -81,6 +88,9 @@ namespace Gongxun.Host
             ring.SelectionChanged+=delegate { LoadPoses(); };
             ready.Checked+=delegate { Update(); };
             ready.Unchecked+=delegate { Update(); };
+            allowRunAll.Checked+=delegate { Update(); };
+            allowRunAll.Unchecked+=delegate { Update(); };
+            poses[0,1].TextChanged+=delegate { PaintTraySafety(); };
             LoadPoses();
             Update();
         }
@@ -103,8 +113,35 @@ namespace Gongxun.Host
             selectors.IsEnabled=inputs.IsEnabled=ready.IsEnabled=!Active;
             begin.IsEnabled=!Active && live() && ready.IsChecked==true;
             stop.IsEnabled=Active && live();
+            bool canStep=live() && id!=0 && !pending && nextStep>=1 && nextStep<=stages.Length;
+            allowRunAll.IsEnabled=canStep && !runningAll;
+            runAll.IsEnabled=allowRunAll.IsEnabled && allowRunAll.IsChecked==true;
             for (int i=0;i<stages.Length;++i)
-                stages[i].IsEnabled=live() && id!=0 && !pending && nextStep==i+1;
+                stages[i].IsEnabled=canStep && !runningAll && nextStep==i+1;
+            PaintTraySafety();
+        }
+
+        private void PaintTraySafety()
+        {
+            int limit, target;
+            traySafety.Foreground=UI.Muted;
+            if (!profile.BenchSynced) {
+                traySafety.Text="请先下发示教范围或整表，确认车槽下降极限。";
+                return;
+            }
+            if (!profile.TryTrayLiftLimit(out limit)) {
+                traySafety.Text=RaceMessages.Text("tray_depth");
+                traySafety.Foreground=UI.Red;
+                return;
+            }
+            string label="车槽升降极限 "+limit+" 脉冲";
+            if (int.TryParse(poses[0,1].Text,NumberStyles.Integer,CultureInfo.InvariantCulture,out target)) {
+                long margin=((long)target-limit)*profile["lift_sign"].Value;
+                label+="   ·   本次车槽目标 "+target+"   ·   "+(margin<0 ?
+                    "超过下降极限 "+(-margin) : "距下降极限剩余 "+margin)+" 脉冲";
+                if (margin<0) traySafety.Foreground=UI.Red;
+            }
+            traySafety.Text=label;
         }
 
         private bool Command(string command)
@@ -143,6 +180,12 @@ namespace Gongxun.Host
                 }
                 parts[kind*3+axis]=value.ToString(CultureInfo.InvariantCulture);
             }
+            int limit;
+            if (!profile.TryTrayLiftLimit(out limit) ||
+                (int.Parse(parts[1],CultureInfo.InvariantCulture)-limit)*profile["lift_sign"].Value<0) {
+                Show("车槽目标越过下降极限。核对上方的极限、目标和余量后重试。",true);
+                return;
+            }
             var request=String.Format(CultureInfo.InvariantCulture,"begin {0} {1} {2} {3} {4} {5}",
                 profile.Hash,slot.SelectedIndex+1,ring.SelectedIndex+1,color.SelectedIndex+1,speed,String.Join(" ",parts));
             if (!Command(request)) return;
@@ -150,6 +193,7 @@ namespace Gongxun.Host
             deadline=0;
             nextStep=0;
             feedback.Text=vision.Text="";
+            for (int i=0;i<3;++i) targets[i]=actual[i]="—";
             Show("正在查询四轮和三轴的起始位置。");
             Update();
         }
@@ -160,17 +204,36 @@ namespace Gongxun.Host
             if (Command("step "+id+" "+step)) {
                 pending=true;
                 requestedStep=step;
-                Show("已请求 "+StepNames[step-1]+"，等待主控确认。");
+                Show((runningAll?"连续执行中 · ":"")+"已请求 "+StepNames[step-1]+"，等待主控确认。");
+                Update();
+            } else {
+                CancelRunAll();
+                Show("本步未发出，请检查上位机连接后重试。",true);
                 Update();
             }
+        }
+
+        private void RunAll()
+        {
+            if (!runAll.IsEnabled) return;
+            runningAll=true;
+            Update();
+            RunStep(nextStep);
+        }
+
+        private void CancelRunAll()
+        {
+            runningAll=false;
+            allowRunAll.IsChecked=false;
         }
 
         public void Stop()
         {
             if (!Active) return;
-            if (live()) Command("stop");
+            bool sent=live() && Command("stop");
             ResetSession();
-            Show("已请求停止。夹爪保持当前输出。");
+            Show(sent ? "已请求停止。夹爪保持当前输出。" :
+                "停止指令未发出。上位机已停止续期，请确认机构停稳。",!sent);
         }
 
         private void ResetSession()
@@ -178,6 +241,7 @@ namespace Gongxun.Host
             id=0;
             nextStep=requestedStep=0;
             pending=preparing=false;
+            CancelRunAll();
             ready.IsChecked=false;
             Update();
         }
@@ -210,6 +274,8 @@ namespace Gongxun.Host
                 nextStatus=now+400;
                 Command("status");
             }
+            if (runningAll && !pending && nextStep>=1 && nextStep<=stages.Length)
+                RunStep(nextStep);
         }
 
         private static string Phase(string phase)
@@ -235,6 +301,7 @@ namespace Gongxun.Host
                 case "pose_range": return "点位超出软限位或安全高度条件";
                 case "not_folded": return "三轴实际位置和收车姿态不符";
                 case "arm_changed": return "三轴位置偏离上一步的到位位置";
+                case "arm_collision": return "当前姿态触发防撞。核对车槽下降极限和工作点的回转、伸缩，确认停稳后重新准备";
                 case "need_zero": case "unreferenced": return "三轴尚未认零";
                 case "vision_timeout": return "未收到合格的 Q/R 视觉结果，检查环号、偏差和串口";
                 case "vision_limit": return "视觉修正超限，请核对矩阵、视野和停车点";
@@ -265,6 +332,7 @@ namespace Gongxun.Host
             if (f.Type!="DROP") return;
             string state=f.Get("state");
             if (state=="refused") {
+                CancelRunAll();
                 Show(DescribeFault(f.Get("reason")),true);
                 if (preparing) ResetSession();
                 else { pending=false; requestedStep=0; Update(); }
@@ -274,6 +342,10 @@ namespace Gongxun.Host
             if (!uint.TryParse(f.Get("id"),out received) || received==0 || (id!=0 && id!=received))
                 return;
             if (preparing && (state!="working" || f.Get("step")!="0")) return;
+            if (state=="working" && nextStep>0) {
+                int runningStep;
+                if (!int.TryParse(f.Get("step"),out runningStep) || runningStep!=nextStep) return;
+            }
             id=received;
             preparing=false;
             deadline=now+1800;
@@ -287,15 +359,19 @@ namespace Gongxun.Host
                 PaintPositions();
             }
             if (state=="ready") {
-                int upcoming;
-                if (!int.TryParse(f.Get("next"),out upcoming) || (requestedStep!=0 && upcoming<=requestedStep)) return;
+                int upcoming, completed;
+                if (!int.TryParse(f.Get("next"),out upcoming) || upcoming<nextStep ||
+                    upcoming<1 || upcoming>stages.Length ||
+                    !int.TryParse(f.Get("step"),out completed) || completed!=upcoming-1 ||
+                    (requestedStep!=0 && upcoming!=requestedStep+1)) return;
                 nextStep=upcoming;
                 requestedStep=0;
                 pending=false;
-                if (nextStep>=1 && nextStep<=6) Show("已停稳，等待点击「"+StepNames[nextStep-1]+"」。");
+                Show(runningAll ? "已停稳，将执行「"+StepNames[nextStep-1]+"」。" :
+                    "已停稳，等待点击「"+StepNames[nextStep-1]+"」。");
             } else if (state=="working") {
                 pending=true;
-                Show(Phase(f.Get("phase")));
+                Show((runningAll?"连续执行中 · ":"")+Phase(f.Get("phase")));
             } else {
                 ResetSession();
                 if (state=="done") Show("放后复核通过，三轴已抬高、缩回并回到收车角。");

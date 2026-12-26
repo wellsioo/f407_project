@@ -16,6 +16,7 @@ typedef struct {
     uint32_t expected_ppr;
     uint16_t guard_ms; /* 仅手动连续运动使用 */
     uint8_t read_retries; /* 只读查询容错重试次数（不影响 FD/F6 运动命令） */
+    const struct RaceConfig *manual; /* debug 配置仅在总线空闲时能改写 */
 } ArmRequest;
 
 typedef enum {
@@ -23,7 +24,7 @@ typedef enum {
     ARM_MODE, ARM_RESPONSE, ARM_FAULT, ARM_LIMIT, ARM_MOVING, ARM_RANGE,
     ARM_SPEED, ARM_UNREFERENCED, ARM_UNMARKED, ARM_CHANGED, ARM_TIMEOUT,
     ARM_LEASE, ARM_REVERSED, ARM_STALLED, ARM_TX, ARM_UART, ARM_CANCELED, ARM_ACK,
-    ARM_BRAKE
+    ARM_BRAKE, ARM_COLLISION, ARM_LOW_LIFT
 } ArmError;
 
 typedef struct {
@@ -43,7 +44,7 @@ typedef struct {
 } ArmTeaching;
 
 typedef struct {
-    int32_t origin, target, pulses;
+    int32_t origin, target, commanded, pulses;
     uint32_t timeout_ms, best, last_progress_ms;
     uint8_t stable;
     bool bounded;
@@ -58,6 +59,8 @@ typedef struct {
     ArmSample sample;
     uint8_t valid;
     int32_t relative, a, b;
+    int32_t lo, hi, target;
+    bool has_limits;
 } ArmReport;
 
 bool Arm_Valid(const ArmRequest *request);

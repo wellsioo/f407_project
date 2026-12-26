@@ -2,6 +2,7 @@
  * parsers with deterministic incoming bytes. No serial device is opened. */
 #include "stm32f407xx.h"
 #include "bench.h"
+#include "debug_arm.h"
 #include "motor_bus.h"
 #include "axis_pack.h"
 #include "debug_motion.h"
@@ -249,6 +250,12 @@ static void check_console_and_qr(void)
     Bench_Poll();
     assert(Serial_Stats(PORT_DEBUG).rx_dropped == 1U);
     command("zdt 1 ver\n", "ERR port=");
+    command("ping\n", "PONG");
+    /* 空闲时串口异常后静默超过 300 ms，下一条合法急停/指令不得被吞掉。 */
+    USART1->SR = USART_SR_FE | USART_SR_TC;
+    USART1_IRQHandler();
+    Bench_Poll();
+    tick += 300;
     command("ping\n", "PONG");
     command("qr 9600\n", "QR U12");
     assert(!(USART2->CR1 & USART_CR1_TE) && GPIOD->MODER == (2U << 12) && GPIOD->AFR[0] == (7U << 24));
@@ -1186,7 +1193,24 @@ static void arm_start(const char *line)
 {
     tick+=10;
     arm_log[0]='\0';
-    arm_tick(line);
+    /* 单驱动器协议测试没有其它两轴，直接测试解析器和驱动服务。
+     * 实车入口的无表保护在 check_arm_teaching 测，有表预检在 virtual_car 测。 */
+    if (strstr(line," jog ") || strstr(line," run ") || strstr(line," goto ")) {
+        ArmRequest req = {.action = ARM_READ};
+        char buf[64], *words[5];
+        assert(strlen(line)<sizeof(buf));
+        strcpy(buf,line);
+        words[0]=strtok(buf," \n");
+        for (unsigned i=1;i<5;++i) {
+            words[i]=strtok(NULL," \n");
+            assert(words[i]);
+        }
+        assert(DebugArm_Parse(5,words,&req));
+        assert(MotorBus_Arm(&req,tick+1));
+        /* 同周期取消必须发生在第一次总线轮询之前。 */
+        if (strstr(line,"\nstop\n")) MotorBus_Abort();
+        arm_tick("");
+    } else arm_tick(line);
 }
 
 static void arm_frame(uint8_t id, uint8_t code, size_t size)
@@ -1195,6 +1219,9 @@ static void arm_frame(uint8_t id, uint8_t code, size_t size)
     for (i=0; i<150; ++i) {
         size_t n=drain(PORT_MOTOR);
         if (n) {
+            if (n!=size || bytes[0]!=id || bytes[1]!=code || bytes[n-1]!=0x6b)
+                fprintf(stderr,"Expected %u/%02x, got %u/%02x (%u bytes), log %s\n",
+                        id,code,bytes[0],bytes[1],(unsigned)n,arm_log);
             assert(n==size && bytes[0]==id && bytes[1]==code && bytes[n-1]==0x6b);
             return;
         }
@@ -1355,6 +1382,17 @@ static void check_arm_limits(void)
  * and cross the sign boundary without writing the driver's own origin. */
 static void check_arm_teaching(void)
 {
+    command("arm 5 run + 10\n","reason=profile");
+    command("arm 5 goto 0 10\n","reason=profile");
+    command("arm 5 target +20 10\n","reason=profile");
+    command("arm 5 jog +33 5\n","reason=profile");
+    assert(MotorBus_Idle() && !drain(PORT_MOTOR));
+    arm_log[0]=0;
+    arm_tick("arm 5 jog +32 30\n");
+    arm_config(5,16,1,2);
+    arm_sample(5,-975,0);
+    arm_position(5,32,5);
+    arm_arrive(5,-320);
     arm_preflight("arm 5 read\n",5,-320);
     arm_result("ARM id=5 state=read");
     assert(strstr(arm_log,"pos=-320") && strstr(arm_log,"ppr=3200"));
@@ -1446,7 +1484,9 @@ static void check_arm_faults(void)
     arm_preflight("arm 6 jog +32 10\n",6,INT32_MAX-16);
     arm_result("reason=range");
 
-    arm_start("arm 5 jog +32 10\nstop\n"); /* cancel the pending slot before any read */
+    /* 经真实串口入口同一轮提交与取消，第一帧必须就是停车。 */
+    arm_log[0]=0;
+    arm_tick("arm 5 jog +32 10\nstop\n");
     arm_stopped(0);
     arm_preflight("arm 6 jog -32 10\n",6,0);
     arm_position(6,-32,10);
@@ -1683,6 +1723,19 @@ static void check_bounded_arm(void)
     assert(m.target == m.upper && m.pulses == 3297);
     sample.position = t.last = m.lower - 1;
     assert(Arm_Prepare(&req,&sample,&t,&m) == ARM_RANGE);
+    /* 短距 1 脉冲量化回归：距目标 11 计数发 1 脉冲（+20 计数）落点 +20，不得报 ARM_STALLED。 */
+    sample.position = t.last = 0;
+    req.action = ARM_ZERO;
+    req.lower = -1000;
+    req.upper = 1000;
+    assert(Arm_Prepare(&req,&sample,&t,&m) == ARM_OK);
+    sample.position = t.last = -11;
+    req.action = ARM_TARGET;
+    req.target = 0;
+    assert(Arm_Prepare(&req,&sample,&t,&m) == ARM_OK && m.pulses == 1);
+    sample.position = 9;
+    assert(Arm_Observe(&m,&sample,40,&done) == ARM_OK && !done);
+    assert(Arm_Observe(&m,&sample,80,&done) == ARM_OK && done);
     puts("PASS arm reference at soft limits: inward pulse rounding, limits still enforced");
     puts("PASS manual arm limits: origin, pulse scale, speed guard, both directions, overshoot");
 }

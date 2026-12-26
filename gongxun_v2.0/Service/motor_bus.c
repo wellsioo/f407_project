@@ -1113,8 +1113,8 @@ static void drive_step(uint32_t now)
         settle.since = now;
         settle.samples = 0;
     }
-    if (req->travel.pose_control) {
-        /* 合成平移时个别轮可以合法静止。仍逐轮检查位置回包和非零命令的进展。 */
+    if (req->travel.pose_control || (req->travel.yaw_limit && !req->distance_mm)) {
+        /* 合成平移时个别轮可以合法静止；定角转向进入稳态区时四轮目标为 0。 */
         for (unsigned w=0; w<WHEEL_COUNT; ++w)
             if (!output.axes[w].target) progress_at[w] = now;
     }
@@ -1189,6 +1189,7 @@ void MotorBus_Poll(uint32_t now)
         }
     }
     if (stopping) {
+        if (active.job == IDLE) memset(&working, 0, sizeof(working));
         working.ok = false;
         if (active.job != STOPPING) start_stop();
     }
@@ -1262,6 +1263,12 @@ void MotorBus_Poll(uint32_t now)
         start_stop();
     }
     if (active.job == STOPPING) {
+        if (tx_fault && draining && now - tx_start >= 200U) {
+            draining = false;
+            working.ok = false;
+            finish();
+            return;
+        }
         if (draining || now-last_tc < 3U) return;
         if (cursor == stop_count) {
             event(stop_count == AXIS_COUNT ? MOTOR_ALL_STOPPED : MOTOR_STOPPED,NULL);

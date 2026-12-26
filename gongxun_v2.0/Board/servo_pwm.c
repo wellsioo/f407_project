@@ -23,15 +23,19 @@ void Servo_Configure(PwmPort port, uint16_t low, uint16_t high)
 {
     if ((unsigned)port >= PWM_COUNT || low < SERVO_MIN_US || high > SERVO_MAX_US || low >= high)
         return;
+    Runtime_Lock();
     sockets[port].lower_us = low;
     sockets[port].upper_us = high;
+    Runtime_Unlock();
 }
 
 void Servo_LockAll(void)
 {
     unsigned i;
+    Runtime_Lock();
     for (i = 0; i < PWM_COUNT; ++i)
         sockets[i].lower_us = sockets[i].upper_us = 0;
+    Runtime_Unlock();
 }
 
 bool Servo_Busy(void) { return active != 0; }
@@ -51,6 +55,7 @@ uint8_t Servo_Readback(uint16_t us[PWM_COUNT])
 void Servo_Stop(void)
 {
     unsigned i;
+    Runtime_Lock();
     for (i = 0; i < PWM_COUNT; ++i) {
         if (active & (1U << i)) {
             const Socket *s = &sockets[i];
@@ -61,6 +66,7 @@ void Servo_Stop(void)
     }
     active = 0;
     timed = false;
+    Runtime_Unlock();
 }
 
 static void init_timer(TIM_TypeDef *t)

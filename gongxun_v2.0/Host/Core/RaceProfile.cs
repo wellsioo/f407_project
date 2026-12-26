@@ -98,6 +98,26 @@ namespace Gongxun.Host
         public bool Synced { get { return !Busy && Invalid.Count == 0 && BoardHash == Hash; } }
         public RaceField this[string key] { get { return Fields.Single(f => f.Key == key); } }
 
+        internal bool TryTrayLiftLimit(out int limit)
+        {
+            int sign = this["lift_sign"].Value;
+            int safe = this["safe_lift"].Value;
+            int configured = this["tray_depth"].Value;
+            int depth = configured;
+            limit = safe;
+            if (sign != -1 && sign != 1) return false;
+            if (depth == 0) {
+                depth = Enumerable.Range(1, 3)
+                    .Min(i => (safe - this["pose[" + i + "].lift"].Value) * sign);
+            }
+            int low = this["axis[1].min"].Value, high = this["axis[1].max"].Value;
+            limit = safe - Math.Max(0,depth) * sign;
+            if (configured != 0) return limit >= low && limit <= high;
+            // 旧档的默认车槽高度可能在本次示教范围之外，软限位仍约束有效边界。
+            limit = sign > 0 ? Math.Max(limit,low) : Math.Min(limit,high);
+            return true;
+        }
+
         public RaceProfile()
         {
             using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("race_fields.def"))
@@ -329,7 +349,8 @@ namespace Gongxun.Host
                     throw new InvalidDataException("档案字段有误  " + pair[0]);
                 f.Value = n;
             }
-            if (!foundHash || (keys.Count != 124 && keys.Count != 128 && keys.Count != 129 && keys.Count != Fields.Count) ||
+            if (!foundHash || (keys.Count != 124 && keys.Count != 128 && keys.Count != 129 && keys.Count != 133 &&
+                keys.Count != Fields.Count) ||
                 !keys.SetEquals(Fields.Take(keys.Count).Select(f => f.Key)) ||
                 other.HashPrefix(keys.Count) != expected || other.Measured.Except(Groups).Any())
                 throw new InvalidDataException("档案不完整或校验值不一致。当前参数保持不变。");

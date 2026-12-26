@@ -528,6 +528,36 @@ namespace Gongxun.Host
             arm.Receive(new Frame("FOLD state=done id=0 reason=-"),foldAt+160);
             Check(!arm.Moving && fold.IsEnabled && HasReadout(view,"主控已确认三轴到达收车姿态。"),
                 "fold completion did not restore controls");
+
+            var profile=new RaceProfile();
+            var sent=new List<string>();
+            ArmPage manual=null;
+            manual=new ArmPage(command=>{
+                if (command!="stop" && !manual.Begin(new Frame(command),100)) return false;
+                sent.Add(command);
+                return true;
+            },()=>true);
+            manual.BindTeaching(profile,new RaceSync(profile,_=>true,(message,error)=>{}));
+            manual.Begin(new Frame("arm 5 read"),90);
+            manual.Receive(new Frame("ARM id=5 state=read pos=0"+sample+"rel=5 a=NA b=NA"),95);
+            Child<CheckBox>(manual.View,box=>true).IsChecked=true;
+            var move=Child<Button>(manual.View,b=>(string)b.Content=="移到目标");
+            var target=Child<TextBox>(manual.View,b=>(string)b.Tag=="armTarget");
+            target.Text="+20";
+            Click(move);
+            Check(sent.Count==0 && manual.BeginProblem.Contains("示教范围"),"do not send absolute target without confirmed limits");
+            profile.BenchHash=profile.Hash;
+            target.Text="100000";
+            Click(move);
+            Check(sent.Count==0 && manual.BeginProblem.Contains("超出"),"preview rejects absolute target outside confirmed limits");
+            target.Text="+20";
+            Click(move);
+            Check(sent.Single()=="arm 5 target +20 10" && manual.Moving,"accepted absolute target keeps motion state");
+            manual.Receive(new Frame("ERR ARM id=5 reason=low_lift rel=5 lo=-6400 hi=6400 target=20 refused=1"),120);
+            Check(sent.Count==1 && move.IsEnabled,"preflight refusal should allow retry without stop or unlocking again");
+            Check(!manual.Moving && Child<TextBlock>(manual.View,
+                block=>block.Text.Contains("当前位置 5   ·   目标 20   ·   本次范围 -6400 到 6400（脉冲）"))!=null,
+                "rejected absolute target keeps reported details");
         }
 
         private static void TestRaceUi(Desk d, LinkTests.Fake fake)
@@ -707,14 +737,23 @@ namespace Gongxun.Host
             profile["pose[5].rotate"].Value=5014;
             profile["pose[5].lift"].Value=-11300;
             profile["pose[5].reach"].Value=1140;
+            profile["tray_depth"].Value=1200;
             profile.BenchHash=profile.Hash;
             var requests=new List<string>();
             var page=new ProcessDropPage(s=>{requests.Add(s);return true;},()=>true,profile);
             var begin=Child<Button>(page.View,b=>(string)b.Content=="核对起始姿态");
             var view=Child<Button>(page.View,b=>(string)b.Content=="1 空爪到环上方");
             var align=Child<Button>(page.View,b=>(string)b.Content=="2 看环纠偏");
-            Check(!begin.IsEnabled && !view.IsEnabled,"before fold confirmation");
+            var continueAll=Child<Button>(page.View,b=>(string)b.Content=="连续执行剩余步骤");
+            var confirmAll=Child<CheckBox>(page.View,b=>((string)b.Content).Contains("可连续执行"));
+            Check(!begin.IsEnabled && !view.IsEnabled && !continueAll.IsEnabled,"before fold confirmation");
             Child<CheckBox>(page.View,b=>true).IsChecked=true;
+            var trayHeight=Child<TextBox>(page.View,b=>(string)b.Tag=="dropPose01");
+            trayHeight.Text="-11300";
+            Click(begin);
+            Check(requests.Count==0 && Child<TextBlock>(page.View,
+                block=>block.Text.Contains("超过下降极限 10100 脉冲"))!=null,"temporary target cannot lower tray protection");
+            trayHeight.Text="-1000";
             Click(begin);
             Check(requests.Single()=="drop begin "+profile.Hash+" 1 2 1 10 50 -1000 3662 5014 -11300 1140",
                 "slot 1 to ring 2 and both calibrated poses");
@@ -730,7 +769,19 @@ namespace Gongxun.Host
             Check(Child<TextBlock>(page.View,b=>b.Text.Contains("5轴 5014 / 5013"))!=null,"target and encoder feedback");
             page.Tick(50);
             Check(requests.Contains("drop beat 91") && !requests.Contains("drop step 91 2"),"heartbeat cannot advance");
+            Check(!continueAll.IsEnabled,"explicit confirmation required");
+            confirmAll.IsChecked=true;
+            Click(continueAll);
+            Check(!align.IsEnabled && requests.Last()=="drop step 91 2","single auto start request");
+            page.Receive(new Frame("DROP state=ready id=91 step=1 next=2"),55);
+            page.Tick(60);
+            Check(!requests.Contains("drop step 91 3"),"auto waits for matched ready");
+            page.Receive(new Frame("DROP state=ready id=91 step=2 next=3"),65);
+            page.Tick(70);
+            Check(requests.Last()=="drop step 91 3","explicitly confirmed auto continues after readiness");
             page.Stop();
+            page.Receive(new Frame("DROP state=ready id=91 step=3 next=4"),75);
+            page.Tick(80);
             Check(requests.Last()=="drop stop" && !align.IsEnabled,"explicit stop");
             d.ShowPage(14);
             Check(!d.Send("drop step 91 2"),"block raw movement entry");
