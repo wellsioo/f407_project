@@ -17,7 +17,7 @@ static struct {
     ProcessTestSetup setup;
     Action actions[12];
     RaceOrder watch;
-    Alignment align, verify;
+    Alignment align, verify, recheck;
     unsigned count, index, step, next, verified_axes;
     uint32_t id, kept, started, vision_at, next_frame;
     int32_t target[ARM_AXES], actual[ARM_AXES];
@@ -80,8 +80,12 @@ static bool valid_pose(const RaceConfig *c, ToolPose p)
 
 static Action watch_target(ActionType type)
 {
-    Action a = {.type=type,.where={PROCESS,test.setup.station}};
-    if (type == VERIFY_DROP) a.color = test.setup.color;
+    const TransferTest mode=test.setup.kind;
+    bool returning=mode==TEST_RAW || mode==TEST_RETURN;
+    Place site=mode==TEST_RAW ? RAW : mode==TEST_STORE ? STORAGE : mode==TEST_STACK ? STACK : PROCESS;
+    Action a = {.type=type,.where={site,site==RAW ? 1 : test.setup.station}};
+    if (type==VERIFY_DROP && returning) a.where=(Location){ONBOARD,test.setup.slot};
+    if (type!=AIM || returning || mode==TEST_STACK) a.color = test.setup.color;
     return a;
 }
 
@@ -111,6 +115,44 @@ static void over_ring(bool corrected)
     motor(ARM_REACH,test.setup.ring.reach+(corrected ? test.align.reach : 0));
 }
 
+/* 从场上往车槽搬运。人工在第 2 步看完可停留任意时长，
+ * 第 3 步必须重新确认目标仍在，不能凭上次看到的物料下爪。 */
+static void pickup_step(unsigned step)
+{
+    const RaceConfig *c=&test.cfg;
+    switch (step) {
+    case STAGE_VIEW:
+        servo(CLAW,c->open_us);
+        over_ring(false);
+        break;
+    case STAGE_ALIGN:
+        add(watch_target(AIM));
+        break;
+    case STAGE_PICK:
+        add(watch_target(CHECK_SLOT));
+        motor(ARM_LIFT,test.setup.ring.lift);
+        servo(CLAW,c->closed_us);
+        motor(ARM_LIFT,c->safe_lift);
+        motor(ARM_REACH,c->folded_reach);
+        break;
+    case STAGE_RETURN:
+        servo(TRAY,c->tray_us[test.setup.slot-1]);
+        motor(ARM_ROTATE,test.setup.tray.rotate);
+        motor(ARM_REACH,test.setup.tray.reach);
+        break;
+    case STAGE_DROP:
+        motor(ARM_LIFT,test.setup.tray.lift);
+        servo(CLAW,c->open_us);
+        motor(ARM_LIFT,c->safe_lift);
+        break;
+    case STAGE_VERIFY:
+        add(watch_target(VERIFY_DROP));
+        motor(ARM_REACH,c->folded_reach);
+        motor(ARM_ROTATE,c->folded_rotate);
+        break;
+    }
+}
+
 static void build_step(unsigned step)
 {
     const RaceConfig *c = &test.cfg;
@@ -118,6 +160,10 @@ static void build_step(unsigned step)
         /* 每个按钮都可能隔很久才按下，重新读取三轴确认姿态仍在上一步位置。 */
         for (unsigned i=0;i<ARM_AXES;++i)
             axis(READ_AXIS,(ArmAxis)i,test.actual[i]);
+        if (test.setup.kind==TEST_RAW || test.setup.kind==TEST_RETURN) {
+            pickup_step(step);
+            return;
+        }
     }
     switch (step) {
     case 0:
@@ -130,13 +176,18 @@ static void build_step(unsigned step)
         over_ring(false);
         break;
     case STAGE_ALIGN:
-        add(watch_target(AIM));
+        if (test.setup.kind!=TEST_FIXED) add(watch_target(AIM));
         break;
     case STAGE_PICK:
         motor(ARM_REACH,c->folded_reach);
         servo(TRAY,c->tray_us[test.setup.slot-1]);
         motor(ARM_ROTATE,test.setup.tray.rotate);
         motor(ARM_REACH,test.setup.tray.reach);
+        if (test.setup.kind!=TEST_FIXED) {
+            Action source=watch_target(CHECK_SLOT);
+            source.where=(Location){ONBOARD,test.setup.slot};
+            add(source);
+        }
         motor(ARM_LIFT,test.setup.tray.lift);
         servo(CLAW,c->closed_us);
         motor(ARM_LIFT,c->safe_lift);
@@ -151,7 +202,7 @@ static void build_step(unsigned step)
         motor(ARM_LIFT,c->safe_lift);
         break;
     case STAGE_VERIFY:
-        add(watch_target(VERIFY_DROP));
+        if (test.setup.kind!=TEST_FIXED) add(watch_target(VERIFY_DROP));
         motor(ARM_REACH,c->folded_reach);
         motor(ARM_ROTATE,c->folded_rotate);
         break;
@@ -177,7 +228,9 @@ const char *ProcessTest_Begin(const RaceConfig *cfg, const ProcessTestSetup *set
 {
     const char *error;
     if (test.active || !MotorBus_Idle() || Servo_TimedBusy()) return "busy";
-    if (setup->slot<1 || setup->slot>3 || setup->station<1 || setup->station>3 ||
+    if (!Servo_RadarClear((uint16_t)cfg->scan_in_us,(uint32_t)cfg->servo[SCANNER].wait_ms))
+        return "radar_extended";
+    if ((unsigned)setup->kind>TEST_STACK || setup->slot<1 || setup->slot>3 || setup->station<1 || setup->station>3 ||
         setup->color<1 || setup->color>6 || setup->rpm<ARM_MIN_RPM || setup->rpm>ARM_MAX_RPM)
         return "args";
     error = RaceConfig_CheckBench(cfg);
@@ -191,7 +244,7 @@ const char *ProcessTest_Begin(const RaceConfig *cfg, const ProcessTestSetup *set
         cfg->closed_us < claw->low || cfg->closed_us > claw->high ||
         cfg->open_us == cfg->closed_us) return "claw";
     if (us < tray->low || us > tray->high) return "tray";
-    if (cfg->rotate_x100 * cfg->reach_y100 == cfg->rotate_y100 * cfg->reach_x100)
+    if (setup->kind!=TEST_FIXED && cfg->rotate_x100 * cfg->reach_y100 == cfg->rotate_y100 * cfg->reach_x100)
         return "camera_matrix";
     if ((setup->tray.lift - RaceConfig_TrayFloor(cfg)) * cfg->lift_sign < 0 ||
         (setup->tray.lift - RaceConfig_LiftFloor(cfg,setup->tray.rotate,setup->tray.reach)) * cfg->lift_sign < 0 ||
@@ -202,7 +255,8 @@ const char *ProcessTest_Begin(const RaceConfig *cfg, const ProcessTestSetup *set
     test.cfg = *cfg;
     test.setup = *setup;
     /* 视觉换算以临时环位为基准，防碰撞只读 limits。 */
-    test.cfg.pose[PROCESS_1+setup->station-1] = setup->ring;
+    Action target=watch_target(AIM);
+    test.cfg.pose[Recipe_Pose(target.where)] = setup->ring;
     if (++session_id == 0) ++session_id;
     test.id = session_id;
     if (!start_step(0,now)) return "busy";
@@ -284,15 +338,20 @@ static const char *check_arm(const MotorOutcome *out, const Action *a)
 
 static void begin_vision(const Action *a, uint32_t now)
 {
+    if (a->type==CHECK_SLOT) {
+        test.recheck.seen=test.align.seen;
+        test.recheck.last_frame=test.align.last_frame;
+    }
     if (!test.pi_open) {
         test.pi_open = PiLink_Open((uint32_t)test.cfg.pi_baud,now);
         if (!test.pi_open) { end("fault","pi_uart"); return; }
     }
     test.waiting = WAIT_VISION;
     test.vision_requested = false;
-    test.vision_at = test.next_frame = now;
+    if (!test.align.retries || a->type!=AIM) test.vision_at=now;
+    test.next_frame=now;
     test.watch.action = *a;
-    test.phase = a->type == AIM ? "align" : "verify";
+    test.phase = a->type == AIM ? "align" : a->type==CHECK_SLOT ? "recheck" : "verify";
     ProcessTest_Report();
 }
 
@@ -300,8 +359,9 @@ static bool poll_vision(uint32_t now)
 {
     RaceReply reply;
     const Action a = test.watch.action;
-    Alignment *align = a.type == AIM ? &test.align : &test.verify;
-    if (now-test.vision_at >= (uint32_t)test.cfg.vision_ms) {
+    Alignment *align = a.type==AIM ? &test.align : a.type==CHECK_SLOT ? &test.recheck : &test.verify;
+    uint32_t limit=(uint32_t)(a.where.place==RAW && a.type==AIM ? test.cfg.seek_ms : test.cfg.vision_ms);
+    if (now-test.vision_at >= limit) {
         end("fault","vision_timeout");
         return false;
     }
@@ -317,12 +377,14 @@ static bool poll_vision(uint32_t now)
     FrameCheck check = VisionGate_Check(align,&test.cfg,&a,&reply.image);
     ImageDecision decision = VisionGate_Update(align,&test.cfg,&a,&reply.image,check,false);
     Console_Print("DROPVISION step=%u ring=%u got=%u color=%u dx=%d dy=%d "
-                  "confidence=%u good=%u need=%ld check=%s rot=%ld reach=%ld\r\n",
-                  test.step,test.setup.station,reply.image.slot,reply.image.color,
+                  "confidence=%u good=%u need=%ld check=%s rot=%ld reach=%ld frame=%lu age=%lu id=%lu place=%s\r\n",
+                  test.step,a.where.slot,reply.image.slot,reply.image.color,
                   reply.image.dx,reply.image.dy,reply.image.confidence,
                   decision==IMAGE_READY ? (unsigned)test.cfg.stable_frames : align->consecutive,
                   (long)test.cfg.stable_frames,VisionGate_Name(check),
-                  (long)test.align.rotate,(long)test.align.reach);
+                  (long)test.align.rotate,(long)test.align.reach,
+                  (unsigned long)reply.image.frame,(unsigned long)reply.image.age_ms,
+                  (unsigned long)test.id,Match_PlaceName(a.where.place));
     if (decision == IMAGE_UNSAFE) { end("fault","vision_limit"); return false; }
     if (decision == IMAGE_READY) {
         if (a.type == AIM && (test.setup.ring.lift - RaceConfig_LiftFloor(&test.limits,
@@ -332,6 +394,11 @@ static bool poll_vision(uint32_t now)
             return false;
         }
         PiLink_Cancel();
+        /* 下探前在本轮采样内完成确认，不允许用过期的稳定判定重新入队。 */
+        if (a.type==CHECK_SLOT && reply.image.age_ms>=(uint32_t)test.cfg.age_ms) {
+            end("fault","vision_timeout");
+            return false;
+        }
         return true;
     }
     if (decision != IMAGE_CORRECT) return false;
@@ -352,8 +419,8 @@ void ProcessTest_Poll(uint32_t now)
     MotorOutcome out;
     if (!test.active) return;
     if (now-test.kept>=1000U) { end("fault","lease"); return; }
-    if (!test.working) return;
     if (test.pi_open) PiLink_Poll(now);
+    if (!test.working) return;
     if (test.waiting == WAIT_WHEELS) {
         if (!MotorBus_Result(&out)) return;
         if (!out.ok) { end("fault","wheel_not_stopped"); return; }

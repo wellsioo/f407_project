@@ -32,7 +32,7 @@ static unsigned raw_windows;
 static unsigned fold_moves[ARM_AXES + 1U], fold_move_count;
 static bool watch_fold_order;
 static bool watch_chassis_only;
-static bool watch_process_only, process_vision_offset;
+static bool watch_process_only, process_vision_offset, wrong_recheck;
 
 static void virtual_motor(void)
 {
@@ -214,8 +214,10 @@ static void virtual_pi(void)
             }
             delay = 34;
             int dx=0;
+            if (wrong_recheck && !strcmp(kind,"slot")) color=2;
             if (watch_process_only) {
-                assert(!strcmp(where,"process") && slot==2);
+                assert((!strcmp(where,"process") && slot==2) ||
+                       (!strcmp(where,"tray") && slot==1 && !strcmp(kind,"slot") && color==1));
                 if (process_vision_offset && !strcmp(kind,"aim")) {
                     dx=8;
                     process_vision_offset=false;
@@ -721,9 +723,25 @@ static void check_offline_chassis(void)
     idle_for(150);
     command("race status\n","error=radar_pwm");
     command("cfg hold 1 1850\n","state=hold");
+    ArmTeaching folded[ARM_AXES]={{0}};
+    for (i=0;i<ARM_AXES;++i) {
+        folded[i].valid=1;
+        folded[i].options=6;
+        arm_target[5+i]=encoder[5+i]=0;
+    }
+    folded[2].last=65536;
+    assert(MotorBus_References(folded));
+    watch_chassis_only=false;
+    arm_target[7]=encoder[7]=65536;
+    command(cmd,"");
+    for(i=0;i<500;++i) { vehicle_tick(); assert(TIM3->CCR1==1850 && !wheel_rpm[1]); }
+    command("race status\n","error=not_folded");
+    arm_target[7]=encoder[7]=folded[2].last=0;
+    assert(MotorBus_References(folded));
     command(cmd,"");
     unsigned before_map=motor_moves;
     for (i=0;i<5100;++i) { vehicle_tick(); assert(motor_moves==before_map && TIM3->CCR1==1850); }
+    watch_chassis_only=true;
     command("race status\n","survey=review posts=1");
     assert(strstr((char *)bytes,"ready=0") && strstr((char *)bytes,"p=4B04B0"));
     ticket=strtoul(strstr((char *)bytes,"ticket=")+7,NULL,10);
@@ -747,6 +765,7 @@ static void check_offline_chassis(void)
     assert(strstr((char *)bytes,"p=4B04B0") && MotorBus_Idle());
     command("pwm off\n","");
     watch_chassis_only=false;
+    assert(MotorBus_References(NULL));
     puts("PASS surveyed circuit: fresh map, stow ticket, pose control, left docking, return");
     puts("PASS offline chassis: both zones, three positioning modes, no round deadline, advance, stop and lost link");
     puts("PASS live coordinates: encoder and IMU while strafing in segment and full-course tests");
@@ -875,6 +894,12 @@ static void check_vehicle_faults(unsigned long hash)
     command(late,"reason=host_not_ready");
     command("pwm off\n","PWM off");
 
+    /* 雷达展开时失联。释放 PWM 不等于雷达收回，下一次测试先恢复安全姿态。 */
+    assert(!Servo_RadarClear(1100,350));
+    command("cfg hold 1 1100\n","state=hold");
+    for (i=0;i<500;++i) vehicle_tick();
+    command("pwm off\n","PWM off");
+
     /* 单件测试。5 号轴刚开始回转时从上位机停止，先停该轴，再停止其他六轴。 */
     sprintf(cmd, "race trial 1 156+123+516+231 %lu\n", hash);
     command(cmd, "");
@@ -928,6 +953,13 @@ static void check_v2_modes(RaceConfig c)
     arm_result("state=zero");
     command("pwm off\n", "PWM off");
     assert(!Servo_Busy());
+
+    assert(!Servo_RadarClear(1100,300));
+    command("cfg hold 1 1100\n", "state=hold");
+    assert(!Servo_RadarClear(1100,300));
+    for (i=0;i<1000;++i) vehicle_tick();
+    command("pwm off\n","PWM off");
+    assert(Servo_RadarClear(1100,300));
 
     /* 2) 无视觉单件盲测：无 Pi、无 IMU、无屏幕也可从上位机启动 跑完一次抓放配合。 */
     for (i = 5; i <= 7; ++i) {
@@ -1230,6 +1262,41 @@ static void check_process_drop(uint32_t hash)
     command("pwm off\n","");
     assert(!Servo_Busy());
     watch_process_only=false;
+    const char *modes[]={"fixed","back","store","stack","pick","pick"};
+    for (unsigned trial=0;trial<6;++trial) {
+        wrong_recheck=trial==5;
+        unsigned before_frame=frame_number;
+        sprintf(cmd,"drop %s %lu 1 2 1 10 50 -1000 3662 5014 -11300 1140\n",
+                modes[trial],(unsigned long)RaceConfig_Hash(&c));
+        command(cmd,"DROP state=working");
+        id=strtoul(strstr((char *)bytes,"id=")+3,NULL,10);
+        sprintf(beat,"drop beat %lu\n",id);
+        for (unsigned step=0;step<=(wrong_recheck?3U:6U);++step) {
+            unsigned before=motor_moves;
+            double lift_before=encoder[6];
+            if (step) {
+                sprintf(cmd,"drop step %lu %u\n",id,step);
+                command(cmd,"DROP state=working");
+            }
+            const char *expected=wrong_recheck && step==3 ? "reason=vision_timeout" :
+                                 step==6 ? "DROP state=done" : "DROP state=ready";
+            for (unsigned i=0;i<16000 && !strstr((char *)bytes,expected);++i) {
+                if (!(i%80)) inject(PORT_DEBUG,beat,strlen(beat));
+                vehicle_tick();
+            }
+            if (!strstr((char *)bytes,expected)) fprintf(stderr,"%s step=%u %s",modes[trial],step,bytes);
+            assert(strstr((char *)bytes,expected));
+            if (wrong_recheck && step==3) assert(before==motor_moves && encoder[6]==lift_before && fabs(lift_before)<65536.0/3200);
+            for (unsigned i=1;i<=4;++i) assert(!wheel_rpm[i]);
+        }
+        if (!trial) assert(before_frame==frame_number);
+        assert(!ProcessTest_Active());
+        command("pwm off\n","");
+    }
+    wrong_recheck=false;
+    /* 错色停在观察位，不会自动收车。下组测试前模拟人工复位。 */
+    assert(encoder[5]>100000);
+    for (unsigned i=5;i<=7;++i) arm_target[i]=encoder[i]=0;
     assert(MotorBus_References(NULL));
     command("cfg begin\n","state=begin");
     for (unsigned i = 0; i < race_field_count; ++i) {
@@ -1273,6 +1340,7 @@ static void check_automatic(void)
     sprintf(cmd,"cfg bench %lu\n",(unsigned long)RaceConfig_Hash(&c));
     command(cmd,"state=bench");
     command("cfg info\n","teach=1");
+    check_observation(RaceConfig_Hash(&c));
     sprintf(cmd,"cfg save %lu 0 0\n",(unsigned long)RaceConfig_Hash(&c));
     command(cmd,"ERR PARAM");
     sprintf(cmd,"race ready %lu\n",(unsigned long)RaceConfig_Hash(&c));
@@ -1293,6 +1361,9 @@ static void check_automatic(void)
     command("", "");
     assert(!Servo_Busy());
 
+    command("cfg hold 1 1100\n","state=hold");
+    for(i=0;i<500;++i) { vehicle_tick(); assert(TIM3->CCR1==1100); }
+    command("pwm off\n","PWM off");
     check_fold(hash);
     check_observation(hash);
     check_process_drop(hash);

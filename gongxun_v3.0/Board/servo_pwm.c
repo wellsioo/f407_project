@@ -17,7 +17,15 @@ static Socket sockets[PWM_COUNT] = {
 static uint8_t active;
 static uint16_t last_us[PWM_COUNT];
 static bool timed;
-static uint32_t started;
+static uint32_t started, radar_since, radar_duration;
+bool Servo_RadarClear(uint16_t width, uint32_t wait_ms)
+{
+    Runtime_Lock();
+    uint32_t elapsed=(active & (1U<<PWM_RADAR)) ? Board_Millis()-radar_since : radar_duration;
+    bool ok=!last_us[PWM_RADAR] || (last_us[PWM_RADAR]==width && elapsed>=wait_ms);
+    Runtime_Unlock();
+    return ok;
+}
 
 void Servo_Configure(PwmPort port, uint16_t low, uint16_t high)
 {
@@ -64,6 +72,7 @@ void Servo_Stop(void)
             GPIOB->MODER &= ~(3U << (2U * s->pin));
         }
     }
+    if (active & (1U<<PWM_RADAR)) radar_duration=Board_Millis()-radar_since;
     active = 0;
     timed = false;
     Runtime_Unlock();
@@ -106,6 +115,7 @@ bool Servo_Hold(PwmPort port, uint16_t us)
     t->CCER |= s->channel == 1 ? TIM_CCER_CC1E : TIM_CCER_CC2E;
     t->CR1 = TIM_CR1_CEN;
     Runtime_Lock();
+    if (port==PWM_RADAR) radar_since=Board_Millis();
     last_us[port] = us;
     active |= (uint8_t)(1U << port);
     Runtime_Unlock();

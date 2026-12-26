@@ -31,6 +31,8 @@ static Race race;
 static struct {
     ObstacleMap map;
     uint32_t since, started;
+    unsigned axis;
+    bool reading;
     bool requested, mapped, allow_stow, stow, retracting;
 } survey;
 
@@ -164,11 +166,14 @@ static bool reserve(const RaceConfig *c, RunMode mode, unsigned number, const ch
 {
     TaskCode plan;
     bool has_code = mode != RUN_AUTO && mode != RUN_CHASSIS;
-    const char *error = mode == RUN_CHASSIS ? RaceConfig_CheckRoute(c) : RaceConfig_Check(c);
+    const char *error = mode == RUN_CHASSIS ? RaceConfig_CheckRoute(c) :
+                        observes(mode) ? RaceConfig_CheckBench(c) : RaceConfig_Check(c);
     if (RaceApp_Locked() || !MotorBus_Idle() || Servo_TimedBusy() ||
         Screen_State() == SCREEN_WAIT || error)
         return false;
     if (mode != RUN_DRY && !moves_hardware(mode) && !observes(mode)) return false;
+    if ((mode==RUN_TRIAL || mode==RUN_BLIND || (mode==RUN_CHASSIS && !(test && test->survey))) &&
+        !Servo_RadarClear((uint16_t)c->scan_in_us,(uint32_t)c->servo[SCANNER].wait_ms)) return false;
     if (has_code && !TaskCode_Parse(code, &plan)) return false;
     if ((mode == RUN_DRY && number > FROZEN_CAMERA) ||
         ((mode == RUN_TRIAL || mode == RUN_BLIND || observes(mode)) && (!number || number > 24))) return false;
@@ -392,6 +397,27 @@ static const char *survey_poll(uint32_t now, bool *ready)
     *ready=false;
     if (now-survey.started>=90000U) return "map_expired";
     if (!radar_output(survey.retracting ? c->scan_in_us : c->scan_out_us)) return "radar_pwm";
+    /* 只读回三轴，不会为了试跑强制归零或驱动机械臂。 */
+    if (survey.axis<ARM_AXES) {
+        if (now-survey.started>=3000U) return "axis_offline";
+        unsigned i=survey.axis;
+        if (!survey.reading) {
+            ArmRequest read={.action=ARM_READ,.id=(uint8_t)(i+5)};
+            survey.reading=MotorBus_Arm(&read,now);
+        } else {
+            MotorOutcome out;
+            if (!MotorBus_Result(&out)) return NULL;
+            survey.reading=false;
+            int32_t goal=i==ARM_ROTATE ? c->folded_rotate : i==ARM_LIFT ? c->safe_lift : c->folded_reach;
+            if (out.reason!=MOTOR_ARM || out.arm.id!=i+5 || !out.ok) return "axis_offline";
+            if (!(out.arm.valid&1U)) return "need_zero";
+            if (out.arm.sample.rpm || Arm_Health(&out.arm.sample)!=ARM_OK ||
+                out.arm.sample.ppr!=(uint32_t)c->axis[i].ppr ||
+                fabs((double)out.arm.relative-goal)>c->start_tolerance) return "not_folded";
+            ++survey.axis;
+        }
+        return NULL;
+    }
     if (!survey.requested) {
         if (now-survey.started>3500U+(unsigned)s->wait_ms) return "pi_lost";
         if (!PiLink_Alive(now) || now-survey.started<(unsigned)s->wait_ms) return NULL;
@@ -411,6 +437,8 @@ static const char *survey_poll(uint32_t now, bool *ready)
         survey.map=reply.map;
         if (!Race_BeginChassis(&race,c,now)) return race.error;
         race.map=survey.map;
+        race.test_step_mm=leg_limit(c,request.test.rpm,request.test.source.mode==LOC_IMU);
+        if (race.test_step_mm<25U) return "trial";
         return NULL;
     }
     if (!survey.mapped) {
@@ -459,6 +487,7 @@ static void wait_chassis_command(uint32_t now)
         PiLink_Poll(now);
         const char *error=survey_poll(now,&retracted);
         if (error) {
+            if (survey.reading) MotorBus_Abort();
             snprintf(line,sizeof(line),"RACE mode=chassis state=fault stage=survey error=%s survey=failed",error);
             publish(line,now,NULL);
             release_request();
@@ -488,7 +517,7 @@ static void wait_chassis_command(uint32_t now)
         if (phase) {
             char field[RACE_LINE_SIZE];
             size_t n=strlen(line);
-            snprintf(line+n,sizeof(line)-n," survey=%s posts=%u",phase,(unsigned)survey.map.count);
+            snprintf(line+n,sizeof(line)-n," survey=%s posts=%u maprun=%lu",phase,(unsigned)survey.map.count,(unsigned long)survey.started);
             if (survey.mapped) {
                 race.state=RACE_IDLE;
                 RaceStatus_Field(field,&race,"chassis",race.position,0,false,now);
@@ -601,6 +630,8 @@ void RaceApp_Poll(uint32_t now)
         standby = request.from_power ? 3U : 0U;
         reported_at = now - 300U;
         if (request.test.survey) {
+            survey.axis=0;
+            survey.reading=false;
             survey.started=now;
             survey.requested=survey.mapped=survey.retracting=false;
             survey.map.count=0;

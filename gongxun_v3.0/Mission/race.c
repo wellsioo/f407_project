@@ -110,8 +110,12 @@ bool Race_BeginBlind(Race *r, const RaceConfig *c, uint32_t now,
 bool Race_BeginObservation(Race *r, const RaceConfig *c, uint32_t now,
                            unsigned transfer, const char *code, LookAt view)
 {
-    if (!Race_Begin(r, c, now, transfer, code)) return false;
-    if (!transfer || (unsigned)view > LOOK_DROP || !Match_Transfer(&r->match, &r->transfer)) {
+    /* 只读观察没有轴动作，可在其他点位尚未示教时校相机。 */
+    begin(r,c,now);
+    const char *error=RaceConfig_CheckBench(c);
+    if (error) { Race_Fail(r,error); return false; }
+    if (!transfer || (unsigned)view > LOOK_DROP || !Match_Trial(&r->match,code,transfer) ||
+        !Match_Transfer(&r->match, &r->transfer)) {
         Race_Fail(r, "trial");
         return false;
     }

@@ -348,7 +348,7 @@ static bool observe_target(unsigned argc, char **argv)
 {
     uint32_t item;
     RunMode mode;
-    if (argc != 5 || !applied || editing || screen_test ||
+    if (argc != 5 || (!applied && !teaching) || editing || screen_test ||
         !Console_Number(argv[1], 24, &item) || !item || !hash_matches(&current, argv[4]))
         return false;
     if (!strcmp(argv[2], "src")) mode = RUN_LOOK_SOURCE;
@@ -424,7 +424,15 @@ static const char *process_command(unsigned n, char **v, uint32_t now)
     if (n==4 && !strcmp(v[1],"step") && Console_Number(v[2],UINT32_MAX,&id) &&
         Console_Number(v[3],6,&step))
         return ProcessTest_Step(id,step,now) ? NULL : "sequence";
-    if (n!=13 || strcmp(v[1],"begin") ||
+    if (n!=13) return "args";
+    if (!strcmp(v[1],"begin")) setup.kind=TEST_PROCESS;
+    else if (!strcmp(v[1],"fixed")) setup.kind=TEST_FIXED;
+    else if (!strcmp(v[1],"pick")) setup.kind=TEST_RAW;
+    else if (!strcmp(v[1],"back")) setup.kind=TEST_RETURN;
+    else if (!strcmp(v[1],"store")) setup.kind=TEST_STORE;
+    else if (!strcmp(v[1],"stack")) setup.kind=TEST_STACK;
+    else return "args";
+    if (
         !Console_Number(v[3],3,&slot) || !Console_Number(v[4],3,&station) ||
         !Console_Number(v[5],6,&color) || !Console_Number(v[6],ARM_MAX_RPM,&rpm) ||
         !signed_number(v[7],&setup.tray.rotate) || !signed_number(v[8],&setup.tray.lift) ||

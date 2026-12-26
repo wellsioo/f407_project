@@ -3,7 +3,12 @@
 #include "race_config.h"
 #include "arm.h"
 
+typedef enum {
+    TEST_PROCESS, TEST_FIXED, TEST_RAW, TEST_RETURN, TEST_STORE, TEST_STACK
+} TransferTest;
+
 typedef struct {
+    TransferTest kind;
     ToolPose tray, ring;
     uint8_t slot, station, color;
     uint16_t rpm;

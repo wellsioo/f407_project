@@ -179,7 +179,7 @@ static bool prepare_grid(const RaceConfig *cfg, const ObstacleMap *map)
     for (n = 0; n < map->count; ++n) {
         FieldPoint p = map->post[n];
         if (p.x < 0 || p.x > 2400 || p.y < 0 || p.y > 2400) return false;
-        block(p.x-25, p.y-25, p.x+25, p.y+25, pad);
+        block(p.x-25, p.y-25, p.x+25, p.y+25, pad+cfg->arrival_mm);
     }
     return true;
 }
