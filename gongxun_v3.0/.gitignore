@@ -1,0 +1,27 @@
+/Build/
+/MDK-ARM/Objects/
+/MDK-ARM/Listings/
+/MDK-ARM/DebugConfig/
+/MDK-ARM/RTE/
+*.uvguix.*
+*.scvd
+*.bak
+*.log
+*.exe
+*.o
+*.obj
+__pycache__/
+
+# Host/build.ps1 compiles these sources, including the time model for TURN_TO.
+!/Tools/
+/Tools/*
+!/Tools/race_replay.c
+!/Tools/race_time.c
+!/Tools/race_time.h
+
+# Track reproducible build and regression entry points only.
+!/Tools/build.ps1
+!/Tools/test.ps1
+!/Tools/test_fp.ps1
+!/Tools/test_pi.ps1
+!/Tools/compare_gx407.ps1

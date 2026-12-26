@@ -1,0 +1,312 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="工创搬运  ·  F407 联调台  ·  v2.0" Width="1220" Height="794" MinWidth="960" MinHeight="594"
+        Background="#0E131B" Foreground="#EAF0F7" FontFamily="Microsoft YaHei UI" FontSize="13"
+        WindowStartupLocation="CenterScreen" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+  <Window.Icon>
+    <DrawingImage>
+      <DrawingImage.Drawing>
+        <DrawingGroup>
+          <GeometryDrawing Brush="#50E1BF" Geometry="M 1,9 L 16,1 L 31,9 L 16,17 Z"/>
+          <GeometryDrawing Brush="#1E907F" Geometry="M 1,12 L 15,19.5 V 35 L 1,27 Z"/>
+          <GeometryDrawing Brush="#40C6AD" Geometry="M 18,19.5 L 31,12 V 27 L 18,35 Z"/>
+        </DrawingGroup>
+      </DrawingImage.Drawing>
+    </DrawingImage>
+  </Window.Icon>
+  <Window.Resources>
+    <SolidColorBrush x:Key="Muted" Color="#93A5BA"/>
+    <SolidColorBrush x:Key="Edge" Color="#2A3646"/>
+    <SolidColorBrush x:Key="Mint" Color="#53E0C0"/>
+    <Style TargetType="TextBlock">
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    </Style>
+    <Style TargetType="Button">
+      <Setter Property="MinHeight" Value="32"/>
+      <Setter Property="Padding" Value="13,5"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Foreground" Value="#DDE8F4"/>
+      <Setter Property="Background" Value="#202B3A"/>
+      <Setter Property="BorderBrush" Value="#324055"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+              BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}">
+              <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="BorderBrush" Value="#55CEBF"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Chrome" Property="BorderBrush" Value="#7AEBDE"/></Trigger>
+              <Trigger Property="IsPressed" Value="True"><Setter TargetName="Chrome" Property="Opacity" Value="0.70"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Chrome" Property="Opacity" Value="0.48"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Background" Value="#52DFC0"/>
+      <Setter Property="BorderBrush" Value="#52DFC0"/>
+      <Setter Property="Foreground" Value="#082B25"/>
+      <Setter Property="FontWeight" Value="Bold"/>
+    </Style>
+    <Style x:Key="Ghost" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Foreground" Value="#B3C3D6"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="Padding" Value="9,4"/>
+    </Style>
+    <Style TargetType="TextBox">
+      <Setter Property="Padding" Value="10,4"/>
+      <Setter Property="Background" Value="#0C131E"/>
+      <Setter Property="Foreground" Value="#E2ECF7"/>
+      <Setter Property="CaretBrush" Value="#58E4C9"/>
+      <Setter Property="BorderBrush" Value="#324055"/>
+      <Setter Property="MinHeight" Value="32"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TextBox">
+            <Border x:Name="Edge" BorderThickness="1" CornerRadius="6" BorderBrush="{TemplateBinding BorderBrush}" Background="{TemplateBinding Background}">
+              <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Edge" Property="BorderBrush" Value="#4BD7B9"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Edge" Property="Opacity" Value="0.50"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="ComboBoxItem">
+      <Setter Property="Foreground" Value="#E6EFF9"/>
+      <Setter Property="Padding" Value="10,6"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ComboBoxItem">
+            <Border x:Name="Bg" Background="Transparent" Padding="{TemplateBinding Padding}"><ContentPresenter/></Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Bg" Property="Background" Value="#27534F"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="ComboBox">
+      <Setter Property="Foreground" Value="#E2ECF7"/>
+      <Setter Property="MinHeight" Value="33"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ComboBox">
+            <Grid>
+              <ToggleButton Focusable="False" ClickMode="Press" IsChecked="{Binding IsDropDownOpen,Mode=TwoWay,RelativeSource={RelativeSource TemplatedParent}}">
+                <ToggleButton.Template>
+                  <ControlTemplate TargetType="ToggleButton">
+                    <Border x:Name="Outline" CornerRadius="6" BorderThickness="1" BorderBrush="#324055" Background="#101823">
+                      <Path Data="M 0 0 L 4 4 L 8 0" Stroke="#B2C3D6" StrokeThickness="1.3" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,11,0"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Outline" Property="BorderBrush" Value="#53E0C0"/></Trigger>
+                    </ControlTemplate.Triggers>
+                  </ControlTemplate>
+                </ToggleButton.Template>
+              </ToggleButton>
+              <ContentPresenter Content="{TemplateBinding SelectionBoxItem}" Margin="11,0,26,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+              <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Focusable="False">
+                <Border Margin="0,3,0,0" Padding="3" MinWidth="{Binding ActualWidth,RelativeSource={RelativeSource TemplatedParent}}" Background="#192330" BorderBrush="#364657" BorderThickness="1" CornerRadius="6">
+                  <ScrollViewer MaxHeight="280" VerticalScrollBarVisibility="Auto"><ItemsPresenter/></ScrollViewer>
+                </Border>
+              </Popup>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.56"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="CheckBox">
+      <Setter Property="Foreground" Value="#B4C5D9"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="CheckBox">
+            <StackPanel Orientation="Horizontal" Background="Transparent">
+              <Border x:Name="Box" CornerRadius="3" BorderBrush="#63768C" Background="#101823" BorderThickness="1" Width="15" Height="15" Margin="0,0,6,0">
+                <Path x:Name="Mark" Data="M 2 6 L 5 9 L 11 3" Stroke="#082B25" StrokeThickness="1.8" Visibility="Collapsed"/>
+              </Border>
+              <ContentPresenter VerticalAlignment="Center"/>
+            </StackPanel>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Box" Property="Background" Value="#53E0C0"/>
+                <Setter TargetName="Box" Property="BorderBrush" Value="#53E0C0"/>
+                <Setter TargetName="Mark" Property="Visibility" Value="Visible"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.48"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="ScrollBar">
+      <Setter Property="Width" Value="11"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ScrollBar">
+            <Grid Background="Transparent">
+              <Track x:Name="PART_Track" IsDirectionReversed="True">
+                <Track.DecreaseRepeatButton>
+                  <RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0" Focusable="False"/>
+                </Track.DecreaseRepeatButton>
+                <Track.Thumb>
+                  <Thumb>
+                    <Thumb.Template>
+                      <ControlTemplate TargetType="Thumb">
+                        <Border x:Name="Grip" Margin="2,0" Background="#394B5F" CornerRadius="4"/>
+                        <ControlTemplate.Triggers>
+                          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Grip" Property="Background" Value="#6B879D"/></Trigger>
+                        </ControlTemplate.Triggers>
+                      </ControlTemplate>
+                    </Thumb.Template>
+                  </Thumb>
+                </Track.Thumb>
+                <Track.IncreaseRepeatButton>
+                  <RepeatButton Command="ScrollBar.PageDownCommand" Opacity="0" Focusable="False"/>
+                </Track.IncreaseRepeatButton>
+              </Track>
+            </Grid>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="ListBoxItem">
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBoxItem">
+            <Border x:Name="Row" Background="Transparent" Padding="7,3"><ContentPresenter/></Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="#182538"/></Trigger>
+              <Trigger Property="IsSelected" Value="True"><Setter TargetName="Row" Property="Background" Value="#274767"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
+  <Grid Background="#0E131B">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="172"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+    <Border Background="#141C28" BorderBrush="{StaticResource Edge}" BorderThickness="0,0,1,0">
+      <DockPanel Margin="13,0">
+        <StackPanel Orientation="Horizontal" Height="76" DockPanel.Dock="Top" Margin="6,0,0,0">
+          <Canvas Width="34" Height="36">
+            <Path Fill="#62E9C8" Data="M 1,9 L 16,1 L 31,9 L 16,17 Z"/>
+            <Path Fill="#1E907F" Data="M 1,12 L 15,19.5 V 35 L 1,27 Z"/>
+            <Path Fill="#40C6AD" Data="M 18,19.5 L 31,12 V 27 L 18,35 Z"/>
+            <Path Stroke="#123C37" StrokeThickness="2" Data="M 9,5 L 24,13"/>
+          </Canvas>
+          <StackPanel VerticalAlignment="Center" Margin="9,0,0,0">
+            <TextBlock Text="工创搬运" FontSize="18" FontWeight="Bold"/>
+            <TextBlock Text="GONGXUN   /   27" Foreground="#86A0B5" FontSize="10" FontFamily="Segoe UI" FontWeight="SemiBold"/>
+          </StackPanel>
+        </StackPanel>
+        <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,16">
+          <Button x:Name="Demo" Content="▷   离线演示" Height="36" ToolTip="使用模拟数据，不会打开电脑串口"/>
+          <TextBlock Text="STM32F407     ·     v2.0" HorizontalAlignment="Center" FontSize="11" FontFamily="Segoe UI" Foreground="{StaticResource Muted}" Margin="0,12,0,0"/>
+        </StackPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="Navigation"/></ScrollViewer>
+      </DockPanel>
+    </Border>
+    <Grid Grid.Column="1">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="64"/>
+        <RowDefinition x:Name="PanelRow" Height="178" MinHeight="122"/>
+        <RowDefinition Height="10"/>
+        <RowDefinition Height="*" MinHeight="198"/>
+        <RowDefinition Height="33"/>
+      </Grid.RowDefinitions>
+      <Border Background="#141C28" BorderBrush="{StaticResource Edge}" BorderThickness="0,0,0,1" Padding="23,0">
+        <DockPanel>
+          <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+            <Ellipse x:Name="StateDot" Fill="#748399" Width="8" Height="8" Margin="0,0,8,0"/>
+            <TextBlock x:Name="Connection" FontWeight="SemiBold" Foreground="#A1B1C4" Text="未连接"/>
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <TextBlock Text="串口" Foreground="{StaticResource Muted}" Margin="0,0,10,0"/>
+            <ComboBox x:Name="Ports" Width="126"/>
+            <Button x:Name="Refresh" FontFamily="Segoe MDL2 Assets" Content="&#xE72C;" Width="34" Padding="0" ToolTip="重新扫描串口" Margin="6,0,22,0"/>
+            <TextBlock Text="波特率" Foreground="{StaticResource Muted}" Margin="0,0,10,0"/>
+            <ComboBox x:Name="Baud" Width="105"/>
+            <TextBlock Text="8N1" FontFamily="Consolas" Foreground="{StaticResource Muted}" Margin="12,0,18,0"/>
+            <Button x:Name="Connect" Style="{StaticResource Primary}" Width="100" Content="打开串口"/>
+          </StackPanel>
+        </DockPanel>
+      </Border>
+      <ScrollViewer Grid.Row="1" Margin="22,0,22,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" x:Name="PageScroll">
+        <StackPanel x:Name="PageHost"/>
+      </ScrollViewer>
+      <GridSplitter Grid.Row="2" Background="Transparent" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" ToolTip="上下拖动分配面板与终端的高度"/>
+      <Border Grid.Row="3" Background="#0A1019" BorderBrush="{StaticResource Edge}" BorderThickness="1" CornerRadius="10" Margin="22,0">
+        <Grid>
+          <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="*"/><RowDefinition Height="59"/></Grid.RowDefinitions>
+          <Border Background="#161F2C" BorderBrush="{StaticResource Edge}" BorderThickness="0,0,0,1" CornerRadius="10,10,0,0" Padding="14,0,9,0">
+            <DockPanel>
+              <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                <CheckBox x:Name="HideAlive" Content="隐藏心跳" Margin="0,0,14,0"/>
+                <CheckBox x:Name="Follow" Content="跟随" IsChecked="True" Margin="0,0,9,0"/>
+                <Button x:Name="Pause" Style="{StaticResource Ghost}" Content="暂停显示" ToolTip="仅暂停显示，数据仍在接收"/>
+                <Button x:Name="Clear" Style="{StaticResource Ghost}" Content="清空"/>
+                <Button x:Name="Export" Style="{StaticResource Ghost}" Content="导出日志"/>
+              </StackPanel>
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="&#xE756;" FontFamily="Segoe MDL2 Assets" Foreground="#53E0C0" FontSize="16"/>
+                <TextBlock Text="通信记录" FontWeight="SemiBold" FontSize="14" Margin="9,0,16,0"/>
+                <Grid VerticalAlignment="Center">
+                  <TextBox x:Name="Filter" Width="136" MinHeight="28" FontSize="12" ToolTip="按消息内容或 RX / TX 筛选"/>
+                  <TextBlock x:Name="FilterHint" Text="筛选消息" Foreground="#798DA5" Margin="11,0,0,0" FontSize="12" IsHitTestVisible="False"/>
+                </Grid>
+              </StackPanel>
+            </DockPanel>
+          </Border>
+          <ListBox Grid.Row="1" x:Name="Log" Background="Transparent" BorderThickness="0" Margin="7,6" Foreground="#D8E2F0"
+                   SelectionMode="Extended" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                   ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto">
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <Grid TextElement.FontFamily="Consolas,Microsoft YaHei UI" TextElement.FontSize="14">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="112"/><ColumnDefinition Width="64"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                  <TextBlock Text="{Binding Time}" Foreground="#8296AD" VerticalAlignment="Top"/>
+                  <TextBlock Grid.Column="1" Text="{Binding Tag}" FontWeight="Bold" Foreground="{Binding Accent}" VerticalAlignment="Top"/>
+                  <TextBlock Grid.Column="2" Text="{Binding Text}" Foreground="{Binding Ink}" TextWrapping="Wrap"/>
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <StackPanel Grid.Row="1" x:Name="EmptyLog" VerticalAlignment="Center" HorizontalAlignment="Center" IsHitTestVisible="False">
+            <Path Data="M 0 14 H 14 L 20 5 L 28 25 L 37 0 L 46 18 L 51 14 H 66" Stroke="#3AA897" StrokeThickness="2" HorizontalAlignment="Center"/>
+            <TextBlock x:Name="EmptyTitle" Text="等待串口数据" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,15,0,6"/>
+            <TextBlock x:Name="EmptyHint" Text="接入无线 DAP 后选择串口，或使用左下角的离线演示" Foreground="{StaticResource Muted}" HorizontalAlignment="Center"/>
+          </StackPanel>
+          <Border Grid.Row="2" BorderBrush="{StaticResource Edge}" BorderThickness="0,1,0,0" Padding="12,10">
+            <DockPanel>
+              <Button x:Name="Send" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="发送   ↵" Width="90" Margin="10,0,0,0"/>
+              <TextBlock DockPanel.Dock="Right" Text="CRLF" Foreground="#8195AC" FontFamily="Consolas" Margin="10,0,0,0"/>
+              <Grid>
+                <TextBox x:Name="Command" FontFamily="Consolas,Microsoft YaHei UI" FontSize="15" ToolTip="回车发送，上下键浏览历史。支持 1 至 79 个可打印 ASCII 字符"/>
+                <TextBlock x:Name="CommandHint" Foreground="#7E91AA" Margin="11,0,0,0" Text="输入指令，例如 status    ·    ↑ ↓ 历史记录" IsHitTestVisible="False"/>
+              </Grid>
+            </DockPanel>
+          </Border>
+        </Grid>
+      </Border>
+      <DockPanel Grid.Row="4" Margin="24,0" TextElement.Foreground="#94A7BB" TextElement.FontSize="12">
+        <TextBlock x:Name="Counts" DockPanel.Dock="Right" FontFamily="Consolas" Margin="12,0,0,0"/>
+        <TextBlock x:Name="Notice"/>
+      </DockPanel>
+    </Grid>
+  </Grid>
+</Window>
