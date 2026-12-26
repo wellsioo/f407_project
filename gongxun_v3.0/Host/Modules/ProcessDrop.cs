@@ -95,7 +95,7 @@ namespace Gongxun.Host
             Update();
         }
 
-        private bool Active { get { return preparing || id!=0; } }
+        internal bool Active { get { return preparing || id!=0; } }
 
         private void LoadPoses()
         {

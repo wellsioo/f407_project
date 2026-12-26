@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>实车标定手册 · 工创搬运 v2.0</title>
+<title>实车标定手册 · 工创搬运 v3.0</title>
 <style>
 :root{
   --ink:#14252f;--muted:#526875;--line:#d5e0e5;--soft:#f3f7f8;--card:#ffffff;
@@ -207,7 +207,7 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
 <body>
 <div class="wrap">
 <aside>
-  <div class="brand">工创搬运 <span>v2.0</span></div>
+  <div class="brand">工创搬运 <span>v3.0</span></div>
   <span id="count" class="sub" aria-live="polite">实车验收进度</span>
   <progress id="progress" value="0" max="1"></progress>
   <nav id="nav" aria-label="章节导航"></nav>
@@ -278,7 +278,7 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
       <!-- Center: MCU -->
       <rect x="305" y="42" width="210" height="176" rx="14" fill="#102937" stroke="#0c7266" stroke-width="2.5"/>
       <text x="410" y="76" font-size="16" font-weight="800" fill="#ffffff" text-anchor="middle">STM32F407VET6</text>
-      <text x="410" y="97" font-size="11.5" fill="#82e6cf" text-anchor="middle" class="mono">gongxun_v2.0 · 168 MHz</text>
+      <text x="410" y="97" font-size="11.5" fill="#82e6cf" text-anchor="middle" class="mono">gongxun_v3.0 · 168 MHz</text>
       <rect x="325" y="116" width="170" height="28" rx="6" fill="#1c4154"/>
       <text x="410" y="134" font-size="11.5" fill="#dcecf2" text-anchor="middle" class="mono">KEY: PC1 · LED: PC0</text>
       <rect x="325" y="152" width="170" height="28" rx="6" fill="#1c4154"/>
@@ -323,7 +323,7 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
     <figcaption>核心接线总览。所有驱动器参数（轮径、软限位、舵机脉宽、13 个点）都通过无线 DAP 下发并存进 F407 片内 Flash。</figcaption>
   </figure>
   <ol class="steps">
-    <li>打开 <code>gongxun_v2.uvprojx</code> 下载固件时选<b>扇区擦除</b>（整片擦除会清空已有标定）。</li>
+    <li>打开 <code>gongxun_v3.uvprojx</code> 下载固件时选<b>扇区擦除</b>（整片擦除会清空已有标定）。</li>
     <li>启动 <code>Gongxun.exe</code>，连无线 DAP（115200 8N1），点 <kbd>连通测试</kbd> 看到 <code>PONG</code>。</li>
     <li>进 <kbd>参数与示教 → 查存档</kbd>；如果板上已有旧档，先 <kbd>读回主控 → 另存档案</kbd> 留一份 <code>.gx2</code>。</li>
   </ol>
@@ -1079,7 +1079,7 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
 </section>
 
 <footer>
-  适用 <code>gongxun_v2.0</code> · 参数表 <a href="../Config/race_fields.def">race_fields.def</a> · 接线 <a href="硬件与接线.md">硬件与接线.md</a> · <a href="#top">回到顶部 ↑</a>
+  适用 <code>gongxun_v3.0</code> · 参数表 <a href="../Config/race_fields.def">race_fields.def</a> · 接线 <a href="硬件与接线.md">硬件与接线.md</a> · <a href="#top">回到顶部 ↑</a>
 </footer>
 </main>
 </div>
@@ -1442,7 +1442,7 @@ group.onchange = search.oninput = () => renderFields();
 showSource();
 
 function exportRecord() {
-  const lines = ['工创搬运 v2.0 实车验收记录', new Date().toLocaleString(), source, byId('count').textContent];
+  const lines = ['工创搬运 v3.0 实车验收记录', new Date().toLocaleString(), source, byId('count').textContent];
   for (const sec of chapters) {
     const list = sec.querySelectorAll('label.check');
     if (!list.length) continue;

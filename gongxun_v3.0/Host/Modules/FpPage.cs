@@ -199,6 +199,9 @@ namespace Gongxun.Host
             EnableControls();
         }
 
+        // 全局 stop 也由固件路由到当前执行者。先撤销本地续期。
+        internal void CancelLease() { Sent(new Frame("fp stop")); }
+
         internal void RequestStop() { if (live()) Send("fp stop"); }
 
         internal void EnableControls()

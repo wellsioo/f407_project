@@ -14,10 +14,10 @@ if (-not $UV4 -or -not (Test-Path -LiteralPath $UV4)) { throw 'Pass -UV4 <path t
 $buildDir = Join-Path $projectRoot 'Build'
 New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
 $log = Join-Path $buildDir 'rebuild.log'
-$hex = Join-Path $buildDir 'gongxun_v2.hex'
+$hex = Join-Path $buildDir 'gongxun_v3.hex'
 if (Test-Path -LiteralPath $log) { Remove-Item -LiteralPath $log }
 if (Test-Path -LiteralPath $hex) { Remove-Item -LiteralPath $hex }
-$proc = Start-Process -FilePath $UV4 -WorkingDirectory $projectRoot -ArgumentList '-r gongxun_v2.uvprojx -t gongxun_v2 -o .\Build\rebuild.log -j0' -WindowStyle Hidden -Wait -PassThru
+$proc = Start-Process -FilePath $UV4 -WorkingDirectory $projectRoot -ArgumentList '-r gongxun_v3.uvprojx -t gongxun_v3 -o .\Build\rebuild.log -j0' -WindowStyle Hidden -Wait -PassThru
 $report = Get-Content -LiteralPath $log -Raw
 Write-Output $report
 if ($proc.ExitCode -gt 1 -or $report -notmatch '\b0 Error\(s\)' -or -not (Test-Path -LiteralPath $hex)) {

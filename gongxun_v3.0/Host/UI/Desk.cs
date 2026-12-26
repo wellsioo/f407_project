@@ -80,6 +80,7 @@ namespace Gongxun.Host
         private readonly FpPage fp;
         private readonly SurveyPage survey;
         private readonly ProcessDropPage processDrop;
+        private readonly Workbench home;
         private Inbox inbox;
         private BenchDemo simulator;
         private long nextScan;
@@ -127,44 +128,32 @@ namespace Gongxun.Host
             race = new RacePage(Send, live, profile, text =>
                 Console.Add(DateTime.Now, "电脑演练", "SIM", text), () => clock.ElapsedMilliseconds);
             processDrop = new ProcessDropPage(Send,live,profile);
+            home=new Workbench(profile,race.TaskEditor,OpenModule,OpenTrial,
+                chassis,arm,servo,processDrop,race,calibration,pi,fp);
             Pages=new Module[] {
                 new MonitorPage(Send), new PortPage(Send), new ImuPage(Send),
-                stepper, servo, new TaskPage(Send), chassis, arm, fp, race, calibration, scoreboard, pi, survey, processDrop
+                stepper, servo, new TaskPage(Send), chassis, arm, fp, race, calibration, scoreboard, pi, survey, processDrop, home
             };
             foreach (var page in new Module[] { chassis, arm, servo })
                 page.AddShortcut("现场采点", () => {
                     survey.FromControl(page==chassis ? 0 : page==arm ? 1 : 2, () => ShowPage(Array.IndexOf(Pages,page)));
                     ShowPage(Array.IndexOf(Pages,survey));
                 });
-            int dropIndex=Array.IndexOf(Pages,processDrop);
-            for (int i=0;i<Pages.Length;i++) {
-                if (i==dropIndex) continue;
-                Register(i);
-                if (Pages[i]==arm) Register(dropIndex,false);
-            }
+            Group("任务工作台",home,chassis,processDrop,race);
+            Group("硬件调试",Pages[2],stepper,arm,servo,scoreboard);
+            Group("参数与任务",calibration,survey,Pages[5]);
+            Group("通信与诊断",fp,pi,Pages[1],Pages[0]);
             Window.SizeChanged+=delegate {FitPanel();};
-            ShowPage(0);
+            OpenModule(home);
+            Find<Button>("StopAll").Click+=delegate { StopAll(); };
             connect.Click+=delegate {if(link==null) Open(); else Disconnect("串口已关闭");};
             demo.Click+=delegate {if(simulator==null) StartDemo(); else Disconnect("演示已结束");};
             Find<Button>("Refresh").Click+=delegate {Refresh(true);};
             Window.Deactivated += delegate { stepper.StopSpin(); chassis.Stop(); arm.Leave(); processDrop.Stop(); };
             Window.PreviewKeyDown += delegate(object sender,System.Windows.Input.KeyEventArgs e) {
-                if (e.Key == System.Windows.Input.Key.Escape && Pages[active] == processDrop) {
-                    e.Handled = true;
-                    if (!e.IsRepeat) processDrop.Stop();
-                } else if (e.Key == System.Windows.Input.Key.Escape && Pages[active] == stepper) {
-                    e.Handled = true;
-                    if (!e.IsRepeat) stepper.StopSpin();
-                } else if (e.Key == System.Windows.Input.Key.Escape && Pages[active] == fp) {
-                    e.Handled = true;
-                    if (!e.IsRepeat) fp.RequestStop();
-                } else if (e.Key == System.Windows.Input.Key.Escape && Pages[active] == race) {
-                    e.Handled = true;
-                    if (!e.IsRepeat) race.Stop();
-                } else if (e.Key==System.Windows.Input.Key.Escape && Pages[active]==arm) {
-                    e.Handled=true;
-                    if (!e.IsRepeat) arm.RequestStop();
-                }
+                if (e.Key!=System.Windows.Input.Key.Escape) return;
+                e.Handled=true;
+                if (!e.IsRepeat) StopAll();
             };
             Window.Closing+=delegate {
                 race.LeaveRun();
@@ -182,15 +171,37 @@ namespace Gongxun.Host
             ticker.Start();
         }
 
-        private void Register(int index,bool groupHeader=true)
+        private void StopAll()
+        {
+            var page=Pages[active];
+            if (page==race) { race.Stop(); return; }
+            if (!Connected) { Notify("串口未连接，无法请求实车停止。",true); return; }
+            if (page==fp && simulator==null) fp.CancelLease();
+            if (page==processDrop && processDrop.Active) { processDrop.Stop(); return; }
+            if (page==arm && simulator==null) { arm.RequestStop(); return; }
+            if (page==chassis) chassis.CancelHold();
+            // SendCore 同时清理巡检、单轮续期、示教和参数传输。
+            Send("stop");
+        }
+
+        private void OpenModule(Module page) { ShowPage(Array.IndexOf(Pages,page)); }
+
+        private void OpenTrial(int number)
+        {
+            OpenModule(race);
+            race.SelectTask(number);
+        }
+
+        private void Group(string title,params Module[] members)
         {
             var nav=Find<StackPanel>("Navigation");
-            if(groupHeader && (index==0 || Pages[index-1].Group!=Pages[index].Group))
-            {
-                var header=UI.Text(Pages[index].Group,11,UI.Muted);
-                header.Margin=new Thickness(11,14,0,7);
-                nav.Children.Add(header);
-            }
+            nav.Children.Add(UI.Text(title,11,UI.Muted));
+            foreach(var member in members) Register(Array.IndexOf(Pages,member));
+        }
+
+        private void Register(int index)
+        {
+            var nav=Find<StackPanel>("Navigation");
             var page=Pages[index];
             var icon=UI.Text(page.Icon,16); icon.FontFamily=new FontFamily("Segoe MDL2 Assets");
             icon.Margin=new Thickness(0,0,11,0);
@@ -217,6 +228,8 @@ namespace Gongxun.Host
             if (page != active && Pages[active] == servo) servo.ClearTrial();
             if (page != active && Pages[active] == pi && pi.Active) pi.Cancel(true);
             active=page;
+            if (Pages[page]==home) home.Refresh(clock.ElapsedMilliseconds);
+            if (Pages[page]==race) race.ShowAllTasks();
             if (Pages[active] == calibration) calibration.RefreshDraft();
             if (Pages[active] is ServoPage) ((ServoPage)Pages[active]).LoadEndpoint();
             foreach(var item in buttons)
@@ -238,7 +251,8 @@ namespace Gongxun.Host
 
         private void EnablePage()
         {
-            bool offline = Pages[active] == race || Pages[active] == calibration || Pages[active] == scoreboard || Pages[active] == pi || Pages[active] == fp;
+            Find<Button>("StopAll").IsEnabled=Connected || Pages[active]==race;
+            bool offline = Pages[active] == home || Pages[active] == race || Pages[active] == calibration || Pages[active] == scoreboard || Pages[active] == pi || Pages[active] == fp;
             Find<StackPanel>("PageHost").IsEnabled = !busy && (Connected || offline);
             calibration.EnableControls();
             if (Pages[active] == chassis) chassis.RefreshCalibration();
@@ -250,6 +264,10 @@ namespace Gongxun.Host
 
         private void FitPanel()
         {
+            bool compact=Window.ActualWidth>0 && Window.ActualWidth<1100;
+            Find<TextBlock>("SerialFormat").Visibility=compact?Visibility.Collapsed:Visibility.Visible;
+            connect.Margin=new Thickness(compact?10:0,0,0,0);
+            ports.Width=compact?96:126;
             double available=Window.ActualHeight>0?Window.ActualHeight:Window.Height;
             row.MaxHeight=Math.Max(row.MinHeight,available-350);
             bool shortWindow=available<870;

@@ -17,6 +17,53 @@ namespace Gongxun.Host
         private readonly TextBox code = UI.Entry("156+123+516+231", 169);
         private readonly ComboBox scenario = UI.Select(132, "空场", "中心有柱", "通道封闭", "画面冻结");
         private readonly ComboBox trial;
+        private readonly TextBlock selection=UI.Text("",14,UI.Mint);
+        internal TextBox TaskEditor { get { return code; } }
+        private string TaskText { get { return code.Text.Trim(); } }
+        private bool taskSelected;
+        internal void ShowAllTasks()
+        {
+            taskSelected=false;
+            foreach (var widget in new UIElement[]{trial,single,blind,ready,chassis,desktop,dry,scenario})
+                widget.Visibility=Visibility.Visible;
+            cameraTools.Visibility=live()?Visibility.Visible:Visibility.Collapsed;
+            selection.Visibility=Visibility.Collapsed;
+            segmentTools.Visibility=legResult.Visibility=Visibility.Visible;
+        }
+
+        internal void SelectTask(int number)
+        {
+            if (!trial.IsEnabled || hostArmed || remoteRunning || running || expectedLeg!=null) {
+                Warn("当前任务未结束，未切换测试目标。");
+                return;
+            }
+            if (number>0) {
+                trial.SelectedIndex=number-1;
+                int stage=(number-1)%12/3;
+                subject.SelectedIndex=(stage==0 || stage==2)?0:1;
+                segmentTools.Visibility=legResult.Visibility=Visibility.Collapsed;
+            }
+            foreach (var widget in new UIElement[]{ready,desktop,dry,scenario}) widget.Visibility=Visibility.Collapsed;
+            chassis.Visibility=number==0 ? Visibility.Visible : Visibility.Collapsed;
+            trial.Visibility=single.Visibility=blind.Visibility=number==0 ? Visibility.Collapsed : Visibility.Visible;
+            taskSelected=true;
+            EnableControls();
+            selection.Visibility=Visibility.Visible;
+            UpdateSelection();
+        }
+
+        private void UpdateSelection()
+        {
+            if (!taskSelected) return;
+            if (segmentTools.Visibility==Visibility.Visible) {
+                selection.Text="空场分段    选择起终点 → 分段准备 → 上位机启动。空场没有实时避障。";
+                return;
+            }
+            selection.Text=trial.SelectedIndex>=0 && RaceReplay.Valid(TaskText)
+                ? TrialHint(TaskText,trial.SelectedIndex+1)+"    ·    单件准备后再启动，底盘保持静止"
+                : "请核对任务码与单件序号。";
+        }
+
         private readonly ComboBox subject = UI.Select(128, "取料来源", "放前目标", "放后复核");
         private readonly Button observe;
         private readonly WrapPanel cameraTools = new WrapPanel();
@@ -65,8 +112,14 @@ namespace Gongxun.Host
             stop.Foreground = UI.Red;
             stop.BorderBrush = UI.Red;
             Add(UI.Label("演练码"), code, scenario, desktop, dry, query, stop);
+            selection.TextWrapping=TextWrapping.Wrap;
+            selection.Margin=new Thickness(0,0,0,10);
+            selection.Visibility=Visibility.Collapsed;
+            View.Children.Add(selection);
             trial = UI.Select(218, Enumerable.Range(0,24).Select(i =>
                 String.Format("{0:00}   第 {1} 批 · {2} · 第 {3} 件", i + 1, i/12+1, stages[i/3], i%3+1)).ToArray());
+            trial.SelectionChanged+=delegate { UpdateSelection(); };
+            code.TextChanged+=delegate { UpdateSelection(); };
             single = UI.Button("单件准备", () => Prepare(true, false));
             blind = UI.Button("无视觉盲测", () => Prepare(true, true));
             blind.ToolTip = "仅需三轴与舵机（无需树莓派、IMU、四轮），就绪后点击“上位机启动”执行指定一次抓放配合。";
@@ -171,8 +224,8 @@ namespace Gongxun.Host
             SyncPolicyBoxes();
             tolerantBox.IsEnabled = chassisOnlyBox.IsEnabled = canUse;
             faultRead.IsEnabled = faultClear.IsEnabled = live() && canUse;
-            cameraTools.Visibility = live() ? Visibility.Visible : Visibility.Collapsed;
-            estimateTools.Visibility = live() ? Visibility.Collapsed : Visibility.Visible;
+            cameraTools.Visibility = live() && trial.Visibility==Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
+            estimateTools.Visibility = live() || taskSelected ? Visibility.Collapsed : Visibility.Visible;
             observe.IsEnabled = subject.IsEnabled = canUse && live();
             desktop.IsEnabled = canUse && !live();
             dry.IsEnabled = single.IsEnabled = blind.IsEnabled = ready.IsEnabled = canUse && live();

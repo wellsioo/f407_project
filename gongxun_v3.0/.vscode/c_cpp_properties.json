@@ -1,7 +1,7 @@
 {
     "configurations": [
         {
-            "name": "gongxun_v2",
+            "name": "gongxun_v3",
             "includePath": [
                 "${workspaceFolder}/App",
                 "${workspaceFolder}/Board",

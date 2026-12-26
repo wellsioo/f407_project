@@ -34,7 +34,7 @@ namespace Gongxun.Host
             lastAlive = qrDue = imuStart = imuRxBase = 0;
             lastMotor = -20;
             clock.Restart();
-            Output("BOOT GONGXUN v2.0 USART1 115200 8N1. Type help.");
+            Output("BOOT GONGXUN v3.0 USART1 115200 8N1. Type help.");
             Status(0);
         }
 
@@ -47,7 +47,7 @@ namespace Gongxun.Host
 
         private void Status(long now)
         {
-            Output("GONGXUN v2.0 BENCH tick_ms={0} clock=PLL sys=168000000 hclk=168000000 " +
+            Output("GONGXUN v3.0 BENCH tick_ms={0} clock=PLL sys=168000000 hclk=168000000 " +
                    "pclk1=42000000 pclk2=84000000 reset_csr=0C000000", (uint)now);
         }
 

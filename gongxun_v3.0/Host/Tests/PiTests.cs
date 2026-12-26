@@ -18,6 +18,7 @@ namespace Gongxun.Host
             var tx = new List<string>();
             var pi = new PiDiagnostics(s => { tx.Add(s); return true; });
             var v2 = new Frame("GONGXUN v2.0 BENCH tick_ms=321");
+            var v3 = new Frame("GONGXUN v3.0 BENCH tick_ms=322");
             var board = pi.Results[0];
             var link = pi.Results[1];
             var map = pi.Results[2];
@@ -29,6 +30,7 @@ namespace Gongxun.Host
                     tx.Single() == "status", "v1 stops before probe");
             pi.Start(null, 2, true, 3, 200);
             pi.Receive(v2, 220);
+            Require(board.Status == State.Passed && board.Detail == "GONGXUN v2.0 BENCH", "v2 board version");
             string token = new Frame(tx.Last()).Word(1);
             Require(tx.Last() == "pidiag " + token + " all_store 2 3", "command");
             string header = "PITEST id=" + token + " item=";
@@ -114,9 +116,14 @@ namespace Gongxun.Host
             pi.Cancel(400, true);
             rx("link state=ok ms=2");
             Require(!pi.Active && link.Status == State.Failed && tx.Last() == "pidiag stop", "cancel on demand");
+            int beforeVersionCheck = tx.Count;
+            pi.Start(Test.Board, 1, false, 1, 500);
+            pi.Receive(v3, 520);
+            Require(!pi.Active && board.Status == State.Passed && board.Detail == "GONGXUN v3.0 BENCH" &&
+                    tx.Count == beforeVersionCheck + 1 && tx.Last() == "status", "v3 board-only version check");
             pi.Reset();
             Require(pi.Results.All(r => r.Status == State.Unknown && r.Detail == ""), "discard all on reset");
-            Console.WriteLine("PASS Pi diagnostics: v1 guard, independent checks, empty map, stale ID, invalid results, timeout and reset");
+            Console.WriteLine("PASS Pi diagnostics: v1 guard, v2/v3 version checks, independent checks, empty map, stale ID, invalid results, timeout and reset");
         }
     }
 }

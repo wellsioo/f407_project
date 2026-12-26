@@ -18,7 +18,7 @@ static bool alive_enabled = true;
 
 static void status(uint32_t now)
 {
-    Console_Print("GONGXUN v2.0 BENCH tick_ms=%lu clock=PLL sys=%lu hclk=%lu "
+    Console_Print("GONGXUN v3.0 BENCH tick_ms=%lu clock=PLL sys=%lu hclk=%lu "
                   "pclk1=%lu pclk2=%lu reset_csr=%08lX\r\n",
                   (unsigned long)now, (unsigned long)BOARD_CORE_HZ,
                   (unsigned long)BOARD_CORE_HZ, (unsigned long)BOARD_PCLK1_HZ,
@@ -93,7 +93,7 @@ void Bench_Init(void)
     DebugRace_Init();
     FaultLog_Init();
     last_led = last_alive = Board_Millis();
-    Console_Print("BOOT GONGXUN v2.0 USART1 115200 8N1. Type help.\r\n");
+    Console_Print("BOOT GONGXUN v3.0 USART1 115200 8N1. Type help.\r\n");
     status(last_led);
     DebugRace_Boot(last_led);
     if (FaultLog_Last()) {

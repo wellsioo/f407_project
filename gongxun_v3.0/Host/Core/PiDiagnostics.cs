@@ -110,11 +110,12 @@ namespace Gongxun.Host
             if (!Active) return;
             if (!SentTest) {
                 if (f.Type != "GONGXUN" || f.Word(2) != "BENCH") return;
-                if (f.Word(1) != "v2.0") {
-                    End("已收到 " + f.Word(1) + "，请使用带自检的 v2.0 固件。", now);
+                string version = f.Word(1);
+                if (version != "v2.0" && version != "v3.0") {
+                    End("已收到 " + version + "，请使用带自检的 v2.0 或 v3.0 固件。", now);
                     return;
                 }
-                Set(pending.Dequeue(), State.Passed, "GONGXUN v2.0 BENCH", now);
+                Set(pending.Dequeue(), State.Passed, "GONGXUN " + version + " BENCH", now);
                 if (!Active) { Message = "已验证电脑与主控的串口收发。"; return; }
                 deadline = now + 4000;
                 Message = "正在检查 UART5 与树莓派的通信。";
@@ -123,7 +124,7 @@ namespace Gongxun.Host
                 return;
             }
             if (f.Type == "ERR" && f.Word(1).StartsWith("command/")) {
-                End("主控不识别自检指令，请更新到带自检的 v2.0 固件。", now);
+                End("主控不识别自检指令，请更新到带自检的 v2.0 或 v3.0 固件。", now);
                 return;
             }
             if (f.Type != "PITEST" || f.Get("id") != token.ToString(CultureInfo.InvariantCulture)) return;

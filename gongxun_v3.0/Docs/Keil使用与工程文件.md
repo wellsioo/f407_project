@@ -2,9 +2,9 @@
 
 2026-12-16 已安装 Keil.STM32F4xx_DFP 3.1.1，并在 µVision 确认 STM32F407VETx。
 
-双击根目录 [gongxun_v2.uvprojx](../gongxun_v2.uvprojx)。工程移到根目录后，源码、头文件、输出与构建脚本路径已同步修正。以后请移动整个文件夹以保留相对路径。
+双击根目录 [gongxun_v3.uvprojx](../gongxun_v3.uvprojx)。工程移到根目录后，源码、头文件、输出与构建脚本路径已同步修正。以后请移动整个文件夹以保留相对路径。
 
-使用 ARM Compiler 5.06 update 7、8 MHz HSE 配置。通过 [Tools/build.ps1](../Tools/build.ps1) 调用 µVision Rebuild。查本机生成的 `Build/rebuild.log` 和 `Build/gongxun_v2.hex`。若复制目录中还留有旧版 HEX 或窗口布局，下载时以当前目标 gongxun_v2 生成的文件为准。
+使用 ARM Compiler 5.06 update 7、8 MHz HSE 配置。通过 [Tools/build.ps1](../Tools/build.ps1) 调用 µVision Rebuild。查本机生成的 `Build/rebuild.log` 和 `Build/gongxun_v3.hex`。若复制目录中还留有旧版 HEX 或窗口布局，下载时以当前目标 gongxun_v3 生成的文件为准。
 
 下载使用 CMSIS-DAP Debugger、SW 端口，初始频率设为 1 MHz。Utilities 使用当前调试器。算法为 STM32F4xx 512kB Flash，范围 0x08000000–0x0807FFFF。启用扇区擦除、Program、Verify、Reset and Run。调试加载程序并运行至 main。
 

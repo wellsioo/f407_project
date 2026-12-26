@@ -329,6 +329,8 @@ namespace Gongxun.Host
             UpdateFit(null);
         }
 
+        internal void CancelHold() { if (held!=null) ReleaseButton(); }
+
         public void Stop()
         {
             if (held == null) return;

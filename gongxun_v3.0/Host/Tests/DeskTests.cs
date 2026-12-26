@@ -264,9 +264,39 @@ namespace Gongxun.Host
             var command=d.Find<TextBox>("Command");
             var demo=d.Find<Button>("Demo");
             Render(d,"start");
+            Check(d.Pages.Length==16 && d.Find<StackPanel>("PageHost").Children[0]==d.Pages[15].View,
+                "workbench is home without reindexing legacy modules");
+            Check(d.Find<StackPanel>("Navigation").Children.OfType<Button>().Select(b=>(int)b.Tag)
+                .OrderBy(i=>i).SequenceEqual(Enumerable.Range(0,16)),"each module registered exactly once");
+            var home=d.Pages[15].View;
+            var editor=Child<TextBox>(home,b=>b.MaxLength==15);
+            editor.Text="156+213+516+231";
+            Check(((RacePage)d.Pages[9]).TaskEditor.Text==editor.Text,"shared task code");
+            editor.Text="156+123+516+231";
+            Click(Child<Button>(home,b=>(string)b.Content=="分段与地图"));
+            Check(d.Find<StackPanel>("PageHost").Children[0]==d.Pages[9].View,"segment route");
+            Check(!Child<Button>(d.Pages[9].View,b=>(string)b.Content=="分段准备").IsEnabled,"offline segment locked");
+            d.ShowPage(15);
+            var batch=Child<ComboBox>(home,b=>b.Items.Contains("第 2 批"));
+            var item=Child<ComboBox>(home,b=>b.Items.Contains("第 3 件"));
+            string[] entries={"取料单件","加工放置","加工取回","暂存或码垛"};
+            for (int n=0;n<24;n++) {
+                batch.SelectedIndex=n/12;
+                item.SelectedIndex=n%3;
+                Click(Child<Button>(home,b=>(string)b.Content==entries[(n%12)/3]));
+                var trial=Child<ComboBox>(d.Pages[9].View,b=>b.Items.Count==24);
+                Check(trial.SelectedIndex==n,"batch and item mapped to "+n);
+                Check(!Child<Button>(d.Pages[9].View,b=>(string)b.Content=="单件准备").IsEnabled,"offline task locked");
+                if (n==0) Render(d,"pick");
+                d.ShowPage(15);
+            }
+            Click(Child<Button>(home,b=>(string)b.Content=="粗加工六步"));
+            Check(d.Find<StackPanel>("PageHost").Children[0]==d.Pages[14].View,"drop route");
+            d.ShowPage(0);
+            System.Console.WriteLine("PASS workbench navigation, trial selection, offline guards");
             Check(!d.Connected && !d.Send("ping"),"disconnected send");
             Click(demo);
-            Check(d.Connected && Has(d,"GONGXUN v2.0 BENCH") && !d.Find<Button>("Connect").IsEnabled,"demo isolation");
+            Check(d.Connected && Has(d,"GONGXUN v3.0 BENCH") && !d.Find<Button>("Connect").IsEnabled,"demo isolation");
             command.Text="ping"; Click(d.Find<Button>("Send"));
             Check(command.Text=="" && Has(d,"PONG"),"manual command");
             d.Send("status");
@@ -348,6 +378,7 @@ namespace Gongxun.Host
             d.Console.Save(file); Check(File.ReadAllText(file).Contains("演示\tRX\tTASK"),"unfiltered labeled export");
             filter.Text="";
             d.Window.Width=960; d.Window.Height=600;
+            d.ShowPage(15); Render(d,"home-small");
             d.ShowPage(3); Render(d,"small");
             d.ShowPage(7); Render(d,"arm-small");
             d.ShowPage(8); Render(d,"fp-small");
@@ -721,7 +752,7 @@ namespace Gongxun.Host
             WaitUntil(d,()=>test.IsEnabled);
             fake.Input.Enqueue("FAULT state=saved seq=3 code=E18 error=cross_track stage=go_process action=drive batch=1 item=0 pick=3 put=0 ms=24000 x=1200 y=2100 tol=2\r\n");
             WaitUntil(d,()=>Child<TextBlock>(d.Pages[9].View,t=>t.Text.Contains("E18"))!=null);
-            fake.Input.Enqueue("BOOT GONGXUN v2.0\r\n");
+            fake.Input.Enqueue("BOOT GONGXUN v3.0\r\n");
             WaitUntil(d,()=>!test.IsEnabled);
             System.Console.WriteLine("PASS WPF mock serial: profile, screen, rehearsal, interlocks and reboot");
         }
@@ -798,7 +829,7 @@ namespace Gongxun.Host
             ActionButton(d,"一键自检");
             WaitUntil(d,()=>fake.Writes.Count > before);
             Check(fake.Writes.Last() == "status\r\n", "query board version first");
-            fake.Input.Enqueue("GONGXUN v2.0 BENCH tick_ms=12244\r\n");
+            fake.Input.Enqueue("GONGXUN v3.0 BENCH tick_ms=12244\r\n");
             WaitUntil(d,()=>fake.Writes.Last().StartsWith("pidiag "));
             string request = fake.Writes.Last().Trim(), id = new Frame(request).Word(1);
             Check(request == "pidiag "+id+" all_process 1 1", "one-click defaults");
@@ -813,6 +844,7 @@ namespace Gongxun.Host
             reply("ring state=ok place=process slot=1 frame=103 age=31 conf=98 dx=-13 dy=4 hits=3");
             reply("run state=done");
             WaitUntil(d,()=>!page.Active);
+            Check(HasReadout(page.View,"GONGXUN v3.0 BENCH"), "Pi check shows the board version");
             Check(HasReadout(page.View,"156+123+516+231") &&
                   Child<TextBlock>(page.View,b=>b.Text.Contains("2 根障碍柱")) != null &&
                   Child<TextBlock>(page.View,b=>b.Text.Contains("(-13, 4) px")) != null,
@@ -825,7 +857,7 @@ namespace Gongxun.Host
                 d.Window.Show();
                 Render(d,"pi-mock");
             }
-            System.Console.WriteLine("PASS DAP -> v2.0 -> Pi check mock link, radar, task code and ring UI");
+            System.Console.WriteLine("PASS DAP -> v3.0 -> Pi check mock link, radar, task code and ring UI");
         }
 
         private static void TestFpUi(Desk d, LinkTests.Fake fake)
@@ -967,7 +999,7 @@ namespace Gongxun.Host
         private static void TestSerialUi()
         {
             var fake=new LinkTests.Fake();
-            fake.Input.Enqueue("GONGXUN v2.0 BENCH tick_ms=1314 clock=PLL sys=168000000 reset_csr=0C000000\r\nAL");
+            fake.Input.Enqueue("GONGXUN v3.0 BENCH tick_ms=1314 clock=PLL sys=168000000 reset_csr=0C000000\r\nAL");
             fake.Input.Enqueue("IVE 1421\r\n");
             string portName=null;
             int rate=0;
@@ -978,9 +1010,15 @@ namespace Gongxun.Host
             WaitUntil(d,()=>d.Connected && Has(d,"ALIVE 1421"));
             Check(portName=="COM42" && rate==115200 && fake.Writes.Count==0,"open defaults, no unsolicited write");
             Check(!d.Find<Button>("Demo").IsEnabled,"demo blocked while connected");
+            d.ShowPage(0);
             ActionButton(d,"连通测试");
             WaitUntil(d,()=>fake.Writes.Count>0 && Has(d,"ping"));
             Check(fake.Writes.Single()=="ping\r\n","UI to serial write");
+            d.ShowPage(15);
+            Click(Child<Button>(d.Pages[15].View,b=>(string)b.Content=="取料单件"));
+            Check(fake.Writes.Count==1,"selecting a task never starts motion");
+            d.ShowPage(15);
+
             d.ShowPage(3);
             var stepper=(StepperPage)d.Pages[3];
             var scan=Child<Button>(stepper.View,b=>(string)b.Content=="七轴只读巡检");
@@ -1078,6 +1116,10 @@ namespace Gongxun.Host
             TestProcessDropUi(d);
             TestPiUi(d,fake);
             TestFpUi(d,fake);
+            d.ShowPage(15);
+            int beforeStop=fake.Writes.Count;
+            Click(d.Find<Button>("StopAll"));
+            WaitUntil(d,()=>fake.Writes.Skip(beforeStop).Contains("stop\r\n"));
             fake.Removed=true;
             WaitUntil(d,()=>!d.Connected && Has(d,"unplugged"));
             Check(!HasReadout(d.Pages[12].View,"156+123+516+231"),"clear Pi results on disconnect");

@@ -22,7 +22,7 @@
   </DaveTm>
 
   <Target>
-    <TargetName>gongxun_v2</TargetName>
+    <TargetName>gongxun_v3</TargetName>
     <ToolsetNumber>0x4</ToolsetNumber>
     <ToolsetName>ARM-ADS</ToolsetName>
     <TargetOption>
