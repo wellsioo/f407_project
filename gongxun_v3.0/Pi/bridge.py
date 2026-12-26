@@ -6,11 +6,12 @@ from radar import scan_field
 
 
 class Bridge:
-    def __init__(self, settings, cameras, screen, scan=scan_field):
+    def __init__(self, settings, cameras, screen, scan=scan_field, heartbeat=None):
         self.settings = settings
         self.cameras = cameras
         self.screen = screen
         self.scan = scan
+        self.heartbeat = heartbeat
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.last_ping = None
         self.last_tick = None
@@ -34,7 +35,8 @@ class Bridge:
                 self.reset()
             self.last_ping = now
             self.last_tick = tick
-            if self.cameras.healthy():
+            probe = self.cameras.healthy if self.heartbeat is None else self.heartbeat
+            if probe():
                 return request.answer("PONG " + request.arguments[0])
             return None
         if self.last_ping is None or now - self.last_ping > 1.2:

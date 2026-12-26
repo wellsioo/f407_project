@@ -210,17 +210,26 @@ class Radar:
                 return scan.points
 
 
-def measure_raw(settings, zone):
+def measure_raw(settings, zone, confirm_stop=False):
     import serial
-    with serial.Serial(settings["port"], 115200, timeout=0.015, write_timeout=0.25) as port:
+    with serial.Serial(settings["port"], 115200, timeout=0.015, write_timeout=0.25,
+                       exclusive=True if confirm_stop else None) as port:
         radar = Radar(port, settings.getint("node"))
         try:
-            return radar.measure(zone)
-        finally:
+            points = radar.measure(zone)
+        except BaseException:
             try:
                 radar.stop()
-            except RadarError as exc:
+            except (RadarError, OSError) as exc:
                 print("停止雷达未得到确认", exc, flush=True)
+            raise
+        try:
+            radar.stop()
+        except (RadarError, OSError) as exc:
+            if confirm_stop:
+                raise RadarError("扫描完成，但停止雷达未得到确认") from exc
+            print("停止雷达未得到确认", exc, flush=True)
+        return points
 
 
 

@@ -26,6 +26,11 @@ def load(path=DEFAULT):
     config = ConfigParser(inline_comment_prefixes=(";",), interpolation=None)
     with open(path, encoding="utf-8-sig") as stream:
         config.read_file(stream)
+    return validate(config)
+
+
+def validate(config):
+    """现场设置编辑与文件启动共用检查。"""
     link, radar, video = config["link"], config["radar"], config["video"]
     planes, colors, screen = config["planes"], config["colors"], config["display"]
     for section in (video, radar, screen):

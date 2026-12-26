@@ -1,6 +1,10 @@
 """只在内存中接收雷达帧，包含厂商《雷达调用与使用说明》V1.3 第 14 节向量。"""
+import sys
 import unittest
+from contextlib import nullcontext
 from struct import pack
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import radar
 from settings import load
@@ -78,6 +82,21 @@ class RadarTest(unittest.TestCase):
             scanner.stop()
             self.assertEqual(port.zone, zone)
             self.assertEqual(port.commands, [1, 19, 5, 7, 4])
+
+    def test_field_scan_requires_stop_confirmation(self):
+        settings = load()["radar"]
+        opened = []
+
+        def open_serial(port, baud, **options):
+            opened.append(options)
+            return nullcontext(FakeSerial())
+
+        with patch.dict(sys.modules, serial=SimpleNamespace(Serial=open_serial)):
+            self.assertEqual(radar.measure_raw(settings, 1, confirm_stop=True), [(220, 1200)])
+            self.assertTrue(opened[0]["exclusive"])
+            with patch.object(radar.Radar, "stop", side_effect=radar.RadarError("模拟未应答")):
+                with self.assertRaisesRegex(radar.RadarError, "未得到确认"):
+                    radar.measure_raw(settings, 1, confirm_stop=True)
 
     @staticmethod
     def ready():

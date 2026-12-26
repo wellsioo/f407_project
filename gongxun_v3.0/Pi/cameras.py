@@ -66,13 +66,17 @@ class Camera:
 
 class Cameras:
     def __init__(self, config):
-        self.vision = Vision(config)
         self.qr = cv2.QRCodeDetector()
         video = config["video"]
-        self.max_age = video.getint("max_age_ms")
-        self.stability = Stability(video)
+        self.recalibrate(config)
         self.front = Camera(video, "front")
         self.hand = Camera(video, "hand")
+
+    def recalibrate(self, config):
+        """单一调用线程更新识别参数，采集线程仍使用原来的设备参数。"""
+        self.vision = Vision(config)
+        self.max_age = config["video"].getint("max_age_ms")
+        self.stability = Stability(config["video"])
 
     def healthy(self):
         for camera in (self.front, self.hand):
