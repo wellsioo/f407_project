@@ -68,7 +68,7 @@ static const Rect *obstacle(const RaceConfig *c, unsigned i)
     return i < FIXTURES ? &fixtures[i] : &other_home[c->zone == 1 ? 0 : 1];
 }
 
-static int clearance_squared(const RaceConfig *c, FieldPoint p)
+static int clearance_squared(const RaceConfig *c, const ObstacleMap *map, FieldPoint p)
 {
     int nearest = p.x < p.y ? p.x : p.y;
     unsigned i;
@@ -83,6 +83,17 @@ static int clearance_squared(const RaceConfig *c, FieldPoint p)
         int d = dx*dx + dy*dy;
         if (d < nearest) nearest = d;
     }
+    if (map) {
+        if (map->count > MAX_POSTS) return 0;
+        for (i=0; i<map->count; ++i) {
+            FieldPoint post = map->post[i];
+            if (post.x<0 || post.x>2400 || post.y<0 || post.y>2400) return 0;
+            /* 和直线规划一致，用包围柱子的 50 mm 方形保守计算净空。 */
+            int dx = abs(post.x-p.x)-25, dy = abs(post.y-p.y)-25;
+            int d = (dx>0 ? dx*dx : 0) + (dy>0 ? dy*dy : 0);
+            if (d<nearest) nearest=d;
+        }
+    }
     return nearest;
 }
 
@@ -93,11 +104,22 @@ static int turn_radius(const RaceConfig *c)
 
 bool Route_TurnClear(const RaceConfig *c, FieldPoint p)
 {
+    return Route_MapTurnClear(c,NULL,p);
+}
+
+bool Route_MapTurnClear(const RaceConfig *c, const ObstacleMap *map, FieldPoint p)
+{
     int radius = turn_radius(c);
-    return clearance_squared(c,p) > radius*radius;
+    return clearance_squared(c,map,p) > radius*radius;
 }
 
 bool Route_PlaceTurn(const RaceConfig *c, FieldPoint from, Route *route, unsigned *before)
+{
+    return Route_MapPlaceTurn(c,NULL,from,route,before);
+}
+
+bool Route_MapPlaceTurn(const RaceConfig *c, const ObstacleMap *map, FieldPoint from,
+                        Route *route, unsigned *before)
 {
     /* X、Y 可能各差 arrival_mm。沿空场路线选净空最大处，等距优先复用拐点。
      * 不在起终点转身，新增的两段都至少留 100 mm 给定距控制。 */
@@ -113,7 +135,7 @@ bool Route_PlaceTurn(const RaceConfig *c, FieldPoint from, Route *route, unsigne
         if (!length || (dx && dy)) return false;
         for (mm=0; mm<length; mm+=STEP) {
             FieldPoint p = {from.x + mm*(dx/length), from.y + mm*(dy/length)};
-            int space = clearance_squared(c,p);
+            int space = clearance_squared(c,map,p);
             if (mm == 0 && i == 0) continue;
             if (mm && (route->count == MAX_WAYPOINTS || mm < 100 || length-mm < 100)) continue;
             if (space > radius*radius && (space > best || (space == best && split && !mm))) {

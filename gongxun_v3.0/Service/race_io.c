@@ -494,8 +494,8 @@ void RaceIo_Poll(RaceIo *io, Race *r, uint32_t now)
         return;
     }
     if (io->ticket != order->ticket) {
-        if (order->action.type == TURN_TO && (!Route_TurnClear(r->cfg,io->encoder_position) ||
-            (io->pose_control && !Route_TurnClear(r->cfg,io->control_position)))) {
+        if (order->action.type == TURN_TO && (!Route_MapTurnClear(r->cfg,&r->map,io->encoder_position) ||
+            (io->pose_control && !Route_MapTurnClear(r->cfg,&r->map,io->control_position)))) {
             Race_Fail(r,"turn_space");
             return;
         }

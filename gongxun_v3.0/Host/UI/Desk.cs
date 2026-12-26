@@ -414,7 +414,7 @@ namespace Gongxun.Host
                 Notify("请在粗加工放料页准备后使用分步或连跑按钮。",true);
                 return false;
             }
-            if (request.Type=="race" && (request.Word(1)=="segment" || request.Word(1)=="chassis") &&
+            if (request.Type=="race" && (request.Word(1)=="segment" || request.Word(1)=="chassis" || request.Word(1)=="survey" || request.Word(1)=="stow") &&
                 (Pages[active]!=race || !race.SendingRemote || simulator!=null)) {
                 Notify("请在整场与单件页使用分段准备或空场底盘准备。",true);
                 return false;
@@ -511,12 +511,13 @@ namespace Gongxun.Host
             }
             if (simulator == null && request.Type == "race" &&
                 (request.Word(1) == "ready" || request.Word(1) == "trial" || request.Word(1) == "blind" ||
-                 request.Word(1) == "chassis" || request.Word(1)=="segment"))
+                 request.Word(1) == "chassis" || request.Word(1)=="survey" || request.Word(1)=="segment"))
             {
                 bool single = request.Word(1) == "trial" || request.Word(1) == "blind";
                 bool blind = request.Word(1) == "blind";
                 bool segment = request.Word(1)=="segment";
-                bool bareChassis = request.Word(1) == "chassis" || segment;
+                bool surveyRun=request.Word(1)=="survey";
+                bool bareChassis = surveyRun || request.Word(1) == "chassis" || segment;
                 int words = request.Words.Length;
                 int mount;
                 bool mountOk = int.TryParse(request.Word(bareChassis ? 4 : 2),out mount)
@@ -540,8 +541,9 @@ namespace Gongxun.Host
                         (segment ? race.SegmentLabel()+"\n请把车中心放在所选出发点，核对 IMU 安装方向。\n" :
                         race.MotionLabel()+"\n将从启停区 " + profile["zone"].Value + " 实车出发，经过扫码、原料、加工、暂存工位后回到起点。\n请把车摆在启停区中心，车头朝扫码侧（+X）。\n") +
                         "按场地图看，车头在原料区朝右、粗加工区朝左、暂存区朝上，让车左侧对准工位。\n"+
+                        (surveyRun ? "请确认三轴收拢、雷达伸出到位、车静止且车道无人。按 300 mm 以上外廓核算。先扫描，不发车。核实柱位后单独收回。\n" :
                         "途中会原地转向。按起点提示摆车，收好机械臂和雷达，确认线束不外伸。\n" +
-                        "本次没有雷达避障。确认仅进入准备，清空车道后点“上位机启动”。\n"+
+                        "本次没有雷达避障。确认仅进入准备，清空车道后点“上位机启动”。\n")+
                         "保持本页打开，按 Esc 或点停止，断联会请求停车。",
                         "确认空场底盘实车测试",MessageBoxButton.OKCancel,MessageBoxImage.Warning,MessageBoxResult.Cancel);
                     if (answer!=MessageBoxResult.OK || !Connected || link!=original || !profile.BenchSynced ||

@@ -6,6 +6,9 @@ namespace Gongxun.Host
     internal static class RaceMessages
     {
         private static readonly Dictionary<string,string> Names = new Dictionary<string,string> {
+            {"radar_pwm","未保持指定雷达脉宽，请检查插座、实测值和展开状态"},
+            {"map_empty","带柱巡航未扫到柱子，请核对遮挡和雷达标定"},
+            {"map_expired","地图准备已超过 90 秒，请重新核对起点并扫描"},
             {"host_lost","上位机连接超时，实车已中止，请确认停稳"},
             {"turn","原地转向"}, {"turn_space","沿途转身空间不足，请检查车体外廓、余量和工位坐标"},
             {"turn_failed","转向反向、停滞或超时，请检查轮向和 IMU"},

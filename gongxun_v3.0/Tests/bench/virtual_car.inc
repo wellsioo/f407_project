@@ -712,6 +712,42 @@ static void check_offline_chassis(void)
     inertial_peer=false;
     watch_chassis_only = wire_delay = false;
     binary_peer = NULL;
+    simulated_zone=1;
+    watch_chassis_only=true;
+    virtual_yaw=0;
+    unsigned long hash=(unsigned long)RaceConfig_Hash(&c);
+    sprintf(cmd,"race survey %lu pc 60 3 0 pose 30\n",hash);
+    command(cmd,"");
+    idle_for(150);
+    command("race status\n","error=radar_pwm");
+    command("cfg hold 1 1850\n","state=hold");
+    command(cmd,"");
+    unsigned before_map=motor_moves;
+    for (i=0;i<5100;++i) { vehicle_tick(); assert(motor_moves==before_map && TIM3->CCR1==1850); }
+    command("race status\n","survey=review posts=1");
+    assert(strstr((char *)bytes,"ready=0") && strstr((char *)bytes,"p=4B04B0"));
+    ticket=strtoul(strstr((char *)bytes,"ticket=")+7,NULL,10);
+    sprintf(cmd,"race go %lu %lu\n",hash,ticket);
+    command(cmd,"host_not_ready");
+    command("race stow 0\n","ERR RACE");
+    assert(TIM3->CCR1==1850);
+    sprintf(cmd,"race stow %lu\n",ticket);
+    command(cmd,"");
+    for (i=0;i<800;++i) { vehicle_tick(); assert(motor_moves==before_map); }
+    command("race status\n","survey=check");
+    assert(strstr((char *)bytes,"ready=1") && TIM3->CCR1==1100);
+    sprintf(cmd,"race go %lu %lu\n",hash,ticket);
+    command(cmd,"");
+    sprintf(cmd,"race beat %lu\n",ticket);
+    for (i=0;i<300000 && RaceApp_Locked();++i) {
+        if ((i%200)==100) inject(PORT_DEBUG,cmd,strlen(cmd));
+        vehicle_tick();
+    }
+    command("race status\n","mode=chassis state=done stage=finish");
+    assert(strstr((char *)bytes,"p=4B04B0") && MotorBus_Idle());
+    command("pwm off\n","");
+    watch_chassis_only=false;
+    puts("PASS surveyed circuit: fresh map, stow ticket, pose control, left docking, return");
     puts("PASS offline chassis: both zones, three positioning modes, no round deadline, advance, stop and lost link");
     puts("PASS live coordinates: encoder and IMU while strafing in segment and full-course tests");
     puts("PASS stop recheck: transient speed, -1 RPM with stable position, and encoder creep fault");

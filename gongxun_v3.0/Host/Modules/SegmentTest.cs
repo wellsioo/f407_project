@@ -19,6 +19,40 @@ namespace Gongxun.Host
         private readonly TextBlock legHint=UI.Text("",12,UI.Muted);
         private readonly TextBlock legResult=UI.Text("",13,UI.Mint);
         private string expectedLeg;
+        private bool expectSurvey;
+        private uint reviewTicket;
+        private readonly WrapPanel radarRow=new WrapPanel();
+        private readonly TextBlock radarTip=UI.Text("",13,UI.Gold);
+        private Button extendRadar, surveyRoute, stowRadar, retractRadar;
+
+        internal void RadarHold(bool extend)
+        {
+            if (!live() || running || !profile.BenchSynced || profile["servo[2].port"].Value!=1) {
+                Warn("请先连接实车、停止任务，并下发包含 PB4 雷达的示教范围。");
+                return;
+            }
+            int width=profile[extend?"scan_out_us":"scan_in_us"].Value;
+            if (Send("cfg hold 1 "+width)) radarTip.Text="已请求"+(extend?"伸出":"收回")+" "+width+" µs，请目视核对到位。";
+        }
+
+        private void StowSurvey()
+        {
+            uint current=reviewTicket;
+            if (current==0 || !live() || !hostArmed || !expectSurvey || clock()-lastChassis>=750) return;
+            if (MessageBox.Show("已逐一核对地图柱位和实物、起点及车头，无漏检、误报，收回路径无干涉？确认只收回雷达。",
+                "核实障碍地图",MessageBoxButton.OKCancel,MessageBoxImage.Warning,MessageBoxResult.Cancel)!=MessageBoxResult.OK) return;
+            if (current==reviewTicket && live() && hostArmed && expectSurvey && clock()-lastChassis<750 &&
+                RemoteCommand("race stow "+current)) reviewTicket=0;
+        }
+
+        private void RadarControls(bool available)
+        {
+            if (surveyRoute==null) return;
+            extendRadar.IsEnabled=retractRadar.IsEnabled=surveyRoute.IsEnabled=available && live();
+            stowRadar.IsEnabled=live() && reviewTicket!=0 && hostArmed && expectSurvey && clock()-lastChassis<750 &&
+                Field.Pose!=null && Field.Pose.State=="idle" && Field.Pose.Posts.Count>0 && Field.Pose.Zone==profile["zone"].Value;
+            radarRow.Visibility=segmentTools.Visibility;
+        }
 
         private int LegZone {
             get {
@@ -78,6 +112,15 @@ namespace Gongxun.Host
             segmentTools.Children.Add(route);
             segmentTools.Children.Add(legHint);
             View.Children.Add(segmentTools);
+            extendRadar=UI.Button("① 伸出保持",()=>RadarHold(true));
+            surveyRoute=UI.Button("② 扫柱并预检全程",()=>PrepareChassis(false,true));
+            stowRadar=UI.Button("③ 核图后收回",StowSurvey);
+            retractRadar=UI.Button("单独收回",()=>RadarHold(false));
+            foreach(var widget in new UIElement[]{UI.Text("带柱全程   ",14,UI.Mint),extendRadar,surveyRoute,stowRadar,retractRadar,radarTip})
+                radarRow.Children.Add(widget);
+            radarTip.TextWrapping=TextWrapping.Wrap;
+            radarTip.Text="先收臂、核实伸出净空。收回后再点上位机启动";
+            View.Children.Add(radarRow);
             View.Children.Add(legResult);
             foreach (var box in new[]{legFrom,legTo,legAdvance,legMode,legMount,controller})
                 box.SelectionChanged+=delegate { RefreshLeg(); };
@@ -105,6 +148,7 @@ namespace Gongxun.Host
             if (!int.TryParse(legRpm.Text,out rpm) || !int.TryParse(turnRpm.Text,out turn) ||
                 f.Get("setup")!=Kind+"-"+rpm+"-"+turn+"-"+PositionModes.WireModes[legMode.SelectedIndex]+"-"+legMount.SelectedIndex)
                 return false;
+            if (expectSurvey!=(f.Get("survey")!="—")) return false;
             if (expectedLeg==null)
                 return f.Get("leg")=="—" && f.Get("zone")==profile["zone"].Value.ToString();
             return expectedLeg==LegKey(rpm) &&
@@ -113,7 +157,7 @@ namespace Gongxun.Host
 
         private void PrepareSegment() { PrepareChassis(true); }
 
-        private void PrepareChassis(bool segment)
+        private void PrepareChassis(bool segment,bool survey=false)
         {
             int rpm,turn;
             if (!live() || running || profile.Busy) return;
@@ -130,10 +174,14 @@ namespace Gongxun.Host
             expectedLeg=segment ? LegKey(rpm) : null;
             string cmd=segment ? "race segment "+profile.Hash+" "+expectedLeg.Replace('-',' ') :
                 "race chassis "+profile.Hash+" pc "+rpm+" "+PositionModes.WireModes[legMode.SelectedIndex]+" "+legMount.SelectedIndex;
+            if (survey) cmd=cmd.Replace("race chassis ","race survey ");
             if (!RemoteCommand(cmd+" "+Kind+" "+turn)) {
                 expectedLeg=null;
                 return;
             }
+            expectSurvey=survey;
+            reviewTicket=0;
+            radarTip.Text=survey?"等待本轮 Q/R 地图，请保持车身静止":"";
             legResult.Text="";
             Note.Text="已请求"+(segment?"分段":"整圈")+"准备，请核对起点和控制方式。";
         }

@@ -26,6 +26,21 @@ static struct {
 } request;
 
 static Race race;
+/* 带柱巡航只在准备阶段请求一次 MAP。准备不产生舵机动作。
+ * 使用者确认柱位才请求收回，再目视核实收回并单独发车。 */
+static struct {
+    ObstacleMap map;
+    uint32_t since, started;
+    bool requested, mapped, allow_stow, stow, retracting;
+} survey;
+
+static bool radar_output(int32_t width)
+{
+    uint16_t us[PWM_COUNT];
+    const ServoLimit *s=&request.cfg.servo[SCANNER];
+    return s->port==PWM_RADAR+1 && (Servo_Readback(us)&(1U<<PWM_RADAR)) &&
+           us[PWM_RADAR]==width && !Servo_TimedBusy();
+}
 static RaceIo io;
 static Rehearsal sim;
 static bool armed, fault_latched;
@@ -163,6 +178,8 @@ static bool reserve(const RaceConfig *c, RunMode mode, unsigned number, const ch
     request.test.source.mount = (uint8_t)mount;
     if (test) {
         request.test = *test;
+        /* 地图按实车 300×280 mm 的大边保守规划，兼容旧的 280 mm 档案。 */
+        if (test->survey && request.cfg.body_mm<300) request.cfg.body_mm=300;
         if (test->from && test->from <= SITE_HOME2) request.cfg.zone = (int32_t)test->from;
         if (test->to && test->to <= SITE_HOME2) request.cfg.zone = (int32_t)test->to;
     }
@@ -181,6 +198,7 @@ static bool reserve(const RaceConfig *c, RunMode mode, unsigned number, const ch
         ++remote.ticket;
         if (!remote.ticket) ++remote.ticket;
     }
+    survey.allow_stow = survey.stow = false;
     request.reserved = request.pending = true;
     Runtime_Unlock();
     return true;
@@ -206,12 +224,18 @@ static bool valid_test(const SegmentTest *t)
 bool RaceApp_Circuit(const RaceConfig *cfg, const SegmentTest *t)
 {
     if (!valid_test(t) || t->from || t->to || t->advance) return false;
+    if (t->survey) {
+        const ServoLimit *s=&cfg->servo[SCANNER];
+        if (s->port!=PWM_RADAR+1 || cfg->scan_in_us==cfg->scan_out_us ||
+            cfg->scan_in_us<s->low || cfg->scan_in_us>s->high ||
+            cfg->scan_out_us<s->low || cfg->scan_out_us>s->high) return false;
+    }
     return reserve(cfg,RUN_CHASSIS,0,NULL,false,t,0U);
 }
 
 bool RaceApp_Segment(const RaceConfig *cfg, const SegmentTest *t)
 {
-    if (!valid_test(t) || t->from < SITE_HOME1 || t->from > SITE_STORE ||
+    if (!valid_test(t) || t->survey || t->from < SITE_HOME1 || t->from > SITE_STORE ||
         t->to < SITE_HOME1 || t->to > SITE_STORE || t->from == t->to ||
         (t->from <= SITE_HOME2 && t->to <= SITE_HOME2)) return false;
     return reserve(cfg, RUN_CHASSIS, 0, NULL, false, t, 0U);
@@ -220,6 +244,19 @@ bool RaceApp_Segment(const RaceConfig *cfg, const SegmentTest *t)
 bool RaceApp_FromPower(const RaceConfig *cfg)
 {
     return reserve(cfg, RUN_AUTO, 0, NULL, true, NULL, 0U);
+}
+
+bool RaceApp_Stow(uint32_t ticket)
+{
+    Runtime_Lock();
+    bool ok = request.reserved && !request.abort && request.test.survey &&
+              survey.allow_stow && ticket==remote.ticket;
+    if (ok) {
+        survey.allow_stow=false;
+        survey.stow=true;
+    }
+    Runtime_Unlock();
+    return ok;
 }
 
 bool RaceApp_Go(uint32_t ticket)
@@ -267,7 +304,7 @@ static void release_request(void)
     standby = 0;
     armed = false;
     if (moves_hardware(request.mode) && request.mode != RUN_CHASSIS) Screen_Cancel();
-    if (observes(request.mode)) PiLink_Cancel();
+    if (observes(request.mode) || request.test.survey) PiLink_Cancel();
     Runtime_Lock();
     request.reserved = false;
     Runtime_Unlock();
@@ -303,6 +340,10 @@ static void start(uint32_t now)
     } else if (request.mode == RUN_CHASSIS) {
         const SegmentTest *t = &request.test;
         Race_BeginChassis(&race, &request.cfg, now);
+        if (t->survey) {
+            race.map=survey.map;
+            PiLink_Cancel();
+        }
         if (t->rpm) {
             race.test_step_mm = leg_limit(&request.cfg,t->rpm,t->source.mode == LOC_IMU);
             if (race.test_step_mm < 25U) Race_Fail(&race,"trial");
@@ -341,6 +382,70 @@ static bool start_from_host(uint32_t now, bool ready)
     return go;
 }
 
+/* 逐段沿实际任务顺序预检，整张地图和外廓固定到本次启动。
+ * 每次调度只推进一条虚拟指令，不经过 RaceIo 的执行入口。 */
+static const char *survey_poll(uint32_t now, bool *ready)
+{
+    const RaceConfig *c=&request.cfg;
+    const ServoLimit *s=&c->servo[SCANNER];
+    bool stow;
+    *ready=false;
+    if (now-survey.started>=90000U) return "map_expired";
+    if (!radar_output(survey.retracting ? c->scan_in_us : c->scan_out_us)) return "radar_pwm";
+    if (!survey.requested) {
+        if (now-survey.started>3500U+(unsigned)s->wait_ms) return "pi_lost";
+        if (!PiLink_Alive(now) || now-survey.started<(unsigned)s->wait_ms) return NULL;
+        RaceOrder order={.action={.type=SCAN_MAP},.ticket=remote.ticket};
+        if (!PiLink_Probe(&order,c->zone,now)) return "dispatch";
+        survey.requested=true;
+        survey.since=now;
+        return NULL;
+    }
+    if (!survey.map.count) {
+        RaceReply reply;
+        if (now-survey.since>=(uint32_t)c->scan_ms) return "map_timeout";
+        if (!PiLink_Alive(now)) return "pi_lost";
+        if (!PiLink_Reply(&reply)) return NULL;
+        if (reply.error) return reply.error;
+        if (!reply.map.count || reply.ticket!=remote.ticket) return "map_empty";
+        survey.map=reply.map;
+        if (!Race_BeginChassis(&race,c,now)) return race.error;
+        race.map=survey.map;
+        return NULL;
+    }
+    if (!survey.mapped) {
+        const RaceOrder *o=Race_Next(&race,now);
+        if (o) {
+            RaceReply reply={.ticket=o->ticket};
+            if (o->action.type!=DRIVE_LINE && o->action.type!=TURN_TO) return "dispatch";
+            Race_Reply(&race,&reply,now);
+        }
+        if (race.state==RACE_FAULT) return race.error;
+        if (race.state!=RACE_DONE) return NULL;
+        survey.mapped=true;
+        race.position=Route_Home(c);
+        race.started=survey.started;
+        Runtime_Lock();
+        survey.allow_stow=true;
+        Runtime_Unlock();
+        reported_at=now-300U;
+    }
+    Runtime_Lock();
+    stow=survey.stow && !request.abort;
+    survey.stow=false;
+    Runtime_Unlock();
+    if (stow) {
+        Servo_Configure(PWM_RADAR,(uint16_t)s->low,(uint16_t)s->high);
+        bool ok=Servo_Hold(PWM_RADAR,(uint16_t)c->scan_in_us);
+        Servo_LockAll();
+        if (!ok) return "radar_pwm";
+        survey.since=now;
+        survey.retracting=true;
+    }
+    *ready=survey.retracting && now-survey.since>=(uint32_t)s->wait_ms;
+    return NULL;
+}
+
 static void wait_chassis_command(uint32_t now)
 {
     char line[RACE_LINE_SIZE];
@@ -348,6 +453,20 @@ static void wait_chassis_command(uint32_t now)
     const char *xy = t->source.mode==LOC_IMU ? Attitude_XYReady() : "off";
     bool ready = RaceIo_ReadyMode(RACE_IO_CHASSIS, now);
     if (t->source.mode==LOC_IMU && strcmp(xy,"ready")) ready=false;
+    const char *phase=NULL;
+    if (t->survey) {
+        bool retracted;
+        PiLink_Poll(now);
+        const char *error=survey_poll(now,&retracted);
+        if (error) {
+            snprintf(line,sizeof(line),"RACE mode=chassis state=fault stage=survey error=%s survey=failed",error);
+            publish(line,now,NULL);
+            release_request();
+            return;
+        }
+        ready=ready && retracted;
+        phase=!survey.mapped ? "scan" : !survey.retracting ? "review" : !retracted ? "stowing" : "check";
+    }
     if (start_from_host(now,ready)) return;
     if (now - reported_at >= 300U) {
         HeadingSample h = Attitude_Heading();
@@ -366,7 +485,16 @@ static void wait_chassis_command(uint32_t now)
                      (unsigned)t->from,(unsigned)t->to,(unsigned)t->rpm,
                      (unsigned)t->source.mode,(unsigned)t->source.mount,(unsigned)t->advance);
         }
-        publish(line,now,NULL);
+        if (phase) {
+            char field[RACE_LINE_SIZE];
+            size_t n=strlen(line);
+            snprintf(line+n,sizeof(line)-n," survey=%s posts=%u",phase,(unsigned)survey.map.count);
+            if (survey.mapped) {
+                race.state=RACE_IDLE;
+                RaceStatus_Field(field,&race,"chassis",race.position,0,false,now);
+                publish_snapshot(line,now,NULL,field);
+            } else publish(line,now,NULL);
+        } else publish(line,now,NULL);
     }
 }
 
@@ -472,7 +600,13 @@ void RaceApp_Poll(uint32_t now)
         screen_retry = now;
         standby = request.from_power ? 3U : 0U;
         reported_at = now - 300U;
-        if (real && !RaceIo_OpenMode(&request.cfg, io_mode(), now)) {
+        if (request.test.survey) {
+            survey.started=now;
+            survey.requested=survey.mapped=survey.retracting=false;
+            survey.map.count=0;
+        }
+        if (real && (!RaceIo_OpenMode(&request.cfg, io_mode(), now) ||
+            (request.test.survey && !PiLink_Open((uint32_t)request.cfg.pi_baud,now)))) {
             record_and_show_fault(NULL, "ports", CHECK_ROBOT);
             publish("RACE mode=- state=fault stage=check error=ports err_code=E39 tol=0 warn=-", now, NULL);
             release_request();

@@ -15,6 +15,9 @@ typedef struct {
 } Route;
 
 FieldPoint Route_Home(const RaceConfig *cfg);
+bool Route_MapTurnClear(const RaceConfig *cfg, const ObstacleMap *map, FieldPoint center);
+bool Route_MapPlaceTurn(const RaceConfig *cfg, const ObstacleMap *map, FieldPoint from,
+                        Route *route, unsigned *before);
 /* 空场专用。在已有路线中插入转身点，返回转身之前要走完的直线数。 */
 bool Route_PlaceTurn(const RaceConfig *cfg, FieldPoint from, Route *route, unsigned *before);
 bool Route_TurnClear(const RaceConfig *cfg, FieldPoint center);

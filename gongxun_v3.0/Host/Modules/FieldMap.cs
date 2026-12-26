@@ -191,7 +191,7 @@ namespace Gongxun.Host
             mapAlert.Background=alarm!="" ? UI.Color("#762536") : caution ? UI.Subtle : UI.Current;
             mapState.Foreground=alarm!="" ? UI.Color("#FFB8B8") : caution ? UI.Gold : UI.Mint;
             string state=p==null ? "等待场地坐标" : p.State=="fault" ? "中止前位置" :
-                p.State=="done" ? "终点记录" : stale ? "数据已过期" : p.Mode=="dry" ? "演练路径点" : "实车估计";
+                p.State=="idle" ? "本轮柱位预览 · 未发车" : p.State=="done" ? "终点记录" : stale ? "数据已过期" : p.Mode=="dry" ? "演练路径点" : "实车估计";
             mapState.Text=state+(alarm!="" ? "  ·  "+alarm : p==null ? "" :
                 stale ? "  ·  保留最后一次估计" : missing ? "  ·  航向未知，按 0° 示意" :
                 "  ·  未触碰已知障碍");
@@ -201,7 +201,7 @@ namespace Gongxun.Host
                 String.Format("{0} {1:0.#} mm    {2}\n{3}",p.EdgeGap < -1e-7 ? "越界" : "距场边",Math.Abs(p.EdgeGap),
                     p.Legacy ? "无柱心坐标" : "障碍柱 "+p.Posts.Count+" 根",
                     p.Mode=="dry" ? "模拟位置，按车头朝 +X 显示" : missing ? "缺少 IMU 航向，碰撞判断仅供参考" :
-                    p.Mode=="chassis" ? "空场模式仅检查固定区域，不会自动停车" : "按回传地图估算，不会自动停车");
+                    p.Mode=="chassis" && p.Posts.Count==0 ? "空场模式仅检查固定区域，不会自动停车" : "按回传地图估算，不会自动停车");
             if (profile["body_mm"].Value<300)
                 note+="\n规划参数 "+profile["body_mm"].Value+" mm 小于实测车长，地图按 300 mm 检查";
             mapDetails.Text=note;

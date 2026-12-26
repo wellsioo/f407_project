@@ -7,7 +7,7 @@ typedef struct {
     TestSite from, to;
     uint16_t rpm;
     PositionSource source;
-    bool advance, pose_control;
+    bool advance, pose_control, survey;
     uint16_t turn_rpm;
 } SegmentTest;
 bool RaceApp_Segment(const RaceConfig *cfg, const SegmentTest *test);
@@ -21,6 +21,7 @@ typedef enum {
 bool RaceApp_Request(const RaceConfig *cfg, RunMode mode, unsigned number, const char *code);
 bool RaceApp_RequestMounted(const RaceConfig *cfg, RunMode mode, unsigned mount);
 bool RaceApp_FromPower(const RaceConfig *cfg);
+bool RaceApp_Stow(uint32_t ticket);
 bool RaceApp_Go(uint32_t ticket);
 bool RaceApp_Beat(uint32_t ticket);
 /* 0 无人值守准备未启用，1/2 为已就绪的启停区，3 等待外设。 */

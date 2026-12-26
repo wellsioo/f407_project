@@ -149,7 +149,7 @@ static void plan_route(Race *r, FieldPoint destination)
     if (r->offline_drive) {
         r->dock_deg = station_heading(r->segment);
         if (r->dock_deg != r->heading_deg &&
-            !Route_PlaceTurn(r->cfg,r->position,&r->route,&r->turn_before)) {
+            !Route_MapPlaceTurn(r->cfg,&r->map,r->position,&r->route,&r->turn_before)) {
             Race_Fail(r,"turn_space");
             return;
         }

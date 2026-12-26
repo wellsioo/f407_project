@@ -72,7 +72,7 @@ namespace Gongxun.Host
             int count;
             string list=f.Get("p");
             if (f.Type!="FIELD" || (p.Mode!="auto" && p.Mode!="chassis" && p.Mode!="dry") ||
-                (p.State!="running" && p.State!="done" && p.State!="fault") ||
+                (!(p.Mode=="chassis" && p.State=="idle" && f.Get("imu")=="0") && p.State!="running" && p.State!="done" && p.State!="fault") ||
                 !uint.TryParse(f.Get("run"),out p.Run) || !uint.TryParse(f.Get("t"),out p.Stamp) ||
                 !int.TryParse(f.Get("zone"),out p.Zone) || (p.Zone!=1 && p.Zone!=2) ||
                 !int.TryParse(f.Get("x"),out p.X) || !int.TryParse(f.Get("y"),out p.Y) ||

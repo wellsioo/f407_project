@@ -384,6 +384,8 @@ static void check_offline_route(void)
     assert(!Route_TurnClear(&c,c.dock[DOCK_PROCESS]));
     assert(!Route_TurnClear(&c,c.dock[DOCK_STORE]));
     assert(Route_TurnClear(&c,(FieldPoint){1200,1200}));
+    ObstacleMap near_turn={.count=1,.post={{1200,1380}}};
+    assert(!Route_MapTurnClear(&c,&near_turn,(FieldPoint){1200,1200}));
     /* 中央直道没有转身空间的短段，必须在发出电机指令之前拒绝。 */
     c.dock[DOCK_RAW] = (FieldPoint){1200,800};
     c.dock[DOCK_PROCESS] = (FieldPoint){1200,600};

@@ -236,6 +236,9 @@ static bool race_command(unsigned n, char **v)
         if (!RaceApp_Abort()) MotorBus_Stop();
         return true;
     }
+    if (n == 3 && !strcmp(v[1],"stow")) {
+        return !editing && Console_Number(v[2],UINT32_MAX,&number) && RaceApp_Stow(number);
+    }
     if (n == 4 && !strcmp(v[1], "go")) {
         if (editing || !hash_matches(&current,v[2]) || !Console_Number(v[3],UINT32_MAX,&number) ||
             !RaceApp_Go(number)) Console_Print("ERR RACE reason=host_not_ready\r\n");
@@ -262,7 +265,7 @@ static bool race_command(unsigned n, char **v)
         if (n == 11U && !test_control(&test,v[9],v[10])) return false;
         return RaceApp_Segment(&current,&test);
     }
-    if (n == 9U && !strcmp(v[1],"chassis") && !strcmp(v[3],"pc")) {
+    if (n == 9U && (!strcmp(v[1],"chassis") || !strcmp(v[1],"survey")) && !strcmp(v[3],"pc")) {
         SegmentTest test = {.from=SITE_NONE};
         uint32_t rpm, mode, mount;
         if ((!applied && !teaching) || !hash_matches(&current,v[2]) ||
@@ -272,6 +275,7 @@ static bool race_command(unsigned n, char **v)
         test.rpm = (uint16_t)rpm;
         test.source.mode = (PositionMode)mode;
         test.source.mount = (uint8_t)mount;
+        test.survey = !strcmp(v[1],"survey");
         return RaceApp_Circuit(&current,&test);
     }
     /* 保留较早的上位机空场准备格式。 */

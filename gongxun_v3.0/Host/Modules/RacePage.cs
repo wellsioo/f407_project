@@ -222,6 +222,7 @@ namespace Gongxun.Host
             bool local = loading || replay.Count > 0;
             bool canUse = !running && !profile.Busy && !local;
             SyncPolicyBoxes();
+            RadarControls(canUse);
             tolerantBox.IsEnabled = chassisOnlyBox.IsEnabled = canUse;
             faultRead.IsEnabled = faultClear.IsEnabled = live() && canUse;
             cameraTools.Visibility = live() && trial.Visibility==Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
@@ -371,6 +372,12 @@ namespace Gongxun.Host
         private void StartRemote()
         {
             if (!CanStartRemote()) { Warn("请等待本轮就绪回包，核对启停区与参数。"); return; }
+            if (expectSurvey) {
+                uint approved=ticket;
+                if (MessageBox.Show("请目视确认雷达已完全收回、车身自扫图后未移动、障碍物未变化。确认后立即按本轮静态地图行驶，无实时避障。",
+                    "启动带柱巡航",MessageBoxButton.OKCancel,MessageBoxImage.Warning,MessageBoxResult.Cancel)!=MessageBoxResult.OK ||
+                    approved!=ticket || !expectSurvey || !CanStartRemote()) return;
+            }
             if (!RemoteCommand("race go "+armedHash+" "+ticket)) { Warn("发车指令未发出。"); return; }
             remoteRunning=true;
             go.IsEnabled=false;
@@ -382,12 +389,13 @@ namespace Gongxun.Host
 
         internal void LeaveRun()
         {
-            if (remoteRunning || hostArmed) Stop();
+            if (remoteRunning || hostArmed || expectSurvey) Stop();
         }
 
         internal void Stop()
         {
             expectedLeg=null;
+            expectSurvey=false; reviewTicket=0;
             remoteRunning=hostArmed=false;
             ticket=0;
             go.IsEnabled=false;
@@ -401,6 +409,7 @@ namespace Gongxun.Host
         public override void Reset()
         {
             expectedLeg=null;
+            expectSurvey=false; reviewTicket=0; radarTip.Text="";
             legMode.SelectedIndex=PositionModes.Kalman;
             legMount.SelectedIndex=legAdvance.SelectedIndex=0;
             controller.SelectedIndex=0;
@@ -548,7 +557,13 @@ namespace Gongxun.Host
                     !uint.TryParse(f.Get("hash"),out armedHash) || !uint.TryParse(f.Get("ticket"),out ticket))
                     ticket=0;
             }
-            string prefix = chassisRun ? "空场底盘" : mode == "look" ? "只读观察" : mode == "dry" ? "演练" : mode == "blind" ? "无视觉单件" : mode == "trial" ? "单件" : mode == "auto" ? "实车" : "待机";
+            bool mapped = chassisRun && (expectSurvey || f.Get("survey")!="—" || (Field.Pose!=null && Field.Pose.Posts.Count>0));
+            reviewTicket=0;
+            if (hostArmed && expectSurvey && f.Get("survey")=="review" && MatchLeg(f) &&
+                f.Get("hash")==profile.Hash.ToString() && profile.BenchSynced)
+                uint.TryParse(f.Get("ticket"),out reviewTicket);
+            if (!running) expectSurvey=false;
+            string prefix = chassisRun ? (mapped?"带柱巡航":"空场底盘") : mode == "look" ? "只读观察" : mode == "dry" ? "演练" : mode == "blind" ? "无视觉单件" : mode == "trial" ? "单件" : mode == "auto" ? "实车" : "待机";
             headline.Foreground = fault ? UI.Red : UI.Mint;
             headline.Text = prefix + "    " + (fault ? (f.Get("error")=="canceled" ? "已取消，请确认车轮停稳" : "已中止  " + Name(f.Get("error"))) :
                 state == "armed" ? "等待上位机启动" : state == "idle" ? "等待准备" :
@@ -567,6 +582,16 @@ namespace Gongxun.Host
                         f.Get("xy")!="—" && f.Get("xy")!="off" && f.Get("xy")!="ready" ? InertialComparison.Status(f.Get("xy")) :
                         f.Get("ready")!="1" ? "等待主控就绪" :
                         CanStartRemote() ? "IMU 在线，清空车道后点“上位机启动”" : "请停止并重新同步参数";
+                    if (mapped) {
+                        radarTip.Text=!expectSurvey ? "请停止并重新准备" :
+                            f.Get("survey")=="scan" ? "正在扫柱和预检全程" :
+                            f.Get("survey")=="review" ? "已收到 "+f.Get("posts")+" 根柱，逐一核图后收回" :
+                            f.Get("survey")=="stowing" ? "正在收回，请目视确认" : "目视确认收回后再启动";
+                        detail.Text="启停区 "+f.Get("zone")+"    "+(f.Get("survey")=="check" ? hint : radarTip.Text);
+                        telemetry.Text="本轮静态地图，90 秒内启动。无实时避障，切页取消。";
+                        EnableControls();
+                        return;
+                    }
                     detail.Text=(expectedLeg==null ? "本轮 "+f.Get("zone")+" 区" : SegmentLabel())+"    "+hint;
                     telemetry.Text=(expectedLeg==null ? MotionLabel()+"   " : "")+"原料 →，粗加工 ←，暂存 ↑。无避障，切页或断联会请求停车。";
                     EnableControls();
@@ -602,7 +627,7 @@ namespace Gongxun.Host
                     detail.Text += "    车头 "+(head/10.0).ToString("0.0")+"°"+
                         (turning ? "  转向中，目标 " : "  目标 ")+target+"°    目标车左 "+left;
                 }
-                telemetry.Text = "空场模式，无实时障碍检测。" + (fault ? (f.Get("err_code")=="—" ? "" : "  故障 " + f.Get("err_code")) :
+                telemetry.Text = (mapped?"按本轮柱位绕行，无实时障碍检测。":"空场模式，无实时障碍检测。") + (fault ? (f.Get("err_code")=="—" ? "" : "  故障 " + f.Get("err_code")) :
                     running ? "  保持本页打开，按 Esc 或点停止。" : "");
                 EnableControls();
                 return;
