@@ -67,9 +67,9 @@ typedef struct {
     uint8_t length;                /* Zero on invalid input. */
 } ZdtFrame;
 
-/* AA envelope, including the outer trailer and up to seven full FD frames. */
+/* Up to seven FD frames and two homogeneous AA envelopes. */
 typedef struct {
-    uint8_t data[117];
+    uint8_t data[119];
     uint8_t length;                /* Zero on invalid input. */
 } ZdtBatch;
 
@@ -78,6 +78,11 @@ typedef enum {
     ZDT_ABSOLUTE = 1,
     ZDT_RELATIVE_TO_CURRENT = 2
 } ZdtPositionMode;
+
+/* X 角度单位 0.1°，主控统一为每圈 65536 计数。 */
+bool zdt_parse_x_config(const uint8_t *data, uint8_t length, ZdtEmmConfig *out);
+bool zdt_normalize_x(ZdtReply *reply);
+uint32_t zdt_x_angle(uint32_t pulses, uint32_t ppr);
 
 bool zdt_pack_enable(ZdtFrame *frame, uint8_t address, bool enable);
 bool zdt_pack_stop(ZdtFrame *frame, uint8_t address);

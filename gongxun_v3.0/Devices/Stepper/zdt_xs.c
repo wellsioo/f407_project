@@ -133,6 +133,40 @@ bool zdt_parse_emm_config(const uint8_t *data, uint8_t length, ZdtEmmConfig *out
     return true;
 }
 
+/* 5.8.3: X 配置无内嵌地址/步距角，地址在首字节，步距角取 1A。
+ * 固定校验、闭环、关闭角度缩放，不能将 Emm 的偏移套到 X。 */
+bool zdt_parse_x_config(const uint8_t *d, uint8_t n, ZdtEmmConfig *out)
+{
+    if (!d || !out || n!=37U || !d[0] || d[1]!=0x42U || d[2]!=37U || d[3]!=24U ||
+        d[5]!=1U || d[6]>5U || d[24]!=0U || d[25]>4U || d[26]!=0U || d[36]!=0x6BU)
+        return false;
+    out->microsteps = d[10] ? d[10] : 256U;
+    out->response = d[25];
+    return true;
+}
+
+bool zdt_normalize_x(ZdtReply *r)
+{
+    if (!r) return false;
+    if (r->command == ZDT_SPEED) {
+        if (r->magnitude>30000U) return false;
+        /* 0.1 RPM 不能被截断成停稳。 */
+        r->magnitude = (r->magnitude+9U)/10U;
+    } else if (r->command == ZDT_POSITION) {
+        uint64_t v = ((uint64_t)r->magnitude*65536U+1800U)/3600U;
+        if (v>INT32_MAX) return false;
+        r->magnitude = (uint32_t)v;
+    }
+    return true;
+}
+
+uint32_t zdt_x_angle(uint32_t pulses, uint32_t ppr)
+{
+    if (ppr!=3200U && ppr!=6400U) return 0;
+    uint64_t v = ((uint64_t)pulses*3600U + ppr/2U)/ppr;
+    return v>UINT32_MAX ? 0 : (uint32_t)v;
+}
+
 /* Sections 5.3.2, 5.3.5, 5.3.7, 5.3.10, 5.3.12, 5.3.15.
  * The last two bytes of all these commands are sync=0 and trailer. */
 static bool frame_start(ZdtFrame *frame, uint8_t address, uint8_t command,

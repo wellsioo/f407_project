@@ -234,7 +234,7 @@ static void test_batch_vectors(void)
                                    0x6B6B6B6BUL, ZDT_RELATIVE_TO_CURRENT));
     }
     assert(zdt_pack_x_batch(&batch, frames, 7));
-    assert(batch.length == sizeof(batch.data) && batch.data[3] == 117);
+    assert(batch.length == 117 && batch.data[3] == 117 && sizeof(batch.data) == 119);
     assert(batch.data[116] == 0x6B);
 }
 
@@ -333,8 +333,29 @@ static void test_bad_batch(void)
     assert(batch.length == 0);
 }
 
+static void test_x_units(void)
+{
+    /* 厂商第 105 页 37 字节样例 */
+    uint8_t raw[]={1,0x42,0x25,0x18,0,1,1,2,2,0,0x10,1,0,0,4,0xb0,0xb,0x80,0xb,
+        0xb8,3,0xe8,5,7,0,1,0,1,0,8,8,0x98,7,0xd0,0,8,0x6b};
+    ZdtEmmConfig c;
+    assert(zdt_parse_x_config(raw,sizeof(raw),&c) && c.microsteps==16 && c.response==1);
+    assert(!zdt_parse_emm_config(raw,sizeof(raw),&c) && !zdt_parse_x_config(raw,33,&c));
+    raw[26]=1;
+    assert(!zdt_parse_x_config(raw,sizeof(raw),&c));
+    ZdtReply r={.command=ZDT_SPEED,.magnitude=1,.negative=true};
+    assert(zdt_normalize_x(&r) && r.magnitude==1 && r.negative);
+    r.command=ZDT_POSITION; r.magnitude=3600;
+    assert(zdt_normalize_x(&r) && r.magnitude==65536 && r.negative);
+    r.magnitude=UINT32_MAX;
+    assert(!zdt_normalize_x(&r));
+    assert(zdt_x_angle(3200,3200)==3600 && zdt_x_angle(3200,6400)==1800);
+    puts("PASS X config, malformed replies, signed position, nonzero speed and scale");
+}
+
 int main(void)
 {
+    test_x_units();
     test_queries();
     test_faults();
     test_emm_config();
