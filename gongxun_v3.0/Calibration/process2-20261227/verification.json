@@ -1,0 +1,115 @@
+{
+  "green2": {
+    "frames": 12,
+    "green": 12,
+    "empty": 0,
+    "readings": [
+      {
+        "color": 4,
+        "slot": 2,
+        "dx": 2,
+        "dy": 1,
+        "radius": 37,
+        "confidence": 92
+      },
+      {
+        "color": 4,
+        "slot": 2,
+        "dx": 2,
+        "dy": 1,
+        "radius": 37,
+        "confidence": 93
+      },
+      {
+        "color": 4,
+        "slot": 2,
+        "dx": 1,
+        "dy": 0,
+        "radius": 37,
+        "confidence": 93
+      },
+      {
+        "color": 4,
+        "slot": 2,
+        "dx": 2,
+        "dy": 1,
+        "radius": 37,
+        "confidence": 93
+      },
+      {
+        "color": 4,
+        "slot": 2,
+        "dx": 1,
+        "dy": 0,
+        "radius": 37,
+        "confidence": 93
+      },
+      {
+        "color": 4,
+        "slot": 2,
+        "dx": 2,
+        "dy": 1,
+        "radius": 37,
+        "confidence": 93
+      },
+      {
+        "color": 4,
+        "slot": 2,
+        "dx": 1,
+        "dy": 0,
+        "radius": 37,
+        "confidence": 92
+      },
+      {
+        "color": 4,
+        "slot": 2,
+        "dx": 2,
+        "dy": 1,
+        "radius": 37,
+        "confidence": 92
+      },
+      {
+        "color": 4,
+        "slot": 2,
+        "dx": 2,
+        "dy": 1,
+        "radius": 37,
+        "confidence": 92
+      },
+      {
+        "color": 4,
+        "slot": 2,
+        "dx": 2,
+        "dy": 1,
+        "radius": 37,
+        "confidence": 92
+      },
+      {
+        "color": 4,
+        "slot": 2,
+        "dx": 2,
+        "dy": 1,
+        "radius": 37,
+        "confidence": 93
+      },
+      {
+        "color": 4,
+        "slot": 2,
+        "dx": 1,
+        "dy": 1,
+        "radius": 37,
+        "confidence": 93
+      }
+    ]
+  },
+  "empty": {
+    "frames": 96,
+    "green": 0,
+    "empty": 96
+  },
+  "tray": {
+    "frames": 60,
+    "green": 0,
+    "empty": 0
+  }
+}

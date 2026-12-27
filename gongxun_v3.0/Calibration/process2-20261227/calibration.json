@@ -1,0 +1,511 @@
+{
+  "station": "粗加工 2 号环",
+  "state": "候选，未下发，未闭环验收",
+  "gap_car_edge_to_process_edge_mm": 30,
+  "gap_source": "用户现场量取，固定车身，未据此换算像素或修改停车点",
+  "axis_order": [
+    5,
+    6,
+    7
+  ],
+  "height": "6 轴沿用观察位 0，各轴与照片非同步采集",
+  "camera": "USB Camera",
+  "size": [
+    640,
+    480
+  ],
+  "reference_integer_px": [
+    344,
+    265
+  ],
+  "git_base": "6cf454931965064366f657f39c2425cb913b677a",
+  "source_sha256": {
+    "process_rings.py": "eaaf5ba0399bed1029bab58833e75074d280916b9ccfae8696dced720d8cb494",
+    "vision.py": "3e0416539cd720747deffeeb74b0b428fd169465ec9092f4ae1621aa679f3beb",
+    "usb_ring.py": "8c31d7a67d7f335b90fc0936a9deb41fae9a713e04a9ba80bc16d14e01175a19",
+    "settings.ini": "0267c3865afcfdb2c0e322b3b6452fc47c7643649fe9177e7988cc162d490ede"
+  },
+  "template_sha256": "8d903d22a06190b2a2f9c0ff1fd46841fc5967edc18ae65b13b3ef3bf55599b8",
+  "groups": {
+    "retake01": {
+      "axes": [
+        4903,
+        0,
+        1364
+      ],
+      "note": "现场确认对中，5、7 轴取用户提供值",
+      "rings": {
+        "1": {
+          "count": 24,
+          "median_xy_inner_radius": [
+            133.6763916015625,
+            267.3135986328125,
+            35.727030754089355
+          ],
+          "std_xy_radius": [
+            0.006559314290301962,
+            0.0055311929390529915,
+            0.009043985302814172
+          ]
+        },
+        "2": {
+          "count": 24,
+          "median_xy_inner_radius": [
+            343.977294921875,
+            264.63206481933594,
+            35.187750816345215
+          ],
+          "std_xy_radius": [
+            0.0047122936776664666,
+            0.0065283844967227575,
+            0.0077629822897563065
+          ]
+        },
+        "3": {
+          "count": 24,
+          "median_xy_inner_radius": [
+            557.0993347167969,
+            263.26416015625,
+            36.479798316955566
+          ],
+          "std_xy_radius": [
+            0.003931805508762991,
+            0.004917291881214389,
+            0.008838066890989819
+          ]
+        }
+      },
+      "report": {
+        "slot": 2,
+        "reference_px": [
+          344,
+          265
+        ],
+        "frames": 24,
+        "candidates": 24,
+        "duplicates": 0,
+        "stable_windows": 22,
+        "min_confidence": 80,
+        "offset_px": [
+          0,
+          0
+        ]
+      },
+      "delta_xy_subpixel": [
+        0.0,
+        0.0
+      ],
+      "predicted_return_subpixel": [
+        0.0,
+        0.0
+      ],
+      "predicted_return_integer": [
+        0,
+        0
+      ],
+      "axis_difference_to_reference": [
+        0,
+        0
+      ],
+      "inside_pixel_tol": true
+    },
+    "rotateA5159": {
+      "axes": [
+        5159,
+        0,
+        1364
+      ],
+      "note": "5 轴实读，7 轴按保持原位记录",
+      "rings": {
+        "1": {
+          "count": 22,
+          "median_xy_inner_radius": [
+            94.62212371826172,
+            307.76837158203125,
+            35.59996223449707
+          ],
+          "std_xy_radius": [
+            0.007415026367596442,
+            0.010271753439784514,
+            0.00657352028427977
+          ]
+        },
+        "2": {
+          "count": 24,
+          "median_xy_inner_radius": [
+            301.76895904541016,
+            270.1044158935547,
+            35.027252197265625
+          ],
+          "std_xy_radius": [
+            0.007532580809592002,
+            0.005617854604369032,
+            0.010505638981091723
+          ]
+        },
+        "3": {
+          "count": 24,
+          "median_xy_inner_radius": [
+            508.8077697753906,
+            233.75548553466797,
+            35.943373680114746
+          ],
+          "std_xy_radius": [
+            0.007056173532051865,
+            0.006740604849826797,
+            0.005841380128800162
+          ]
+        }
+      },
+      "report": {
+        "slot": 2,
+        "reference_px": [
+          344,
+          265
+        ],
+        "frames": 24,
+        "candidates": 24,
+        "duplicates": 0,
+        "stable_windows": 22,
+        "min_confidence": 80,
+        "offset_px": [
+          -42,
+          5
+        ]
+      },
+      "delta_xy_subpixel": [
+        -42.208335876464844,
+        5.47235107421875
+      ],
+      "predicted_return_subpixel": [
+        -255.79724800109864,
+        -0.17504905700683593
+      ],
+      "predicted_return_integer": [
+        -255,
+        21
+      ],
+      "axis_difference_to_reference": [
+        -256,
+        0
+      ],
+      "inside_pixel_tol": false
+    },
+    "reachB1842": {
+      "axes": [
+        4905,
+        0,
+        1842
+      ],
+      "note": "7 轴拍照前后读到 1842，编码器 37707 和 37705，5 轴随后单独读到 4905，编码器 100453，均 0 RPM",
+      "rings": {
+        "1": {
+          "count": 24,
+          "median_xy_inner_radius": [
+            131.50788497924805,
+            281.37902069091797,
+            35.75356864929199
+          ],
+          "std_xy_radius": [
+            0.006339294885072645,
+            0.004032571673320004,
+            0.009285843133707105
+          ]
+        },
+        "2": {
+          "count": 24,
+          "median_xy_inner_radius": [
+            341.9704055786133,
+            275.0941925048828,
+            35.22237205505371
+          ],
+          "std_xy_radius": [
+            0.005175639357448737,
+            0.004271449620278422,
+            0.11731501153283232
+          ]
+        },
+        "3": {
+          "count": 24,
+          "median_xy_inner_radius": [
+            555.4882202148438,
+            270.29595947265625,
+            36.57099533081055
+          ],
+          "std_xy_radius": [
+            0.008876774581173974,
+            0.003626555468771453,
+            0.010262634584793312
+          ]
+        }
+      },
+      "report": {
+        "slot": 2,
+        "reference_px": [
+          344,
+          265
+        ],
+        "frames": 24,
+        "candidates": 24,
+        "duplicates": 0,
+        "stable_windows": 22,
+        "min_confidence": 80,
+        "offset_px": [
+          -2,
+          10
+        ]
+      },
+      "delta_xy_subpixel": [
+        -2.0068893432617188,
+        10.462127685546875
+      ],
+      "predicted_return_subpixel": [
+        -1.960517349243164,
+        -477.96886375427243
+      ],
+      "predicted_return_integer": [
+        -2,
+        -456
+      ],
+      "axis_difference_to_reference": [
+        -2,
+        -478
+      ],
+      "inside_pixel_tol": false
+    },
+    "reachB1277": {
+      "axes": [
+        4906,
+        0,
+        1277
+      ],
+      "note": "小偏移，仅供检查，5 轴为此前读数",
+      "rings": {
+        "1": {
+          "count": 24,
+          "median_xy_inner_radius": [
+            132.2078857421875,
+            266.5475845336914,
+            35.740471839904785
+          ],
+          "std_xy_radius": [
+            0.005368589987716634,
+            0.005707368464106098,
+            0.006137469647130744
+          ]
+        },
+        "2": {
+          "count": 24,
+          "median_xy_inner_radius": [
+            342.4602966308594,
+            262.8793411254883,
+            35.18080997467041
+          ],
+          "std_xy_radius": [
+            0.0037617299493020186,
+            0.004123455371988886,
+            0.006132423746883429
+          ]
+        },
+        "3": {
+          "count": 24,
+          "median_xy_inner_radius": [
+            555.4141387939453,
+            260.44708251953125,
+            36.44510459899902
+          ],
+          "std_xy_radius": [
+            0.007967533107317867,
+            0.005065255930932162,
+            0.008799016082121114
+          ]
+        }
+      },
+      "report": {
+        "slot": 2,
+        "reference_px": [
+          344,
+          265
+        ],
+        "frames": 24,
+        "candidates": 24,
+        "duplicates": 0,
+        "stable_windows": 22,
+        "min_confidence": 80,
+        "offset_px": [
+          -2,
+          -2
+        ]
+      },
+      "delta_xy_subpixel": [
+        -1.516998291015625,
+        -1.7527236938476562
+      ],
+      "predicted_return_subpixel": [
+        -11.142943115234376,
+        91.32328468322754
+      ],
+      "predicted_return_integer": [
+        -14,
+        106
+      ],
+      "axis_difference_to_reference": [
+        -3,
+        87
+      ],
+      "inside_pixel_tol": true
+    },
+    "reachB1849": {
+      "axes": [
+        null,
+        0,
+        1849
+      ],
+      "note": "现场报 1849，停稳复读 1842，此组不拟合",
+      "rings": {
+        "1": {
+          "count": 24,
+          "median_xy_inner_radius": [
+            131.49013900756836,
+            281.3583679199219,
+            35.752458572387695
+          ],
+          "std_xy_radius": [
+            0.007074322881409587,
+            0.0049256831915211055,
+            0.009633756791382366
+          ]
+        },
+        "2": {
+          "count": 24,
+          "median_xy_inner_radius": [
+            341.96697998046875,
+            275.0976104736328,
+            35.22794818878174
+          ],
+          "std_xy_radius": [
+            0.006483484449792616,
+            0.004807232327756287,
+            0.039222848188606746
+          ]
+        },
+        "3": {
+          "count": 24,
+          "median_xy_inner_radius": [
+            555.4774475097656,
+            270.31565856933594,
+            36.560203552246094
+          ],
+          "std_xy_radius": [
+            0.009029038073324204,
+            0.00587044975601262,
+            0.008357292696790516
+          ]
+        }
+      },
+      "report": {
+        "slot": 2,
+        "reference_px": [
+          344,
+          265
+        ],
+        "frames": 24,
+        "candidates": 24,
+        "duplicates": 0,
+        "stable_windows": 22,
+        "min_confidence": 80,
+        "offset_px": [
+          -2,
+          10
+        ]
+      }
+    },
+    "return4900": {
+      "axes": [
+        null,
+        0,
+        1364
+      ],
+      "note": "回程记录，5 轴回读变化，不拟合",
+      "rings": {
+        "1": {
+          "count": 24,
+          "median_xy_inner_radius": [
+            131.9976043701172,
+            268.3685607910156,
+            35.755441665649414
+          ],
+          "std_xy_radius": [
+            0.016428721698186675,
+            0.005766754924854744,
+            0.008564804003748075
+          ]
+        },
+        "2": {
+          "count": 24,
+          "median_xy_inner_radius": [
+            342.29947662353516,
+            264.4791793823242,
+            35.187255859375
+          ],
+          "std_xy_radius": [
+            0.010354768046296274,
+            0.004351934447380186,
+            0.010949464825682303
+          ]
+        },
+        "3": {
+          "count": 24,
+          "median_xy_inner_radius": [
+            555.2535247802734,
+            261.8867492675781,
+            36.47407817840576
+          ],
+          "std_xy_radius": [
+            0.010620363139450547,
+            0.006487399100839476,
+            0.006063769624547542
+          ]
+        }
+      },
+      "report": {
+        "slot": 2,
+        "reference_px": [
+          344,
+          265
+        ],
+        "frames": 24,
+        "candidates": 24,
+        "duplicates": 0,
+        "stable_windows": 22,
+        "min_confidence": 80,
+        "offset_px": [
+          -2,
+          -1
+        ]
+      }
+    }
+  },
+  "fit_groups": [
+    "retake01",
+    "rotateA5159",
+    "reachB1842"
+  ],
+  "matrix_100": [
+    [
+      619,
+      100
+    ],
+    [
+      -607,
+      -4685
+    ]
+  ],
+  "formula": "[delta5,delta7] = round(matrix_100 @ [dx,dy] / 100), right/down positive",
+  "pixel_tol": 4,
+  "adjust_limit": 300,
+  "profile_source": "实车标定-20261227-1545.gx2，hash=2337025959，非在线读回",
+  "controller_firmware": "未确认现场固件提交，未烧录",
+  "verify_report": "verification.json",
+  "green2_radius_px": 36.90913772583008
+}
