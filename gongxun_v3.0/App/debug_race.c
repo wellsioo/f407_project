@@ -431,6 +431,7 @@ static const char *process_command(unsigned n, char **v, uint32_t now)
         return ProcessTest_Step(id,step,now) ? NULL : "sequence";
     if (n!=13) return "args";
     if (!strcmp(v[1],"begin")) setup.kind=TEST_PROCESS;
+    else if (!strcmp(v[1],"pc2")) setup.kind=TEST_PC2;
     else if (!strcmp(v[1],"fixed")) setup.kind=TEST_FIXED;
     else if (!strcmp(v[1],"pick")) setup.kind=TEST_RAW;
     else if (!strcmp(v[1],"back")) setup.kind=TEST_RETURN;

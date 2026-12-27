@@ -6,6 +6,9 @@
 #define PI_LINE_SIZE 320U
 uint16_t PiLink_Crc(const char *text);
 bool PiLink_Open(uint32_t baud, uint32_t now);
+/* 仅限单件加工调试。与 U10 互斥，复用 WATCH 的校验和帧龄检查。 */
+void PiLink_OpenPc(void);
+void PiLink_PcLine(const char *line, uint32_t now);
 void PiLink_Poll(uint32_t now);
 bool PiLink_Alive(uint32_t now);
 bool PiLink_Request(const Race *r, uint32_t now);

@@ -87,6 +87,7 @@ namespace Gongxun.Host
             View.Children.Add(traySafety);
             View.Children.Add(feedback);
             View.Children.Add(vision);
+            SetupPcDrop(View);
             Footer();
             slot.SelectionChanged+=delegate { LoadPoses(); };
             ring.SelectionChanged+=delegate { if (ring.SelectedIndex>=0) LoadPoses(); };
@@ -120,11 +121,11 @@ namespace Gongxun.Host
             begin.IsEnabled=!Active && live() && ready.IsChecked==true;
             stop.IsEnabled=Active && live();
             bool canStep=live() && id!=0 && !pending && nextStep>=1 && nextStep<=stages.Length;
-            allowRunAll.IsEnabled=canStep && !runningAll;
+            allowRunAll.IsEnabled=canStep && !runningAll && !PcMode;
             runAll.IsEnabled=allowRunAll.IsEnabled && allowRunAll.IsChecked==true;
             for (int i=0;i<stages.Length;++i)
                 stages[i].IsEnabled=canStep && !runningAll && nextStep==i+1;
-            observe.IsEnabled=live() && !Active && profile.BenchSynced;
+            observe.IsEnabled=live() && !Active && profile.BenchSynced && !PcMode;
             PaintTraySafety();
         }
 
@@ -196,8 +197,15 @@ namespace Gongxun.Host
                 Show("车槽目标越过下降极限。核对上方的极限、目标和余量后重试。",true);
                 return;
             }
-            var request=String.Format(CultureInfo.InvariantCulture,Commands[method.SelectedIndex]+" {0} {1} {2} {3} {4} {5}",
+            var request=String.Format(CultureInfo.InvariantCulture,(PcMode?"pc2":Commands[method.SelectedIndex])+" {0} {1} {2} {3} {4} {5}",
                 profile.Hash,slot.SelectedIndex+1,ring.SelectedIndex+1,color.SelectedIndex+1,speed,String.Join(" ",parts));
+            if (PcMode) {
+                if (slot.SelectedIndex!=1 || method.SelectedIndex!=0 || pcWorker!=null) {
+                    Show("电脑视觉只支持固定车槽 2。请等取图结束。",true); return;
+                }
+                StartPc(request);
+                return;
+            }
             if (!Command(request)) return;
             preparing=pending=true;
             deadline=0;
@@ -239,7 +247,7 @@ namespace Gongxun.Host
 
         public void Stop()
         {
-            if (!Active) return;
+            if (pcStart!=null || !Active) { ClosePc(); if (preparing) ResetSession(); return; }
             bool sent=live() && (watching?Send("stop"):Command("stop"));
             ResetSession();
             Show(sent ? "已请求停止。夹爪保持当前输出。" :
@@ -248,6 +256,7 @@ namespace Gongxun.Host
 
         private void ResetSession()
         {
+            ClosePc();
             watching=false;
             id=0;
             nextStep=requestedStep=0;
@@ -267,6 +276,11 @@ namespace Gongxun.Host
         public override void Tick(long now)
         {
             base.Tick(now);
+            if (pcWorker!=null && pcDeadline!=0 && DateTime.UtcNow.Ticks>pcDeadline) {
+                Stop(); Show("电脑夹爪相机已退出或超时，请检查 USB Camera、Python、PyAV 和 OpenCV。",true);
+                return;
+            }
+            if (pcStart!=null) { if (!live()) ResetSession(); return; }
             if (!Active && loadedHash!=profile.Hash) LoadPoses();
             Update();
             if (!Active) return;
@@ -314,6 +328,8 @@ namespace Gongxun.Host
         {
             switch (reason) {
                 case "radar_extended": return "请在雷达页收回并保持，等待到位后目视确认";
+                case "pc_slot": return "电脑视觉只允许固定车槽 2，检查夹爪、转盘端口与槽位";
+                case "tray_active": return "转盘通道仍有输出，已拒绝启动固定槽模式";
                 case "profile": return "标定表与主控不一致";
                 case "wheel_not_stopped": return "四轮未确认停稳";
                 case "pose_range": return "点位超出软限位或安全高度条件";
@@ -332,6 +348,10 @@ namespace Gongxun.Host
         public override void Receive(Frame f,long now)
         {
             if (!Active) return;
+            if (pcStart!=null) return;
+            if (PcMode && f.Type=="Q" && f.Word(2)=="WATCH" && id!=0 && pending) {
+                ForwardWatch(f); return;
+            }
             if (watching) {ObserveResult(f,now);return;}
             if (f.Type=="ARM" && id!=0 && pending && f.Get("state")=="moving") {
                 int axis;

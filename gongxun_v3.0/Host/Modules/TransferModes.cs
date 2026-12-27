@@ -24,7 +24,7 @@ namespace Gongxun.Host
         internal Func<string> TaskCode;
         internal event Action Selection;
         internal string Category { get { return method.SelectedIndex==2?"抓取":"放置"; } }
-        internal string Strategy { get { return method.SelectedIndex==2?(string)candidate.SelectedItem:(string)method.SelectedItem; } }
+        internal string Strategy { get { return PcMode?"电脑视觉 · 固定车槽 2":method.SelectedIndex==2?(string)candidate.SelectedItem:(string)method.SelectedItem; } }
         private int TargetIndex { get {
             int k=method.SelectedIndex;
             return k==2 ? 0 : (k==4?7:k==5?10:4)+ring.SelectedIndex;
@@ -38,7 +38,7 @@ namespace Gongxun.Host
             selectors.Children.Add(observe);
             remember=UI.Button("保存候选点",SaveCandidate);
             foreach (var item in new UIElement[]{method,candidate,remember,batch,
-                UI.Button("按任务码带入本槽",LoadTask),UI.Button("下一槽",()=>{slot.SelectedIndex=(slot.SelectedIndex+1)%3;LoadTask();})})
+                UI.Button("按任务码带入本槽",LoadTask),UI.Button("下一槽",()=>{if (PcMode) return;slot.SelectedIndex=(slot.SelectedIndex+1)%3;LoadTask();})})
                 methodBar.Children.Add(item);
             View.Children.Add(methodBar);
             methodHelp.TextWrapping=TextWrapping.Wrap;
@@ -75,6 +75,8 @@ namespace Gongxun.Host
         private void RefreshMode()
         {
             int k=method.SelectedIndex;
+            pcMode.Visibility=k==0 ? Visibility.Visible : Visibility.Collapsed;
+            if (k!=0) pcMode.IsChecked=false;
             bool pick=k==2 || k==3;
             candidate.Visibility=k==2?Visibility.Visible:Visibility.Collapsed;
             remember.Visibility=k==2 && candidate.SelectedIndex!=0?Visibility.Visible:Visibility.Collapsed;

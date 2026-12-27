@@ -30,6 +30,13 @@ static uint32_t vision_ticket = 0x40000000U;
 
 bool ProcessTest_Active(void) { return test.active; }
 
+void ProcessTest_PcLine(const char *line, uint32_t now)
+{
+    if (test.active && test.working && test.setup.kind==TEST_PC2 &&
+        test.waiting==WAIT_VISION && test.vision_requested && now-test.kept<1000U)
+        PiLink_PcLine(line,now);
+}
+
 void ProcessTest_ArmProgress(const ArmReport *report)
 {
     if (test.active && test.waiting==WAIT_ARM && report->moving && (report->valid & 1U) &&
@@ -180,7 +187,7 @@ static void build_step(unsigned step)
         break;
     case STAGE_PICK:
         motor(ARM_REACH,c->folded_reach);
-        servo(TRAY,c->tray_us[test.setup.slot-1]);
+        if (test.setup.kind!=TEST_PC2) servo(TRAY,c->tray_us[test.setup.slot-1]);
         motor(ARM_ROTATE,test.setup.tray.rotate);
         motor(ARM_REACH,test.setup.tray.reach);
         if (test.setup.kind!=TEST_FIXED) {
@@ -230,12 +237,18 @@ const char *ProcessTest_Begin(const RaceConfig *cfg, const ProcessTestSetup *set
     if (test.active || !MotorBus_Idle() || Servo_TimedBusy()) return "busy";
     if (!Servo_RadarClear((uint16_t)cfg->scan_in_us,(uint32_t)cfg->servo[SCANNER].wait_ms))
         return "radar_extended";
-    if ((unsigned)setup->kind>TEST_STACK || setup->slot<1 || setup->slot>3 || setup->station<1 || setup->station>3 ||
+    if ((unsigned)setup->kind>TEST_PC2 || setup->slot<1 || setup->slot>3 || setup->station<1 || setup->station>3 ||
         setup->color<1 || setup->color>6 || setup->rpm<ARM_MIN_RPM || setup->rpm>ARM_MAX_RPM)
         return "args";
     error = RaceConfig_CheckBench(cfg);
     if (error) return error;
     if (!cfg->servo[CLAW].port || !cfg->servo[TRAY].port) return "wiring";
+    if (setup->kind==TEST_PC2) {
+        uint16_t pulses[PWM_COUNT];
+        if (setup->slot!=2 || cfg->servo[CLAW].port!=PWM_CLAW+1 ||
+            cfg->servo[TRAY].port!=PWM_TRAY+1) return "pc_slot";
+        if (Servo_Readback(pulses) & (1U<<PWM_TRAY)) return "tray_active";
+    }
     if (!valid_pose(cfg,setup->tray) || !valid_pose(cfg,setup->ring)) return "pose_range";
     /* 仅检查本次涉及的两个舵机、视觉及两个目标。未标定的其它站点不阻塞分步调试。 */
     const ServoLimit *claw = &cfg->servo[CLAW], *tray = &cfg->servo[TRAY];
@@ -261,6 +274,7 @@ const char *ProcessTest_Begin(const RaceConfig *cfg, const ProcessTestSetup *set
     test.id = session_id;
     if (!start_step(0,now)) return "busy";
     for (unsigned i=0;i<2;++i) {
+        if (setup->kind==TEST_PC2 && i==TRAY) continue;
         const ServoLimit *s = &cfg->servo[i];
         Servo_Configure((PwmPort)(s->port-1),(uint16_t)s->low,(uint16_t)s->high);
     }
@@ -343,7 +357,10 @@ static void begin_vision(const Action *a, uint32_t now)
         test.recheck.last_frame=test.align.last_frame;
     }
     if (!test.pi_open) {
-        test.pi_open = PiLink_Open((uint32_t)test.cfg.pi_baud,now);
+        if (test.setup.kind==TEST_PC2) {
+            PiLink_OpenPc();
+            test.pi_open = true;
+        } else test.pi_open = PiLink_Open((uint32_t)test.cfg.pi_baud,now);
         if (!test.pi_open) { end("fault","pi_uart"); return; }
     }
     test.waiting = WAIT_VISION;

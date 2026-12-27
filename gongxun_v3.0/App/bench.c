@@ -6,6 +6,7 @@
 #include "debug_motion.h"
 #include "debug_arm.h"
 #include "debug_race.h"
+#include "process_test.h"
 #include "fixed_start.h"
 #include "race_app.h"
 #include "fault_log.h"
@@ -30,6 +31,10 @@ static void command(char *line, uint32_t now)
 {
     unsigned argc = 0U;
     char *argv[14]; /* 放料调试准备最多 13 项，多余参数必须拒绝。 */
+    if (!strncmp(line,"drop R ",7)) {
+        ProcessTest_PcLine(line+5,now);
+        return;
+    }
     char *token = strtok(line, " ");
     while (token && argc < sizeof(argv)/sizeof(argv[0])) {
         argv[argc++] = token;

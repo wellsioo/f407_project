@@ -10,7 +10,7 @@
 static struct {
     char line[PI_LINE_SIZE], request[112];
     unsigned used;
-    bool discard, received, ping_ok;
+    bool discard, received, ping_ok, pc;
     uint32_t ping_at, pong_at, request_at, sent_at, ticket, wire_ticket;
     int32_t zone;
     ActionType expected;
@@ -43,7 +43,13 @@ static bool send_line(const char *body)
     char line[128];
     int n = snprintf(line, sizeof(line), "%s*%04X\n", body, (unsigned)PiLink_Crc(body));
     return n > 0 && n < (int)sizeof(line) &&
-           Serial_Write(PORT_PI, (const uint8_t *)line, (uint16_t)n);
+           Serial_Write(link.pc ? PORT_DEBUG : PORT_PI, (const uint8_t *)line, (uint16_t)n);
+}
+
+void PiLink_OpenPc(void)
+{
+    memset(&link, 0, sizeof(link));
+    link.pc = true;
 }
 
 bool PiLink_Open(uint32_t baud, uint32_t now)
@@ -130,7 +136,7 @@ void PiLink_SendFault(const Race *r, uint8_t fault_id)
     const char *code = (r && r->match.code[0]) ? r->match.code : "---+---+---+---";
     unsigned picked = r ? (unsigned)r->match.actual.picked : 0U;
     unsigned placed = r ? (unsigned)r->match.actual.placed : 0U;
-    if (!r || !r->cfg->fault_screen) return;
+    if (link.pc || !r || !r->cfg->fault_screen) return;
     snprintf(body, sizeof(body), "Q %lu SHOW %s %u %u fault:E%02u",
              (unsigned long)alloc_wire_ticket(), code, picked, placed, (unsigned)fault_id);
     (void)send_line(body);
@@ -251,10 +257,22 @@ static void parse_line(uint32_t now)
     link.received = true;
 }
 
+void PiLink_PcLine(const char *line, uint32_t now)
+{
+    if (!link.pc || !link.ticket || link.received || strlen(line)>=sizeof(link.line)) return;
+    strcpy(link.line,line);
+    parse_line(now);
+}
+
 void PiLink_Poll(uint32_t now)
 {
     uint8_t b;
     unsigned budget = 400;
+    if (link.pc) {
+        if (link.ticket && !link.received && now - link.sent_at >= RETRY_MS)
+            if (send_line(link.request)) link.sent_at = now;
+        return;
+    }
     if (Serial_RxFault(PORT_PI) && link.used) link.discard = true;
     while (budget-- && Serial_Read(PORT_PI, &b)) {
         if (b == '\r' || b == '\n') {

@@ -4,7 +4,7 @@
 #include "arm.h"
 
 typedef enum {
-    TEST_PROCESS, TEST_FIXED, TEST_RAW, TEST_RETURN, TEST_STORE, TEST_STACK
+    TEST_PROCESS, TEST_FIXED, TEST_RAW, TEST_RETURN, TEST_STORE, TEST_STACK, TEST_PC2
 } TransferTest;
 
 typedef struct {
@@ -15,6 +15,7 @@ typedef struct {
 } ProcessTestSetup;
 
 bool ProcessTest_Active(void);
+void ProcessTest_PcLine(const char *line, uint32_t now);
 const char *ProcessTest_Begin(const RaceConfig *cfg, const ProcessTestSetup *setup, uint32_t now);
 bool ProcessTest_Step(uint32_t id, unsigned step, uint32_t now);
 bool ProcessTest_Keep(uint32_t id, uint32_t now);

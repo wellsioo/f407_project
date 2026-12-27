@@ -159,7 +159,7 @@ namespace Gongxun.Host
                 Row.Setup = Row.Target = "单件 " + f.Word(1) + " · " + f.Word(3);
                 runAt = now;
             } else if (f.Type == "drop" && (Row.Section == "抓取" ? action == "pick" : Row.Section == "放置" &&
-                       (action == "begin" || action == "fixed" || action == "store" || action == "back" || action == "stack"))) {
+                       (action == "begin" || action == "pc2" || action == "fixed" || action == "store" || action == "back" || action == "stack"))) {
                 source = Source.Drop;
                 Row.Approach = "分步 " + action;
                 Row.Target = "车槽 " + f.Word(3) + " · 工位 " + f.Word(4) + " · 色号 " + f.Word(5);
