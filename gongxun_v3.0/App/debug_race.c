@@ -1,4 +1,5 @@
 #include "debug_race.h"
+#include "axis_pack.h"
 #include "arm_fold.h"
 #include "process_test.h"
 #include "pi_diag.h"
@@ -46,6 +47,7 @@ void DebugRace_Init(void)
     loaded = Profile_Load(&current) && !wiring_mismatch(&current);
     teaching = loaded && Profile_Saved()->mode == BOOT_TEACH_MARKS;
     applied = loaded && !teaching;
+    Axes_Configure(&current);
     if (loaded) DebugMotion_Apply(&current);
 }
 
@@ -124,7 +126,10 @@ static bool apply_draft(const char *hash, bool bench)
     if (error) Console_Print("ERR PARAM reason=%s\r\n", error);
     else if (!hash_matches(&draft, hash)) Console_Print("ERR PARAM reason=hash\r\n");
     else {
+        if (memcmp(current.drive_x+4,draft.drive_x+4,3*sizeof(int32_t)) != 0 &&
+            !MotorBus_References(NULL)) { Console_Print("ERR PARAM reason=busy\r\n"); return true; }
         current = draft;
+        Axes_Configure(&current);
         DebugMotion_Apply(&current);
         teaching = bench;
         applied = !bench;

@@ -54,6 +54,9 @@ typedef struct RaceConfig {
     int32_t key_input;                 /* 旧档保留字段，不参与启动 */
     int32_t ki100, turn_kp100, turn_ki100, turn_kd100;
     int32_t tray_depth; /* 0 沿用最浅槽深，正值从安全高度沿下降方向计 */
+    int32_t drive_x[7]; /* 地址 1..7，0 Emm / 1 X */
+    int32_t x_ramp[7]; /* RPM/s */
+    int32_t finish_rpm[3]; /* 0 保持原速，否则长行程末段限速 */
 } RaceConfig;
 
 typedef struct {
@@ -77,6 +80,7 @@ const char *RaceConfig_Check(const RaceConfig *cfg);
 bool RaceConfig_InRange(const RaceConfig *cfg, ArmAxis axis, int32_t pulses);
 /* 基于三轴当前真实脉冲 pos[ARM_AXES] 检查本次单轴目标是否满足防砸车/防低位横扫约束。 */
 int32_t RaceConfig_TrayFloor(const RaceConfig *cfg);
+bool RaceConfig_StationJog(const RaceConfig *cfg, int32_t rotate, int32_t reach);
 int32_t RaceConfig_LiftFloor(const RaceConfig *cfg, int32_t rotate, int32_t reach);
 bool RaceConfig_ArmSafeMove(const RaceConfig *cfg, ArmAxis axis, int32_t target,
                             const int32_t pos[ARM_AXES]);

@@ -1,5 +1,8 @@
 # 2027 工创赛智能搬运 · STM32F407VET6 v3.0
 
+[七轴 X/Emm 切换、5 轴末段限速与粗加工示教](Docs/七轴双模式联调.md) · 固件和上位机需配套更新，旧档默认全 Emm。
+
+
 当前开发基线。F407 管运动与执行保护，树莓派接双摄和雷达。台架由上位机显式启动，复位不发车。正式比赛的车上启动入口仍待落实，见[比赛要求](../docs/01_比赛规则与需求.md)。
 
 ## 现场联调
@@ -76,7 +79,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Host\build.ps1 -Test
 | 设备 | 操作顺序与通过条件 |
 |---|---|
 | [JY901S](Devices/Imu/README.md) | `imu on` 默认用 115200 接收，本车模块已设 100 Hz。间隔片刻多次执行 `imu`。看有效帧增加、`bad` 是否持续增加。`angle_fresh` 和 `gyro_fresh` 各自表示最近 500 ms 收到对应帧。`yaw_md` 除以 1000 得度，`gyro_z_mdps` 除以 1000 得度每秒。只接收，不改模块参数 |
-| [张大头 XS](Devices/Stepper/README.md) | 初次只接一台，确认地址、接口、波特率和固定尾字节 6B。若地址为 1，逐条发送 `zdt 1 ver`、`zdt 1 mv`、`zdt 1 flags`。其余查询为 `enc`、`speed`、`pos`、`homeflags`、`opt`、`both`、`hb`、`cfg`。等上条回包后再发，普通查询超时 50 ms，Emm 配置查询超时 60 ms。输出原始十进制值，速度和位置的单位取决于 X / Emm 模式 |
+| [张大头 XS](Devices/Stepper/README.md) | 初次只接一台，确认地址、接口、波特率和固定尾字节 6B。若地址为 1，逐条发送 `zdt 1 ver`、`zdt 1 mv`、`zdt 1 flags`。其余查询为 `enc`、`speed`、`pos`、`homeflags`、`opt`、`both`、`hb`、`cfg`。等上条回包后再发，普通查询超时 50 ms，X/Emm 配置查询超时 60 ms。raw 保留驱动原值，1–7 轴速度和位置另提供 norm（RPM、65536 计数/圈） |
 | U12 台架输入 | `qr 9600` 仅开启 U12 接收，波特率可改。测试输入为一行 15 字符任务码，末尾带换行。仅接受任务码，不执行终端指令。U12 作备选屏口时不能再接台架输入 |
 | 舵机 | [接线](Docs/硬件与接线.md)按 1 号 PB4 雷达伸缩、2 号 PB5 夹爪、3 号 PB6 旋转料盘、4 号 PB7 预留。安全脉宽待实测，四路默认锁定。执行 `pwm 1 1500` 应显示 `ERR PWM disabled/busy/out of limits`。核实频率、行程与线序后，用上位机下发各路脉宽范围，在“舵机测试”中通过 `cfg pulse` 进行单路测试。测试输出 1 秒后关闭，也可用 `pwm off`。停发脉冲不保证卸力或断电 |
 

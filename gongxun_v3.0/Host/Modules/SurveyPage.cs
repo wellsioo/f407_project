@@ -132,7 +132,7 @@ namespace Gongxun.Host
             long n;
             if (cmd[0]=="zdt") {
                 if (f.Type!="ZDT" || f.Get("id")!=cmd[1] || f.Get("cmd")!=(cmd[2]=="speed" ? "35" : "36")) return;
-                if (!Int64.TryParse(f.Get("raw"),out n)) { Cancel("轮子读数无效，未保存。"); return; }
+                if (!Int64.TryParse(f.Get("norm")=="—" ? f.Get("raw") : f.Get("norm"),out n)) { Cancel("轮子读数无效，未保存。"); return; }
                 if (cmd[2]=="speed" && n!=0) { Cancel("轮子仍在转动，未保存。"); return; }
                 if (cmd[2]=="pos") values["wheel"+cmd[1]]=n.ToString();
             } else if (cmd[0]=="arm") {

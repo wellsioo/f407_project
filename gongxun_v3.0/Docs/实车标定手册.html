@@ -230,7 +230,7 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
     <a href="#servo">舵机脉宽 ↓</a>
     <a href="#field">场地与外廓 ↓</a>
     <a href="#vision">视觉三点 ↓</a>
-    <a href="#table">查 134 项参数 ↓</a>
+    <a href="#table">查 151 项参数 ↓</a>
   </div>
   <div class="roadmap" aria-label="标定路线图">
     <a href="#first"><b>01–02</b>接线与上位机启停</a>
@@ -283,7 +283,7 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
       <text x="410" y="134" font-size="11.5" fill="#dcecf2" text-anchor="middle" class="mono">KEY: PC1 · LED: PC0</text>
       <rect x="325" y="152" width="170" height="28" rx="6" fill="#1c4154"/>
       <text x="410" y="170" font-size="11.5" fill="#dcecf2" text-anchor="middle" class="mono">PWM: PB4/PB5/PB6/(PB7)</text>
-      <text x="410" y="203" font-size="11" fill="#9bc2cc" text-anchor="middle">双扇区 Flash 存 134 项参数</text>
+      <text x="410" y="203" font-size="11" fill="#9bc2cc" text-anchor="middle">双扇区 Flash 存 151 项参数</text>
 
       <!-- Right column: Motors, Pi, Servos -->
       <rect x="596" y="16" width="210" height="72" rx="9" fill="#e5f5f2" stroke="#8ec8bf" stroke-width="1.5"/>
@@ -312,7 +312,7 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
       <text x="264" y="209" font-size="10.5" fill="#8a4a00" text-anchor="middle" class="mono">U14</text>
 
       <line x1="515" y1="84" x2="596" y2="52" stroke="#0c7266" stroke-width="2" marker-start="url(#ar)" marker-end="url(#ar)"/>
-      <text x="556" y="60" font-size="10.5" fill="#0c7266" text-anchor="middle" class="mono">Emm·6B</text>
+      <text x="556" y="60" font-size="10.5" fill="#0c7266" text-anchor="middle" class="mono">X/Emm·6B</text>
 
       <line x1="515" y1="136" x2="596" y2="136" stroke="#1c568c" stroke-width="2" marker-start="url(#ar-b)" marker-end="url(#ar-b)"/>
       <text x="556" y="129" font-size="10.5" fill="#1c568c" text-anchor="middle" class="mono">UART5</text>
@@ -331,7 +331,7 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
   <details><summary>可选复核：接口针脚明细 &amp; 冷启动供电</summary>
     <ul>
       <li><b>H1 无线 DAP</b>：PA13 SWDIO、PA14 SWCLK、PA9 TX、PA10 RX；RST 只复位。</li>
-      <li><b>USART3 总线</b>：PD8/PD9，U3–U8、U18、U19 并联；Emm 闭环、115200、16 细分、<code>response=1</code>、帧尾 <code>6B</code>。</li>
+      <li><b>USART3 总线</b>：PD8/PD9，U3–U8、U18、U19 并联；X 或 Emm 闭环、115200、16 细分、<code>response=1</code>、帧尾 <code>6B</code>。</li>
       <li><b>U14 改线提醒</b>：原 U15（与 DAP 共用 USART1）线束改接 U14 时需对调 2、3 脚并核实地线。</li>
       <li>冷启动验收必须让 F407 真正掉电（防止 USB/DAP 反向供电）。</li>
     </ul>
@@ -433,7 +433,7 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
       </svg>
     </figure>
     <ol class="steps">
-      <li><b>七轴巡检</b>：<kbd>步进电机 → 七轴只读巡检</kbd>，确认 1–7 号唯一、<code>fw=Emm closed=1 scale=0</code>、无报警。</li>
+      <li><b>七轴巡检</b>：<kbd>步进电机 → 七轴只读巡检</kbd>，确认 1–7 号唯一、<code>fw</code> 与本轴设定一致、<code>closed=1 scale=0</code>、无报警。</li>
       <li><b>架空点动轮向</b>：在轮毂贴纸，逐台点动 32 脉冲，看<b>轮毂顶部</b>朝前还是朝后（不看小滚子），填入 <code>+-+-</code> 并应用。换线/换轮后必重测。</li>
       <li><b>IMU 极性</b>：车放平点 <kbd>姿态传感器 → 记为零点</kbd>，手转车身俯视逆时针（左转）90°，相对角应为<b>正</b>，右转为负。</li>
     </ol>
@@ -978,7 +978,7 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
     <div class="mode-card">
       <b class="mtitle">只恢复参数</b>
       <p class="sub" style="margin:0 0 6px">联调阶段</p>
-      <p style="margin:0;font-size:13px">上电仅载入 134 项参数到 RAM，不认标记、不待赛。</p>
+      <p style="margin:0;font-size:13px">上电仅载入 151 项参数到 RAM，不认标记、不待赛。</p>
     </div>
     <div class="mode-card mid">
       <b class="mtitle">恢复参数并认标记</b>
@@ -1050,7 +1050,7 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
 <!-- 14 -->
 <section id="table">
   <div class="sec-head">
-    <h2 data-n="14">参数与记录（134 项）</h2>
+    <h2 data-n="14">参数与记录（151 项）</h2>
     <span class="goal">本地打开 <code>.gx2</code> 离线核对范围与校验值，不连串口</span>
   </div>
   <div class="tools">
@@ -1251,6 +1251,24 @@ FIELD(turn_kp100, 160, 1, 2000)                   /* 底盘与保向 | 定角 P 
 FIELD(turn_ki100, 0, 0, 500)                      /* 底盘与保向 | 定角 I | × 100 */
 FIELD(turn_kd100, 18, 0, 1000)                    /* 底盘与保向 | 定角 D | × 100 */
 FIELD(tray_depth, 0, 0, 200000)                   /* 三轴软限位 | 车内允许下降深度（0 取最浅槽） | 脉冲 */
+
+FIELD(drive_x[0], 0, 0, 1)                      /* 底盘与保向 | 1 左前驱动模式 | 0 Emm / 1 X */
+FIELD(x_ramp[0], 1500, 1000, 6000)              /* 底盘与保向 | 1 左前 X 加减速 | RPM/s */
+FIELD(drive_x[1], 0, 0, 1)                      /* 底盘与保向 | 2 右前驱动模式 | 0 Emm / 1 X */
+FIELD(x_ramp[1], 1500, 1000, 6000)              /* 底盘与保向 | 2 右前 X 加减速 | RPM/s */
+FIELD(drive_x[2], 0, 0, 1)                      /* 底盘与保向 | 3 左后驱动模式 | 0 Emm / 1 X */
+FIELD(x_ramp[2], 1500, 1000, 6000)              /* 底盘与保向 | 3 左后 X 加减速 | RPM/s */
+FIELD(drive_x[3], 0, 0, 1)                      /* 底盘与保向 | 4 右后驱动模式 | 0 Emm / 1 X */
+FIELD(x_ramp[3], 1500, 1000, 6000)              /* 底盘与保向 | 4 右后 X 加减速 | RPM/s */
+FIELD(drive_x[4], 0, 0, 1)                      /* 三轴软限位 | 5 回转驱动模式 | 0 Emm / 1 X */
+FIELD(x_ramp[4], 600, 300, 6000)              /* 三轴软限位 | 5 回转 X 加减速 | RPM/s */
+FIELD(finish_rpm[0], 0, 0, 30)                  /* 三轴软限位 | 5 回转末段限速 | RPM，0 关闭 */
+FIELD(drive_x[5], 0, 0, 1)                      /* 三轴软限位 | 6 升降驱动模式 | 0 Emm / 1 X */
+FIELD(x_ramp[5], 600, 300, 6000)              /* 三轴软限位 | 6 升降 X 加减速 | RPM/s */
+FIELD(finish_rpm[1], 0, 0, 30)                  /* 三轴软限位 | 6 升降末段限速 | RPM，0 关闭 */
+FIELD(drive_x[6], 0, 0, 1)                      /* 三轴软限位 | 7 伸缩驱动模式 | 0 Emm / 1 X */
+FIELD(x_ramp[6], 600, 300, 6000)              /* 三轴软限位 | 7 伸缩 X 加减速 | RPM/s */
+FIELD(finish_rpm[2], 0, 0, 30)                  /* 三轴软限位 | 7 伸缩末段限速 | RPM，0 关闭 */
 </script>
 <script>
 'use strict';
@@ -1389,7 +1407,7 @@ function decodeProfile(text) {
     if (!pair || data.has(pair[1])) throw Error('存在重复字段或错误行');
     data.set(pair[1], Number(pair[2]));
   }
-  if (![124, 128, 129, 133, fields.length].includes(data.size)) throw Error('字段数量不符');
+  if (![124, 128, 129, 133, 134, fields.length].includes(data.size)) throw Error('字段数量不符');
   let h = 2166136261;
   const mix = b => { h = Math.imul(h ^ b, 16777619) >>> 0; };
   for (const f of fields.slice(0, data.size)) {

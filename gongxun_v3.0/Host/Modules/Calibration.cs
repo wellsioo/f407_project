@@ -67,6 +67,12 @@ namespace Gongxun.Host
             axes.Children.Add(axis);
             axes.Children.Add(UI.Button("当前位置填下限", () => Sync.CaptureLimit(axis.SelectedIndex, false)));
             axes.Children.Add(UI.Button("当前位置填上限", () => Sync.CaptureLimit(axis.SelectedIndex, true)));
+            axes.Children.Add(UI.Button("回转末段 8 RPM", delegate {
+                if (profile.Busy) return;
+                profile.Edit(profile["finish_rpm[0]"],"8");
+                Draw();
+                Report("已填入 5 轴末段限速 8 RPM。请先下发示教参数，0 关闭分段。点动和按住不分段。",false);
+            }));
             View.Children.Add(axes);
             vision.Children.Add(UI.Label("加工 1 空环"));
             vision.Children.Add(UI.Button("采对中点", () => Sync.CaptureVision(0)));
@@ -248,12 +254,31 @@ namespace Gongxun.Host
         private UIElement FieldPanel(RaceField f)
         {
             var panel = new DockPanel { Margin = new Thickness(0, 0, 12, 8) };
+            if (f.Key.StartsWith("drive_x[")) {
+                var choice=UI.Select(98,"Emm","X");
+                choice.Tag=f.Key;
+                choice.SelectedIndex=f.Value;
+                choice.ToolTip="预期 FWType，需在驱动板菜单选择同一模式。下发仅配置主控，不写电机。";
+                choice.SelectionChanged+=delegate {
+                    if (drawing || choice.SelectedIndex<0) return;
+                    profile.Edit(f,choice.SelectedIndex.ToString());
+                    measured.IsChecked=false;
+                    Badge();
+                    Report(f.Label+" 已改。停机核对驱动板 FWType，先临时应用示教参数，再巡检。换臂轴模式后重新认标记。",false);
+                };
+                DockPanel.SetDock(choice,Dock.Right);
+                panel.Children.Add(choice);
+                panel.Children.Add(UI.Text(f.Label,13));
+                return panel;
+            }
             string initial;
             if (!profile.Unparsed.TryGetValue(f.Key, out initial)) initial = RaceProfile.Display(f, f.Value);
             var editor = UI.Entry(initial, 85);
             editor.Tag = f.Key;
             editor.ToolTip = f.Key + "   " + RaceProfile.Display(f, f.Min) + " 至 " +
                 RaceProfile.Display(f, f.Max) + "    初值 " + RaceProfile.Display(f, f.Initial);
+            if (f.Key.StartsWith("finish_rpm["))
+                editor.ToolTip="0 关闭。1–4 按最低 5 RPM 执行。按目标定位时最后 0.02 圈降速，短距离全程限速。";
             if (f.Key == "tray_depth")
                 editor.ToolTip = "从 6 轴安全高度沿下降方向计算的最大脉冲数。0 使用三个车槽中最浅的位置，独立设置更深的边界前须实测车内净空。";
             var unit = UI.Text(RaceProfile.Unit(f), 12, UI.Muted);

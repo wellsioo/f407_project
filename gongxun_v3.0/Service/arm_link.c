@@ -19,7 +19,8 @@ static struct {
     ZdtBus reader;
     uint32_t start, tx_ms, motion_ms, report_ms;
     bool waiting, moving, confirming, retrying;
-    uint8_t raw[33], used, retries_left;
+    bool approach;
+    uint8_t raw[38], used, retries_left;
 } job;
 
 void ArmLink_References(const ArmTeaching *points)
@@ -135,7 +136,13 @@ static ArmError check_manual(const ArmSample *s)
     out->target = goal;
     job.pos[axis] = here;
     if (goal < r->lower || goal > r->upper) return ARM_RANGE;
-    if (axis == ARM_LIFT && (goal - here) * c->lift_sign < 0) {
+    if (r->station_jog && (r->pulses*c->lift_sign>=0 ||
+        !RaceConfig_StationJog(c,job.pos[ARM_ROTATE],job.pos[ARM_REACH]))) {
+        int32_t floor=RaceConfig_LiftFloor(c,job.pos[ARM_ROTATE],job.pos[ARM_REACH]);
+        if (c->lift_sign>0) out->lo=floor; else out->hi=floor;
+        return ARM_COLLISION;
+    }
+    if (axis == ARM_LIFT && !r->station_jog && (goal - here) * c->lift_sign < 0) {
         int32_t floor = RaceConfig_LiftFloor(c,job.pos[ARM_ROTATE],job.pos[ARM_REACH]);
         if (c->lift_sign > 0) out->lo = floor;
         else out->hi = floor;
@@ -193,6 +200,21 @@ static ArmLinkStep evaluate(uint32_t now)
         }
         error = Arm_Prepare(&job.request, s, job.teach, &job.move);
         if (error != ARM_OK) return fail(error);
+        /* 长行程先停在目标同侧，实读后重算末段。点动、连续和补位不分段。 */
+        uint16_t slow=Axes_FinishRpm(job.query_id);
+        if (slow && slow<ARM_MIN_RPM) slow=ARM_MIN_RPM;
+        if (slow && slow<job.request.rpm && job.request.action==ARM_TARGET &&
+            !job.approach && job.move.pulses) {
+            int32_t tail=(int32_t)s->ppr/50; /* 0.02 圈 */
+            int32_t travel=job.move.pulses;
+            ArmRequest leg=job.request;
+            if (travel>tail*2 || travel< -tail*2) {
+                leg.target+=travel>0 ? -tail : tail;
+                job.approach=true;
+            } else leg.rpm=job.request.rpm=slow;
+            error=Arm_Prepare(&leg,s,job.teach,&job.move);
+            if (error!=ARM_OK) return fail(error);
+        }
         if (!job.move.pulses) {
             /* At the requested point already. Confirm it on a second
              * stationary sample without sending a zero-length FD. */
@@ -218,6 +240,21 @@ static ArmLinkStep evaluate(uint32_t now)
         if (done) {
             job.teach->last = s->position;
             job.moving = false;
+            if (job.approach) {
+                job.approach=false;
+                job.request.rpm=Axes_FinishRpm(job.query_id);
+                if (job.request.rpm<ARM_MIN_RPM) job.request.rpm=ARM_MIN_RPM;
+                /* 两段之间重新检查，不把第一段到位当最终成功。 */
+                if (job.request.manual) {
+                    job.probe_mask=(uint8_t)(7U & ~(1U<<(job.request.id-5U)));
+                    job.start=now;
+                    select_axis();
+                    return LINK_WAIT;
+                }
+                job.start=now;
+                job.phase=FLAGS;
+                return publish(true,now);
+            }
             return publish(false, now);
         }
         job.phase = FLAGS;
@@ -247,18 +284,20 @@ static ArmLinkStep receive(uint32_t now)
     }
     if (job.phase == SETTINGS) {
         ZdtEmmConfig cfg;
-        if (job.used < 33U) return LINK_WAIT;
+        bool x=Axes_X(job.query_id);
+        if (job.used < (x ? 37U : 33U)) return LINK_WAIT;
         if (job.raw[0] != job.query_id ||
-            !zdt_parse_emm_config(job.raw, job.used, &cfg)) {
+            !(x ? zdt_parse_x_config(job.raw,job.used,&cfg) :
+                  zdt_parse_emm_config(job.raw,job.used,&cfg))) {
             if (retry_read_query()) return LINK_WAIT;
             return fail(ARM_CONFIG);
         }
-        if (job.raw[5] > 5U ||
-            job.raw[4] != ((s->options & 1U) ? 0x32U : 0x19U)) return fail(ARM_CONFIG);
+        if (!x && (job.raw[5] > 5U ||
+            job.raw[4] != ((s->options & 1U) ? 0x32U : 0x19U))) return fail(ARM_CONFIG);
         s->microsteps = cfg.microsteps;
         s->ppr = ((s->options & 1U) ? 400U : 200U) * s->microsteps;
         s->response = cfg.response;
-        s->pulse_mode = job.raw[5];
+        s->pulse_mode = job.raw[x ? 6 : 5];
         job.retries_left = job.request.read_retries;
         job.phase = FLAGS;
     } else if (job.phase == RECEIPT) {
@@ -283,10 +322,11 @@ static ArmLinkStep receive(uint32_t now)
         }
         job.waiting = false;
         job.retries_left = job.request.read_retries;
+        if (Axes_X(job.query_id) && !zdt_normalize_x(&job.reader.reply)) return fail(ARM_RANGE);
         switch (job.phase) {
         case OPTIONS:
             s->options = (uint16_t)r->magnitude;
-            if (!(s->options & 2U)) return fail(ARM_MODE);
+            if (!Axes_Match(job.query_id,s->options)) return fail(ARM_MODE);
             job.phase = SETTINGS;
             break;
         case FLAGS:
@@ -334,13 +374,20 @@ ArmLinkStep ArmLink_Poll(uint32_t now, bool writable, ZdtFrame *frame)
     job.retrying = false;
     if (job.phase == MOVE) {
         if (job.request.action == ARM_RUN) {
-            if (!zdt_pack_emm_speed(frame, id, job.request.pulses < 0,
-                                    job.request.rpm, ARM_ACCEL))
+            if (!(Axes_X(id) ? zdt_pack_x_speed(frame,id,job.request.pulses<0,
+                                      (uint16_t)(job.request.rpm*10U),Axes_Ramp(id)) :
+                    zdt_pack_emm_speed(frame,id,job.request.pulses<0,job.request.rpm,ARM_ACCEL)))
                 return fail(ARM_SPEED);
         } else {
             int32_t p = job.move.pulses;
-            if (!zdt_pack_emm_position(frame, id, p < 0, job.request.rpm, ARM_ACCEL,
-                                       (uint32_t)(p < 0 ? -p : p), ZDT_RELATIVE_TO_CURRENT))
+            uint32_t count=(uint32_t)(p<0 ? -p : p);
+            if (Axes_X(id)) {
+                uint16_t ramp=Axes_Ramp(id);
+                if (!job.move.angle || !ramp || !zdt_pack_x_position(frame,id,p<0,
+                    (uint16_t)(job.request.rpm*10U),ramp,ramp,job.move.angle,ZDT_RELATIVE_TO_CURRENT))
+                    return fail(ARM_RANGE);
+            } else if (!zdt_pack_emm_position(frame,id,p<0,job.request.rpm,ARM_ACCEL,
+                                              count,ZDT_RELATIVE_TO_CURRENT))
                 return fail(ARM_RANGE);
         }
         job.moving = true;

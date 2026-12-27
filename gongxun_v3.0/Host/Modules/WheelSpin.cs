@@ -146,7 +146,7 @@ namespace Gongxun.Host
                 if (!long.TryParse(f.Get("pos"),out pos)) return;
                 spinFeedback=now+650;
                 encoderInfo.Text=String.Format("{0} 号轮    反馈 {1:0.000} / {2} 电机圈    位置 {3}    {4} RPM    松手中止",
-                    encoderWheel,Math.Abs((decimal)pos-spinOrigin.Value)/EmmCountsPerMotorTurn,requestedTurns,pos,actualRpm);
+                    encoderWheel,Math.Abs((decimal)pos-spinOrigin.Value)/CountsPerMotorTurn,requestedTurns,pos,actualRpm);
                 return;
             }
             if (f.Get("dir")!=spinDirection || f.Get("turns")!=requestedTurns.ToString() ||
@@ -164,11 +164,11 @@ namespace Gongxun.Host
             if (f.Word(1)!="end" || !spinOrigin.HasValue) { StopSpin("缺少配对读数。"); return; }
             long origin=spinOrigin.Value;
             long delta=pos-origin;
-            if (delta==0 || (delta>0)!=(spinDirection=="+") || Math.Abs(delta)>(requestedTurns+0.25m)*EmmCountsPerMotorTurn) {
+            if (delta==0 || (delta>0)!=(spinDirection=="+") || Math.Abs(delta)>(requestedTurns+0.25m)*CountsPerMotorTurn) {
                 StopSpin("编码器回读方向或增量异常，请检查轮号与标记。");
                 return;
             }
-            decimal turns=(decimal)Math.Abs(delta)/EmmCountsPerMotorTurn;
+            decimal turns=(decimal)Math.Abs(delta)/CountsPerMotorTurn;
             bool shortRun = Math.Abs(turns-requestedTurns)>0.05m;
             if (!shortRun) spinDelta=delta;
             ReleaseSpin();
@@ -179,7 +179,7 @@ namespace Gongxun.Host
                 return;
             }
             encoderInfo.Text=String.Format("{0} → {1}    增量 {2:+0;-0;0}，期望 {3}。核对轮毂标记后按实转圈数核算。",
-                origin,pos,delta,requestedTurns*EmmCountsPerMotorTurn*(spinDirection=="+"?1:-1));
+                origin,pos,delta,requestedTurns*CountsPerMotorTurn*(spinDirection=="+"?1:-1));
             wheelTurns.Text=encoderRatio==1000 ? requestedTurns.ToString() : "";
         }
 

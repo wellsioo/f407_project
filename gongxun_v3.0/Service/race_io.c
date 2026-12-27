@@ -309,7 +309,7 @@ static const char *check_start_pose(const RaceConfig *c, unsigned axis, const Ar
                     axis == ARM_ROTATE ? c->folded_rotate : c->folded_reach;
     if (!(arm->valid & 1U)) return "need_zero";
     if (Arm_Health(&arm->sample) != ARM_OK || arm->sample.rpm != 0 ||
-        (arm->sample.options & 0x86U) != 6U || arm->sample.response != 1U ||
+        (arm->sample.options & 0x84U) != 4U || arm->sample.response != 1U ||
         arm->sample.microsteps != 16 || arm->sample.ppr != (uint32_t)c->axis[axis].ppr)
         return "arm_config";
     if (!RaceConfig_InRange(c, (ArmAxis)axis, arm->relative) ||

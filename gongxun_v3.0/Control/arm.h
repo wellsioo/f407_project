@@ -3,7 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* Positions are signed Emm encoder counts. Only the UI and FD commands
+/* Positions are signed normalized motor counts (65536/rev). Only the UI and FD commands
  * use motor pulses. No mechanical zero, transmission or polarity is assumed. */
 typedef enum { ARM_READ, ARM_ZERO, ARM_MARK, ARM_CLEAR, ARM_JOG, ARM_GOTO, ARM_RUN, ARM_TARGET } ArmAction;
 typedef struct {
@@ -16,6 +16,7 @@ typedef struct {
     uint32_t expected_ppr;
     uint16_t guard_ms; /* 仅手动连续运动使用 */
     uint8_t read_retries; /* 只读查询容错重试次数（不影响 FD/F6 运动命令） */
+    bool station_jog; /* 手动空爪示教，单次仅 6 轴低速小步 */
     const struct RaceConfig *manual; /* debug 配置仅在总线空闲时能改写 */
 } ArmRequest;
 
@@ -45,8 +46,10 @@ typedef struct {
 
 typedef struct {
     int32_t origin, target, commanded, pulses;
+    uint32_t angle; /* X 的实际 FD 幅值，单位 0.1° */
     uint32_t timeout_ms, best, last_progress_ms;
     uint8_t stable;
+    bool rotate;
     bool bounded;
     int32_t lower, upper; /* 运行中检查的编码器计数 */
 } ArmMove;

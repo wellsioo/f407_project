@@ -31,6 +31,14 @@ bool DebugArm_Parse(unsigned argc, char **v, ArmRequest *r)
         r->target = negative ? -(int32_t)steps : (int32_t)steps;
         return true;
     }
+    if (argc==5U && !strcmp(v[2],"teach")) {
+        if (id!=6 || rpm!=ARM_MIN_RPM || (*v[3]!='+' && *v[3]!='-') ||
+            !Console_Number(v[3]+1,128U,&steps) || !steps) return false;
+        r->action=ARM_JOG;
+        r->station_jog=true;
+        r->pulses=*v[3]=='-' ? -(int16_t)steps : (int16_t)steps;
+        return true;
+    }
     if (argc == 5U && !strcmp(v[2],"run")) {
         if ((*v[3] != '+' && *v[3] != '-') || v[3][1] != '\0') return false;
         r->action = ARM_RUN;
@@ -59,6 +67,10 @@ void DebugArm_Command(unsigned argc, char **v, uint32_t now)
         return;
     }
     DebugRace_BoundArm(&r);
+    if (r.station_jog && (!r.manual || !Arm_Valid(&r))) {
+        Console_Print("ERR ARM id=6 reason=profile\r\n");
+        return;
+    }
     if (Arm_IsMotion(&r) && !r.manual) {
         /* 首次装配还没有相对零点，不能保证连续行程。只允许低速找标记。 */
         if (r.action != ARM_JOG || r.pulses < -32 || r.pulses > 32) {

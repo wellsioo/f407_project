@@ -25,6 +25,8 @@ namespace Gongxun.Host
         private readonly TextBlock motionDetails = UI.Text("", 13, UI.Muted);
         private readonly Button read, zero, a, b, clear, minus, plus, runMinus, runPlus, goZero, goA, goB;
         private readonly Button fold, moveTarget;
+        private readonly CheckBox station = new CheckBox { Content="空爪在车外，已核对下方净空和防坠支撑" };
+        private readonly Button teachDown;
         private Button held;
         private string pending;
         private bool ready, referenced, markedA, markedB, stoppingRun, postStopRead;
@@ -33,7 +35,7 @@ namespace Gongxun.Host
         private int stopReadRetries;
         internal string Id { get { return (axis.SelectedIndex + 5).ToString(CultureInfo.InvariantCulture); } }
         internal string BeginProblem { get; private set; }
-        public bool Moving { get { return pending=="jog" || pending=="goto" || pending=="run" ||
+        public bool Moving { get { return pending=="teach" || pending=="jog" || pending=="goto" || pending=="run" ||
             pending=="fold" || pending=="target"; } }
 
         public ArmPage(Func<string,bool> send, Func<bool> live)
@@ -64,6 +66,12 @@ namespace Gongxun.Host
             runPlus = HoldButton("按住 + CW", "+");
             Row(UI.Label("单步"), minus, plus, UI.Label("连续"), runMinus, runPlus,
                 UI.Label("松手即停并刷新位置"));
+            teachDown=UI.Button("粗加工示教 · 下探一步", delegate {
+                if (!InRange(pulses.Text,128)) { Status("先选 1–128 脉冲，示教固定 5 RPM。",true); return; }
+                string sign=profile["lift_sign"].Value>0 ? "-" : "+";
+                Send("arm 6 teach "+sign+pulses.Text+" 5");
+            });
+            Row(station,teachDown);
             target.Tag = "armTarget";
             target.ToolTip = "以本轴的参考点为 0，使用当前限速";
             moveTarget = UI.Button("移到目标", ()=>Move("target",target.Text.Trim()));
@@ -87,8 +95,10 @@ namespace Gongxun.Host
             Footer();
             axis.SelectionChanged += delegate { Leave(); target.Clear(); };
             target.TextChanged += delegate { if (!Moving) requestedPosition=null; PaintMotionDetails(); };
+            station.Checked += delegate { Update(); };
+            station.Unchecked += delegate { if (pending=="teach") RequestStop(); else Update(); };
             unlock.Checked += delegate { Update(); };
-            unlock.Unchecked += delegate { if (Moving) RequestStop(); else Update(); };
+            unlock.Unchecked += delegate { station.IsChecked=false; if (Moving) RequestStop(); else Update(); };
             Reset();
         }
 
@@ -209,6 +219,12 @@ namespace Gongxun.Host
             bool idle = pending==null && !Transferring;
             bool canMove = idle && ready && unlock.IsChecked==true && live();
             axis.IsEnabled = !Transferring;
+            station.Visibility=teachDown.Visibility=Id=="6" ? Visibility.Visible : Visibility.Collapsed;
+            station.IsEnabled=canMove && referenced && profile!=null && profile.BenchSynced && Id=="6";
+            teachDown.IsEnabled=station.IsEnabled && station.IsChecked==true;
+            ToolTipService.SetShowOnDisabled(teachDown,true);
+            teachDown.ToolTip=teachDown.IsEnabled ? "5 RPM 单步下探，车槽扇区、未伸臂或超过全局限位时禁止下探。" :
+                "先应用示教参数、读取 6 轴并核对参考点和净空，再勾选本轴和空爪确认。";
             teaching.IsEnabled = idle && held==null && ready && referenced && live();
             read.IsEnabled = idle;
             unlock.IsEnabled = !Transferring && ready && live();
@@ -248,7 +264,8 @@ namespace Gongxun.Host
             string bounds=AxisBounds();
             motionDetails.Text="当前位置 "+Pulses(currentPosition)+"   ·   目标 "+Pulses(shownTarget)+" 脉冲   ·   "+
                 (bounds==null ? "限位未同步，请下发示教范围。无表仅能 ≤32 脉冲找零" : "已同步软限位 "+bounds+" 脉冲")+
-                "。低位回转和伸缩只允许 ≤32 脉冲点动，主控限速 5 RPM。";
+                "。低位回转和伸缩只允许 ≤32 脉冲点动，主控限速 5 RPM。"+
+                (Id=="6" ? "粗加工示教仅限车外伸臂，1–128 脉冲，固定 5 RPM。每步重新核对净空。" : "");
         }
 
         private string TargetProblem(string input)
@@ -333,6 +350,10 @@ namespace Gongxun.Host
                     valid = command.Words.Length==5 && ready && unlock.IsChecked==true && live()
                          && InRange(command.Word(4),30,5) && (arg=="+" || arg=="-");
                     break;
+                case "teach":
+                    valid = command.Words.Length==5 && teachDown.IsEnabled && command.Word(4)=="5" &&
+                        arg.Length>=2 && arg[0]==(profile["lift_sign"].Value>0 ? '-' : '+') && InRange(arg.Substring(1),128);
+                    break;
                 case "jog":
                     valid = command.Words.Length==5 && plus.IsEnabled && InRange(command.Word(4),30,5)
                          && arg.Length>=2 && (arg[0]=='+' || arg[0]=='-') && InRange(arg.Substring(1),256);
@@ -354,7 +375,7 @@ namespace Gongxun.Host
             if (verb=="zero" || verb=="clear") unlock.IsChecked = false;
             int amount;
             if (verb=="target" && ParsePosition(arg,out amount)) requestedPosition=amount;
-            else if (verb=="jog" && ParsePosition(arg,out amount)) requestedPosition=currentPosition+amount;
+            else if ((verb=="jog" || verb=="teach") && ParsePosition(arg,out amount)) requestedPosition=currentPosition+amount;
             else if (verb=="goto") requestedPosition=arg=="0" ? (int?)0 : arg=="a" ? pointA : pointB;
             else if (verb=="run") requestedPosition=null;
             pending = verb;
@@ -380,6 +401,7 @@ namespace Gongxun.Host
             currentPosition = requestedPosition = pointA = pointB = null;
             autoReadAt = -1;
             stopReadRetries = 0;
+            station.IsChecked=false;
             unlock.IsChecked = false;
             base.Reset();
             Note.Foreground = UI.Muted;
@@ -476,7 +498,7 @@ namespace Gongxun.Host
                 case "profile": return "请下发示教范围或整表。无表时仅能用 ≤32 脉冲点动找零，限 5 RPM";
                 case "busy": case "moving": return "总线忙或电机未停稳";
                 case "offline": case "uart": case "tx": case "protocol": case "ack": return "检查电机地址、供电和串口回包";
-                case "config": case "mode": return "核对 Emm 闭环、16 细分和速度倍率";
+                case "config": case "mode": return "核对驱动板 FWType 和已下发的 X/Emm 模式、闭环、16 细分和倍率";
                 case "response": return "驱动器 Response 须为 Receive";
                 case "fault": case "stalled": return "检查使能、保护状态和卡阻";
                 case "brake": return "已到软限位停车缓冲区，请停稳后读回，必要时小步反向点动";
@@ -558,6 +580,14 @@ namespace Gongxun.Host
                     Status("未发出动作。"+Reason(reason)+details,true);
                     return;
                 }
+                if (reason=="brake" && pending=="run") {
+                    ReleaseHeld();
+                    Reset();
+                    pending="stopping"; stoppingRun=true; feedback=now; autoReadAt=now+220;
+                    Status("已提前刹车，等待回读。"+details,true);
+                    Update();
+                    return;
+                }
                 Fail("轴 "+Id+"   "+Reason(reason)+"   ·   "+reason+details);
                 return;
             }
@@ -595,7 +625,7 @@ namespace Gongxun.Host
             string error = null;
             if ((flags&0x3F8D)!=0x0301) error = "fault";
             else if ((pulseMode==4 && (flags&0x30)!=0x30) || (pulseMode==3 && (flags&0x10)==0)) error = "limit";
-            else if ((options&0x86)!=6) error = "mode";
+            else if ((options&0x84)!=4 || (profile!=null && profile.BenchSynced && ((options&2)==0)!=(profile["drive_x["+(axis.SelectedIndex+4)+"]"].Value==1))) error = "mode";
             else if (f.Get("micro")!="16" || f.Get("ppr")!=((options&1)==0 ? "3200" : "6400")) error = "config";
             else if (response!=1) error = "response";
             else if (state!="moving" && speed!=0) error = "moving";
@@ -623,7 +653,9 @@ namespace Gongxun.Host
             if (wasPostStop) { postStopRead = false; stopReadRetries = 0; }
             if (state!="moving") {
                 if (wasRun) ReleaseHeld();
+                bool taught=pending=="teach";
                 pending = null;
+                if (taught) station.IsChecked=false;
             }
             if (!ready) {
                 if (Moving) { Fail("运动中状态异常，已请求中止。"); return; }

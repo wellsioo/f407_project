@@ -202,7 +202,7 @@ static const char *axis_result(const Action *a, const MotorOutcome *out)
     }
     if (!(report->valid & 1U)) return "need_zero";
     if (report->moving || sample->rpm || Arm_Health(sample) != ARM_OK) return "axis_fault";
-    if ((sample->options & 0x86U) != 6U || sample->response != 1U ||
+    if ((sample->options & 0x84U) != 4U || sample->response != 1U ||
         sample->microsteps != ARM_MICROSTEPS ||
         sample->ppr != (uint32_t)c->axis[a->channel].ppr) return "arm_config";
     if (!RaceConfig_InRange(c, (ArmAxis)a->channel, report->relative)) return "axis_range";

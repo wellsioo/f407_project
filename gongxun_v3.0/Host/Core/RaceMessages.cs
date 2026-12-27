@@ -41,7 +41,7 @@ namespace Gongxun.Host
             {"pi_camera","树莓派报告相机异常"}, {"pi_radar","树莓派报告地图采集失败"},
             {"pi_display","树莓派报告显示失败"}, {"pi_calibration","树莓派参数未就绪"},
             {"pi_error","树莓派返回异常"}, {"ports","通信端口初始化失败"},
-            {"axis_config","请检查轴参数"}, {"arm_config","检查 Emm 模式、应答、细分、使能及静止状态"},
+            {"axis_config","请检查轴参数"}, {"arm_config","检查 X/Emm 模式、应答、细分、使能及静止状态"},
             {"axis_ack","机械轴未确认指令"}, {"axis_offline","机械轴通信超时"},
             {"axis_fault","机械轴反馈异常"}, {"axis_speed","机械轴速度或单段时长超限"},
             {"axis_stall","机械轴未按预期移动"},

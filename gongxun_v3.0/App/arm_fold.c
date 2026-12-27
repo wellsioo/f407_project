@@ -69,7 +69,7 @@ static ArmError check(const MotorOutcome *out, const ArmRequest *req, ArmAxis ax
     if (!out->ok || sample->rpm) return ARM_MOVING;
     error = Arm_Health(sample);
     if (error != ARM_OK) return error;
-    if ((sample->options & 0x86U) != 6U) return ARM_MODE;
+    if ((sample->options & 0x84U) != 4U) return ARM_MODE;
     if (sample->response != 1U) return ARM_RESPONSE;
     if (sample->microsteps != ARM_MICROSTEPS || sample->ppr != req->expected_ppr)
         return ARM_CONFIG;

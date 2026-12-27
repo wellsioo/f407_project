@@ -9,7 +9,7 @@ namespace Gongxun.Host
     {
         private enum EncoderRead { Idle, Speed, Position }
 
-        private const int EmmCountsPerMotorTurn = 65536;
+        private const int CountsPerMotorTurn = 65536;
         private const int MaxWheelTurns = 20;
         private const string EncoderInstructions = "架空固定，贴轮毂标记。抱死用按住定圈，松手中止。前后按电脑草稿轮向。手转仅限可自由转动时。";
         private readonly TextBox wheelTurns = UI.Entry("5",60);
@@ -138,7 +138,7 @@ namespace Gongxun.Host
             if (f.Type != "ZDT" || !match) return false;
             Sample(now);
             long raw;
-            if (!long.TryParse(f.Get("raw"),out raw) || raw < -(long)uint.MaxValue || raw > uint.MaxValue) {
+            if (!long.TryParse(f.Get("norm")=="—" ? f.Get("raw") : f.Get("norm"),out raw) || raw < -(long)uint.MaxValue || raw > uint.MaxValue) {
                 FinishEncoderRead("回包数值无效，未记录。");
             } else if (encoderRead == EncoderRead.Speed) {
                 if (raw == 0) RequestEncoder(EncoderRead.Position);
@@ -161,7 +161,7 @@ namespace Gongxun.Host
         private decimal RecordWheelTurns(long delta, int actual)
         {
             decimal perWheelTurn = (decimal)Math.Abs(delta) / actual;
-            decimal expected = EmmCountsPerMotorTurn * encoderRatio / 1000m;
+            decimal expected = CountsPerMotorTurn * encoderRatio / 1000m;
             decimal error = 100m * (perWheelTurn / expected - 1m);
             encoderResults[encoderWheel-1].Text = String.Format(
                 "{0}    {1:0.##} 计数/轮圈    偏差 {2:+0.0;-0.0;0.0}%",

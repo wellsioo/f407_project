@@ -349,7 +349,7 @@ namespace Gongxun.Host
                     throw new InvalidDataException("档案字段有误  " + pair[0]);
                 f.Value = n;
             }
-            if (!foundHash || (keys.Count != 124 && keys.Count != 128 && keys.Count != 129 && keys.Count != 133 &&
+            if (!foundHash || (keys.Count != 124 && keys.Count != 128 && keys.Count != 129 && keys.Count != 133 && keys.Count != 134 &&
                 keys.Count != Fields.Count) ||
                 !keys.SetEquals(Fields.Take(keys.Count).Select(f => f.Key)) ||
                 other.HashPrefix(keys.Count) != expected || other.Measured.Except(Groups).Any())

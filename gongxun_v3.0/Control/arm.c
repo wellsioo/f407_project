@@ -26,6 +26,8 @@ bool Arm_IsMotion(const ArmRequest *r)
 bool Arm_Valid(const ArmRequest *r)
 {
     if (!r || (unsigned)r->action > ARM_TARGET) return false;
+    if (r->station_jog && (r->id!=6 || r->action!=ARM_JOG || !r->manual ||
+        !r->expected_ppr || r->rpm!=ARM_MIN_RPM || r->pulses < -128 || r->pulses > 128)) return false;
     if (Arm_IsMotion(r) && (r->action == ARM_TARGET || r->expected_ppr)) {
         if ((r->expected_ppr != 3200U && r->expected_ppr != 6400U) ||
             r->lower < -100000 || r->upper > 100000 || r->lower >= r->upper)
@@ -93,7 +95,7 @@ ArmError Arm_Reference(const ArmSample *s, uint32_t ppr, int32_t offset,
     ArmError status = Arm_Health(s);
     if (status != ARM_OK) return status;
     if (s->rpm) return ARM_MOVING;
-    if ((s->options & 0x86U) != 6U) return ARM_MODE;
+    if ((s->options & 0x84U) != 4U) return ARM_MODE;
     if (s->response != 1) return ARM_RESPONSE;
     if (s->microsteps != ARM_MICROSTEPS || s->ppr != ppr ||
         ppr != ((s->options & 1U) ? 400U : 200U) * ARM_MICROSTEPS) return ARM_CONFIG;
@@ -173,7 +175,7 @@ ArmError Arm_Prepare(const ArmRequest *r, const ArmSample *s,
     }
     if (r->action == ARM_READ) return ARM_OK;
     if (status != ARM_OK) return status;
-    if ((s->options & 0x86U) != 6U) return ARM_MODE;
+    if ((s->options & 0x84U) != 4U) return ARM_MODE;
     if (s->microsteps != ARM_MICROSTEPS ||
         s->ppr != ((s->options & 1U) ? 400U : 200U) * ARM_MICROSTEPS) return ARM_CONFIG;
     if (s->rpm != 0) return ARM_MOVING;
@@ -192,6 +194,7 @@ ArmError Arm_Prepare(const ArmRequest *r, const ArmSample *s,
     }
     /* Receive-only ACKs keep delayed arrival packets out of polling replies. */
     if (s->response != 1U) return ARM_RESPONSE;
+    m->rotate = r->id==5;
     m->origin = s->position;
     if (r->expected_ppr) {
         if (!(t->valid & 1U)) return ARM_UNREFERENCED;
@@ -234,6 +237,21 @@ ArmError Arm_Prepare(const ArmRequest *r, const ArmSample *s,
     if (duration > (r->manual && r->action == ARM_TARGET ? ARM_MAX_RUN_MS : ARM_MAX_TRAVEL_MS))
         return ARM_SPEED;
     m->commanded = (int32_t)from_zero(m->origin, m->pulses, s->ppr);
+    if (!(s->options & 2U)) {
+        /* X 最小位移 0.1°。按实际可发送角度复核端点，贴边只向内舍入。 */
+        m->angle=(count*3600ULL+s->ppr/2U)/s->ppr;
+        for (;;) {
+            if (!m->angle) return ARM_RANGE;
+            int64_t delta=((int64_t)m->angle*65536+1800)/3600;
+            int64_t end=m->origin+(m->pulses<0 ? -delta : delta);
+            if (end>INT32_MAX || end<INT32_MIN) return ARM_RANGE;
+            if (!m->bounded || (end>=m->lower && end<=m->upper)) {
+                m->commanded=(int32_t)end;
+                break;
+            }
+            --m->angle;
+        }
+    }
     m->timeout_ms = duration + ARM_SETTLE_MS;
     m->best = distance(m->origin, m->commanded);
     return ARM_OK;
@@ -264,7 +282,12 @@ ArmError Arm_Observe(ArmMove *m, const ArmSample *s, uint32_t elapsed, bool *don
         *done = ++m->stable >= 2U;
     } else {
         m->stable = 0U;
-        if (elapsed - m->last_progress_ms >= 800U) return ARM_STALLED;
+        /* 回转已接近终点且仍在减速时允许在原总时限内收敛。
+         * 不改变位置窗、零速、连续到位或远端停滞判据。 */
+        bool settling = m->rotate && m->bounded && error<=2U*SETTLED_COUNTS &&
+                        m->best< travel && (s->rpm || m->best<=SETTLED_COUNTS);
+        if (!settling && elapsed - m->last_progress_ms >= 800U)
+            return ARM_STALLED;
     }
     return ARM_OK;
 }

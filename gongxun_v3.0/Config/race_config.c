@@ -83,21 +83,32 @@ int32_t RaceConfig_TrayFloor(const RaceConfig *c)
     return depth > 0 ? c->safe_lift - depth * c->lift_sign : c->safe_lift;
 }
 
+static bool tray_sector(const RaceConfig *c, int32_t rotate)
+{
+    int32_t lo=c->folded_rotate, hi=lo;
+    for (unsigned i=TRAY_1;i<=TRAY_3;i++) {
+        if (c->pose[i].rotate<lo) lo=c->pose[i].rotate;
+        if (c->pose[i].rotate>hi) hi=c->pose[i].rotate;
+    }
+    return rotate>=lo-c->start_tolerance && rotate<=hi+c->start_tolerance;
+}
+
+bool RaceConfig_StationJog(const RaceConfig *c, int32_t rotate, int32_t reach)
+{
+    return !tray_sector(c,rotate) &&
+        (reach-c->folded_reach)*c->reach_sign>c->start_tolerance;
+}
+
 int32_t RaceConfig_LiftFloor(const RaceConfig *c, int32_t rotate, int32_t reach)
 {
     int32_t floor = RaceConfig_TrayFloor(c);
-    int32_t lo = c->folded_rotate, hi = lo;
     int32_t ext = (reach - c->folded_reach) * c->reach_sign;
     int32_t margin = c->start_tolerance;
     int32_t end = c->lift_sign > 0 ? c->axis[ARM_LIFT].min : c->axis[ARM_LIFT].max;
     if (ext <= margin) return c->safe_lift;
-    for (unsigned i = TRAY_1; i <= TRAY_3; ++i) {
-        if (c->pose[i].rotate < lo) lo = c->pose[i].rotate;
-        if (c->pose[i].rotate > hi) hi = c->pose[i].rotate;
-    }
     if ((end - floor) * c->lift_sign > 0) floor = end;
     /* 车内扇区是独立硬约束。同角或未测工位不能关闭保护。 */
-    if (rotate >= lo - margin && rotate <= hi + margin) return floor;
+    if (tray_sector(c,rotate)) return floor;
 
     /* 在车外，按同一工位的回转和伸长配对，不能拼接不同工位的最小值。 */
     for (unsigned i = 0; i < POSE_COUNT; ++i) {
@@ -105,7 +116,7 @@ int32_t RaceConfig_LiftFloor(const RaceConfig *c, int32_t rotate, int32_t reach)
         int32_t required = (p->reach - c->folded_reach) * c->reach_sign;
         int32_t room = c->adjust_limit + margin;
         if (i >= TRAY_1 && i <= TRAY_3) continue;
-        if (p->rotate >= lo - margin && p->rotate <= hi + margin) continue;
+        if (tray_sector(c,p->rotate)) continue;
         if (required <= margin || rotate < p->rotate - room || rotate > p->rotate + room) continue;
         if (ext >= required - room && ext >= required / 2) return end;
     }

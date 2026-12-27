@@ -605,6 +605,21 @@ namespace Gongxun.Host
             Check(!manual.Moving && Child<TextBlock>(manual.View,
                 block=>block.Text.Contains("当前位置 5   ·   目标 20   ·   本次范围 -6400 到 6400（脉冲）"))!=null,
                 "rejected absolute target keeps reported details");
+            Child<ComboBox>(manual.View,b=>true).SelectedIndex=1;
+            profile.Edit(profile["drive_x[5]"],"1");
+            profile.BenchHash=profile.Hash;
+            manual.Begin(new Frame("arm 6 read"),140);
+            manual.Receive(new Frame("ARM id=6 state=read pos=0"+sample.Replace("options=6","options=4")+"rel=-1300 a=NA b=NA"),150);
+            var consent=Child<CheckBox>(manual.View,b=>b.Content.ToString().Contains("空爪在车外"));
+            var descend=Child<Button>(manual.View,b=>(string)b.Content=="粗加工示教 · 下探一步");
+            Child<CheckBox>(manual.View,b=>true).IsChecked=true;
+            Check(!descend.IsEnabled && consent.IsEnabled && !manual.Begin(new Frame("arm 6 teach -32 5"),160),"teach requires explicit clearance");
+            consent.IsChecked=true;
+            Click(descend);
+            Check(sent.Last()=="arm 6 teach -32 5" && manual.Moving,"bounded station descent");
+            manual.Receive(new Frame("ARM id=6 state=done pos=-655"+sample.Replace("options=6","options=4")+"rel=-1332 a=NA b=NA"),190);
+            Check(!descend.IsEnabled && !manual.Moving && consent.IsChecked==false,"one-shot consent");
+            Console.WriteLine("PASS WPF X mode and single-step station teaching");
         }
 
         private static void TestRaceUi(Desk d, LinkTests.Fake fake)
@@ -614,6 +629,11 @@ namespace Gongxun.Host
             d.ShowPage(10);
             var page = (CalibrationPage)d.Pages[10];
             var group = Child<ComboBox>(page.View,b=>b.Items.Contains("转盘与车槽"));
+            group.SelectedIndex=Array.IndexOf(profile.Groups,"三轴软限位");
+            var mode=Child<ComboBox>(page.View,b=>(string)b.Tag=="drive_x[4]");
+            Check(mode.SelectedIndex==0 && mode.Items.Contains("X"),"5-axis firmware selector");
+            mode.SelectedIndex=1;
+            mode.SelectedIndex=0;
             group.SelectedIndex = 3;
             var pose = Child<ComboBox>(page.View,b=>b.Items.Contains("加工 1"));
             pose.SelectedIndex = 6;
