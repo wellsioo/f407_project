@@ -128,6 +128,7 @@ namespace Gongxun.Host
             race = new RacePage(Send, live, profile, text =>
                 Console.Add(DateTime.Now, "电脑演练", "SIM", text), () => clock.ElapsedMilliseconds);
             processDrop = new ProcessDropPage(Send,live,profile);
+            chassis.BindDock(processDrop,()=>clock.ElapsedMilliseconds);
             home=new Workbench(profile,race.TaskEditor,OpenModule,OpenTrial,
                 chassis,arm,servo,processDrop,race,calibration,pi,fp);
             Pages=new Module[] {
@@ -369,6 +370,7 @@ namespace Gongxun.Host
 
         private void ResetPages()
         {
+            chassis.Dock.Clear();
             book.ResetSession();
             foreach(var page in Pages) page.Reset();
         }
@@ -592,6 +594,7 @@ namespace Gongxun.Host
                 if(simulator!=null) {Accept(DateTime.Now,"TX",line); simulator.Send(line);}
                 else {
                     link.Send(line);
+                    chassis.Dock.Sent(request,clock.ElapsedMilliseconds);
                     book.Sent(request,clock.ElapsedMilliseconds);
                     if (request.Type=="fp") fp.Sent(request);
                 }
@@ -618,6 +621,7 @@ namespace Gongxun.Host
             long now=clock.ElapsedMilliseconds;
             // 排队后才绘制的状态保留原接收时间，防止过期回包短暂解锁结束动作。
             long receivedAt = f.Type=="FP" || f.Type=="RACE" || f.Type=="FIELD" || f.Type=="SIGHT" || f.Type=="DROP" ? now-Math.Max(0L,(long)(DateTime.Now-when).TotalMilliseconds) : now;
+            if(link!=null && simulator==null) chassis.Dock.Receive(f,now-Math.Max(0L,(long)(DateTime.Now-when).TotalMilliseconds));
             if(link!=null && simulator==null) book.Receive(f,now-Math.Max(0L,(long)(DateTime.Now-when).TotalMilliseconds));
             foreach(var page in Pages) page.Receive(f,page==fp || page==race || page==processDrop || f.Type=="FIELD" ? receivedAt : now);
         }
@@ -625,6 +629,7 @@ namespace Gongxun.Host
         internal void Tick()
         {
             if(closing) return;
+            chassis.PaintDock();
             fieldLink.Tick(clock.ElapsedMilliseconds);
             if(inbox!=null)
             {

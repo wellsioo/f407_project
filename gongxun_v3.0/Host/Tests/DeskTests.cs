@@ -827,7 +827,7 @@ namespace Gongxun.Host
             var continueAll=Child<Button>(page.View,b=>(string)b.Content=="连续执行剩余步骤");
             var confirmAll=Child<CheckBox>(page.View,b=>((string)b.Content).Contains("可连续执行"));
             Check(!begin.IsEnabled && !view.IsEnabled && !continueAll.IsEnabled,"before fold confirmation");
-            Child<CheckBox>(page.View,b=>true).IsChecked=true;
+            Child<CheckBox>(page.View,b=>((string)b.Content).Contains("车已停稳")).IsChecked=true;
             var trayHeight=Child<TextBox>(page.View,b=>(string)b.Tag=="dropPose01");
             trayHeight.Text="-11300";
             Click(begin);
@@ -873,7 +873,7 @@ namespace Gongxun.Host
             Check(Child<TextBlock>(page.View,b=>b.Text.Contains("最长 50 ms"))!=null,"stable source window");
             page.Receive(new Frame("RACE mode=look state=done"),260);
             Check(!page.Active && requests.Count==1,"no movement after observing");
-            Child<CheckBox>(page.View,b=>true).IsChecked=true;
+            Child<CheckBox>(page.View,b=>((string)b.Content).Contains("车已停稳")).IsChecked=true;
             Click(begin);
             Check(requests.Last().StartsWith("drop pick "+profile.Hash+" 1 1 1 "), "raw pick from central point");
             page.Stop();
@@ -1191,6 +1191,38 @@ namespace Gongxun.Host
             d.Window.Close();
         }
 
+        private static void TestDockStep()
+        {
+            var dock=new DockStep();
+            Check(!DockStep.Valid("l",9) && !DockStep.Valid("cw",4) &&
+                  !DockStep.Valid("r",21) && !DockStep.Valid("f",31) &&
+                  !DockStep.Valid("run",10),"dock step bounds");
+            Action begin=delegate {
+                dock.Offer(12,"r",15,123,100);
+                dock.Receive(new Frame("DROP state=canceled id=12 step=2"),120);
+                dock.Sent(new Frame("fold 123 5"),150);
+            };
+            Action finish=delegate {
+                dock.Receive(new Frame("FOLD state=moving id=5"),200);
+                dock.Receive(new Frame("FOLD state=done id=0"),210);
+            };
+            begin();
+            dock.Receive(new Frame("FOLD state=done id=0"),170);
+            Check(!dock.Ready,"no fold completion without moving");
+            begin(); finish();
+            Check(dock.Ready && dock.Amount==15 && dock.Direction=="r","confirm fold before dock");
+            dock.Sent(new Frame("stop"),240);
+            Check(!dock.Ready,"stop drops suggestion");
+            begin(); finish(); dock.Check(123,15210);
+            Check(!dock.Ready,"dock timeout");
+            begin(); finish(); dock.Check(124,250);
+            Check(!dock.Ready,"dock profile changed");
+            dock.Offer(12,"r",15,123,100);
+            dock.Receive(new Frame("DROP state=canceled id=11 step=2"),120);
+            dock.Sent(new Frame("fold 123 5"),150); finish();
+            Check(!dock.Ready,"ignore stale cancellation");
+        }
+
         [STAThread]
         public static int Main(string[] args)
         {
@@ -1198,6 +1230,7 @@ namespace Gongxun.Host
             {
                 capture=args.Contains("snapshots");
                 TestProtocol();
+                TestDockStep();
                 if (args.Contains("chassis")) {
                     var hardware = new Application {ShutdownMode=ShutdownMode.OnExplicitShutdown};
                     SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(hardware.Dispatcher));

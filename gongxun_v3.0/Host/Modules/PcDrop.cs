@@ -11,6 +11,11 @@ namespace Gongxun.Host
     internal sealed partial class ProcessDropPage
     {
         private readonly CheckBox pcMode=new CheckBox { Content="电脑视觉 · 固定车槽 2（转盘不输出）" };
+        private readonly CheckBox jointMode=new CheckBox { Content="三环联合纠偏 · 加工 2 绿料", IsEnabled=false };
+        private readonly TextBlock jointInfo=UI.Text("",13,UI.Mint);
+        internal Action<uint,string,int> OfferBase;
+        private bool jointSession;
+        private string watchTicket;
         private readonly Image pcPicture=new Image { Width=320, Height=240, Visibility=Visibility.Collapsed };
         private bool PcMode { get { return pcMode.IsChecked==true; } }
         private Process pcWorker;
@@ -20,12 +25,23 @@ namespace Gongxun.Host
         private void SetupPcDrop(Panel controls)
         {
             selectors.Children.Add(pcMode);
+            selectors.Children.Add(jointMode);
+            jointInfo.TextWrapping=TextWrapping.Wrap;
+            controls.Children.Add(jointInfo);
+            jointMode.Checked+=delegate {
+                ring.SelectedIndex=1;
+                color.SelectedIndex=3;
+                ready.IsChecked=false;
+                jointInfo.Text="本机取图只比较画面。实车第 2 步先核对观察位，再分配底盘或机械臂纠偏。";
+            };
+            jointMode.Unchecked+=delegate { jointInfo.Text=""; ready.IsChecked=false; };
             selectors.Children.Add(UI.Button("本机取图 · 只读",()=> {
                 if (!Active && pcWorker==null && method.SelectedIndex==0) StartPc(null);
                 else Show("请在加工放置逐环纠偏页，结束作业后取图。",true);
             }));
             controls.Children.Add(pcPicture);
             pcMode.Checked+=delegate {
+                jointMode.IsEnabled=true;
                 slot.SelectedIndex=1;
                 slot.IsEnabled=false;
                 ready.IsChecked=false;
@@ -37,6 +53,8 @@ namespace Gongxun.Host
                 Update();
             };
             pcMode.Unchecked+=delegate {
+                jointMode.IsChecked=false;
+                jointMode.IsEnabled=false;
                 slot.IsEnabled=true;
                 ready.IsChecked=false;
                 if (method.SelectedIndex==0) RefreshMode();
@@ -46,12 +64,21 @@ namespace Gongxun.Host
 
         private void StartPc(string request)
         {
+            jointSession=jointMode.IsChecked==true;
+            watchTicket=null;
+            jointInfo.Text="";
+            if (jointSession && (ring.SelectedIndex!=1 || color.SelectedIndex!=3)) {
+                Show("联合纠偏只标定了加工 2 号环单件绿料。",true); return;
+            }
+            if (jointSession && request!=null && !JointSettings()) {
+                Show("请导入并同步本轮联合标定档，重新载入加工 2 示教值。",true); return;
+            }
             string script=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Pi","pc_drop.py");
             if (!File.Exists(script)) { Show("缺少 Pi/pc_drop.py，请从工程目录启动上位机。",true);return; }
             pcPicture.Visibility=Visibility.Collapsed;
             var p=new Process();
             p.StartInfo=new ProcessStartInfo("python","-B -u \""+script+"\" --ring "+(ring.SelectedIndex+1)+
-                " --color "+(color.SelectedIndex+1)+(request==null?" --look":"")) {
+                " --color "+(color.SelectedIndex+1)+(request==null?" --look":"")+(jointSession?" --joint":"")) {
                 UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true
             };
             pcWorker=p;
@@ -75,8 +102,34 @@ namespace Gongxun.Host
 
         private void PcReply(string line)
         {
+            if (jointSession && line!=null && line.StartsWith("RINGS ") && !Active) {
+                string[] data=line.Split(' ');
+                jointInfo.Text=data.Length==12 ?
+                    "相对基准画面右移 "+data[1]+" px，下移 "+data[2]+" px，顺时针 "+data[3]+
+                    "°，比例 "+data[4]+"，残差 "+data[5]+" px。只读，未核对轴。环心 "+String.Join(" ",data,6,6) :
+                    "三环不全或不稳定，不能判断底盘。";
+                return;
+            }
+            if (jointSession && line!=null && line.StartsWith("BASE ")) {
+                string[] data=line.Split(' ');
+                int amount;
+                uint session=id;
+                bool valid=PcMode && pending && nextStep==2 && session!=0 && data.Length==4 &&
+                    data[1]==watchTicket && JointSettings() && profile.BenchSynced && live();
+                Stop();
+                if (valid && int.TryParse(data[3],out amount) && DockStep.Valid(data[2],amount) && OfferBase!=null) {
+                    OfferBase(session,data[2],amount);
+                    jointInfo.Text="已中止取料。待主控确认取消后，到机械臂调试收车，再到底盘控制按住联合纠偏。移动后须重新观察。";
+                } else jointInfo.Text="底盘建议失效，需重新观察。";
+                return;
+            }
             if (line==null || line.StartsWith("FAIL ")) {
                 Stop();
+                if (jointSession && line!=null && line!="FAIL calibration") {
+                    jointInfo.Text=line=="FAIL base_unmeasured" ? "超出精调范围，尚缺底盘实测响应。已停止，不能挪用机械臂系数。" :
+                        "联合纠偏停止，请核对三轴观察位、环号和测量范围。原因 "+line.Substring(5);
+                    return;
+                }
                 Show(line=="FAIL calibration" ? "本机相机尚未完成标定。先只读取图，核对空环、物料平面和纠偏矩阵。" :
                     "电脑视觉中断，检查 USB Camera、Python、PyAV 与 OpenCV。",true);
                 return;
@@ -120,9 +173,27 @@ namespace Gongxun.Host
             if (pcWorker==null || f.Words.Length!=8) return;
             string query=String.Join(" ",f.Words);
             if (!Regex.IsMatch(query,@"^Q [0-9]{1,10} WATCH (aim|verify) process [1-3] [0-6] 1\*[A-F0-9]{4}$")) return;
+            if (jointSession) {
+                int value;
+                if (!JointSettings() || !profile.BenchSynced ||
+                    !Array.TrueForAll(actual,x=>int.TryParse(x,out value))) {
+                    Stop(); jointInfo.Text="缺少三轴回读或标定已变化。"; return;
+                }
+                watchTicket=f.Word(1);
+                query="POSE "+String.Join(" ",actual)+" "+query;
+            }
             try { pcWorker.StandardInput.WriteLine(query); }
             catch (IOException) { Stop(); }
             catch (InvalidOperationException) { Stop(); }
+        }
+
+        private bool JointSettings()
+        {
+            return poses[1,0].Text=="4903" && poses[1,2].Text=="1364" &&
+                profile["safe_lift"].Value==0 && profile["pixel_tol"].Value==1 &&
+                profile["rotate_x100"].Value==619 && profile["rotate_y100"].Value==100 &&
+                profile["reach_x100"].Value==-607 && profile["reach_y100"].Value==-4685 &&
+                profile["adjust_limit"].Value==300;
         }
 
         private void ClosePc()

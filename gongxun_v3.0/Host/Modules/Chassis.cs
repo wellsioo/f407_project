@@ -271,7 +271,7 @@ namespace Gongxun.Host
             return (path ? "locmanual " : "manual ") + direction + " " + (int)rpm.Value + feedback;
         }
 
-        private Button Direction(string label, string direction, bool fixedAngle=false, bool fixedDistance=false)
+        private Button Direction(string label, string direction, bool fixedAngle=false, bool fixedDistance=false, bool joint=false)
         {
             var button = UI.Button(label, delegate {});
             button.Focusable = false;
@@ -287,6 +287,7 @@ namespace Gongxun.Host
                     tape.Focus();
                     return;
                 }
+                if (joint && !PrepareDock(direction,fixedAngle)) return;
                 string command = MotionCommand(direction,fixedAngle,fixedDistance);
                 if (command==null || !button.CaptureMouse()) return;
                 held = button;
