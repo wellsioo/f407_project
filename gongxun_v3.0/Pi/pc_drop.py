@@ -11,7 +11,8 @@ import numpy as np
 
 from protocol import parse
 from settings import DEFAULT, load
-from vision import Stability, Target, Vision
+from process_rings import local_vision
+from vision import Stability, Target
 
 
 def read_requests(inbox):
@@ -32,7 +33,7 @@ def serve(config, frames, ring, color, preview):
     video = config["video"]
     if not preview and not video.getboolean("verified"):
         raise ValueError("calibration")
-    vision = Vision(config)
+    vision = local_vision(config)
     stable = Stability(video)
     inbox = Queue(maxsize=4)
     if not preview:

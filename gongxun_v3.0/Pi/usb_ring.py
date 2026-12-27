@@ -10,7 +10,8 @@ import cv2
 import numpy as np
 
 from settings import DEFAULT, load
-from vision import Stability, Target, Vision
+from process_rings import local_vision
+from vision import Stability, Target
 
 
 def capture(device, count, video):
@@ -28,8 +29,8 @@ def capture(device, count, video):
     return np.frombuffer(data, np.uint8).reshape(count, h, w, 3)
 
 
-def inspect_frames(frames, config, slot, confidence):
-    vision = Vision(config)
+def inspect_frames(frames, config, slot, confidence, detector=None):
+    vision = detector if detector is not None else local_vision(config)
     target = Target("aim", "process", slot, 0, 1)
     window = Stability(config["video"])
     cx, cy = vision.planes["ring"][:2]
