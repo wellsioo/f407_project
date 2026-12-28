@@ -138,11 +138,29 @@ static void check_road_boot(void)
     for (unsigned i=0;i<400 && !strstr((char *)bytes,"abs_md=");++i) vehicle_tick();
     assert(Serial_Stats(PORT_IMU).baud==(uint32_t)c.imu_baud);
     assert(strstr((char *)bytes,"abs_md=90000") && strstr((char *)bytes,"ma=500"));
+    command("wheelorigin\n","DATUM wheel=4 initial=");
+    assert(!strstr((char *)bytes,"initial=NA"));
     assert(!Axes_Overload(5,600) && Axes_Overload(5,601));
     check_manual_arm_done("arm 6 target -2200 20\n",20);
     check_manual_arm_done("arm 5 target 80 20\n",20);
     sprintf(cmd,"cfg origin %lu\n",(unsigned long)RaceConfig_Hash(&c));
     command(cmd,"DATUM state=origin");
+    /* In-flight stop must leave real shaft feedback and the original zero available. */
+    command("arm 7 target 2400 20\n","");
+    for(unsigned t=0;t<1000 && !arm_rpm[7];++t) {
+        if (!(t%80))inject(PORT_DEBUG,"keep\n",5);
+        vehicle_tick();
+    }
+    assert(arm_rpm[7]);
+    for(unsigned t=0;t<90;++t) vehicle_tick();
+    command("stop\n","");
+    for(unsigned t=0;t<1000 && !MotorBus_Idle();++t) vehicle_tick();
+    assert(!arm_rpm[7] && MotorBus_Idle());
+    command("arm 7 read\n","");
+    for(unsigned t=0;t<500 && !strstr((char *)bytes,"state=read");++t) vehicle_tick();
+    MotorOutcome stopped;
+    assert(MotorBus_Result(&stopped) && stopped.ok && (stopped.arm.valid&1U) &&
+           stopped.arm.relative>0 && stopped.arm.relative<2400);
     command("cfg begin\n","state=begin");
     command("cfg set torque_mnm 499\n","state=set");
     c.torque_mnm=499;
@@ -153,6 +171,16 @@ static void check_road_boot(void)
     command("arm 7 target 99500 20\n","reason=range");
     command("cfg hold 1 1500\n","ERR PARAM");
     command("race go\n","ERR legacy");
+    command("manual f 20 live\n","");
+    bool overloaded=false;
+    for(unsigned t=0;t<1400;++t) {
+        if (!(t%80)) inject(PORT_DEBUG,"keep\n",5);
+        vehicle_tick();
+        if (strstr((char *)bytes,"ERR DRIVE overload")) overloaded=true;
+        if (overloaded && MotorBus_Idle()) break;
+    }
+    assert(overloaded && MotorBus_Idle());
+    for(unsigned wheel=1;wheel<=4;++wheel) assert(!wheel_rpm[wheel]);
     MockFlash_Reset();
     boot_as(true);
     for (unsigned i=5;i<=7;++i) encoder[i]=arm_target[i]=0;

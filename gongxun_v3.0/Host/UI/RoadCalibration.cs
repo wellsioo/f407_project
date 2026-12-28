@@ -25,6 +25,7 @@ namespace Gongxun.Host
         };
         private void ReadSettings()
         {
+            if(testing)return;
             string file=Path.Combine(local,"desk.ini");
             if(!File.Exists(file))return;
             foreach(string line in File.ReadAllLines(file)) {
@@ -36,6 +37,7 @@ namespace Gongxun.Host
         }
         private void SaveSettings()
         {
+            if(testing)return;
             var lines=new List<string>{"port="+ports.Text,"host="+address.Text};
             lines.AddRange(extra.Select(pair=>pair.Key+"="+pair.Value.Text));
             File.WriteAllLines(Path.Combine(local,"desk.ini"),lines);
@@ -73,7 +75,7 @@ namespace Gongxun.Host
             if(dlg.ShowDialog()!=true)return;
             try {
                 p.Load(dlg.FileName);p["road_mode"].Value=1;
-                foreach(var pair in inputs)pair.Value.Text=p[pair.Key].Value.ToString();
+                foreach(var pair in inputs)pair.Value.Text=RaceProfile.Display(p[pair.Key],p[pair.Key].Value);
                 zone.SelectedIndex=p["zone"].Value-1;
                 foreach(string line in File.ReadLines(dlg.FileName).Where(s=>s.StartsWith("# road."))) {
                     string[] kv=line.Substring(7).Split('=');
@@ -108,13 +110,20 @@ namespace Gongxun.Host
                     if(n<=0)throw new InvalidDataException("请输入正距离或角度");
                     double delta=await r.Travel(new[]{"f","b","l","r","ccw","cw"}[direction.SelectedIndex],n,p["travel_rpm"].Value);
                     Note("实测增量 "+delta+(direction.SelectedIndex<4?" mm":"°"));
-                })),UI.Button("测三环中心和线角",()=>Run("看环",async r=>Note(await Request("/measure")),false)),
+                })),UI.Button("转到 180° 观察位",()=>Run("观察位",r=>r.ObservePose())),
+                UI.Button("测三环中心和线角",()=>Run("看环",async r=>Note(await Request("/measure")),false)),
                 UI.Button("180° 视觉校正",()=>Run("视觉校正",r=>r.Align()))));
             tests.Children.Add(Row(slot,ring,layer,
                 UI.Button("固定抓入槽",()=>Run("抓取",r=>r.Transfer(slot.SelectedIndex+1,0,false,0))),
                 UI.Button("槽 → 环",()=>Run("放置",r=>r.Transfer(slot.SelectedIndex+1,4+ring.SelectedIndex+3*layer.SelectedIndex,true,0))),
                 UI.Button("加工回取",()=>Run("回取",r=>r.Transfer(slot.SelectedIndex+1,4+ring.SelectedIndex,false,0))),
                 UI.Button("收臂",()=>Run("收臂",r=>r.Fold()))));
+            tests.Children.Add(Row(UI.Button("用当前画面标定 2 号目标和线角",()=>Run("读基准",async r=>{
+                string[] m=(await Request("/measure")).Split(' ');
+                if(m.Length!=4 || m[0]!="RINGS")throw new InvalidDataException("无法读取三环");
+                extra["target_x"].Text=m[1];extra["target_y"].Text=m[2];extra["target_line_deg"].Text=m[3];
+                Note("已填入基准 · "+string.Join("  ",m.Skip(1))+" · 保存本机后保留");
+            },false)),UI.Label("仅在人工确认车身与观察位正确时采基准")));
             panel.Children.Add(UI.Box(tests));
             panel.Children.Add(UI.Text("视觉与绝对角    /    车身向前、向左、逆时针为正，图像向右、向下、顺时针为正",15,UI.Mint));
             var vision=new WrapPanel();
@@ -132,17 +141,17 @@ namespace Gongxun.Host
                 foreach(var f in p.Fields.Where(q=>q.Group==group)) {
                     if(f.Key=="road_mode" || f.Key=="tray_depth" || f.Key.StartsWith("finish_rpm") ||
                         f.Key=="scan_ms" || f.Key=="park_each" || f.Key=="guard_ms")continue;
-                    var input=UI.Entry(f.Value.ToString(),87);
+                    var input=UI.Entry(RaceProfile.Display(f,f.Value),87);
                     inputs[f.Key]=input;
-                    input.ToolTip=f.Key+"  ·  "+f.Min+" … "+f.Max+" "+f.Unit;
+                    input.ToolTip=f.Key+"  ·  "+RaceProfile.Display(f,f.Min)+" … "+RaceProfile.Display(f,f.Max)+" "+RaceProfile.Unit(f);
                     input.TextChanged+=delegate {
-                        bool ok=p.Edit(f,input.Text);
+                        bool ok=p.EditDisplay(f,input.Text);
                         input.Foreground=ok?UI.Light:UI.Red;
                         if(f.Key=="zone" && ok)zone.SelectedIndex=f.Value-1;
-                        if(!ok)Note(f.Label+" · "+f.Min+" … "+f.Max);
+                        if(!ok)Note(f.Label+" · "+input.ToolTip);
                         applied=null;status.Text="参数待下发";InvalidatePlan();
                     };
-                    fields.Children.Add(Field(f.Label,f.Unit,input));
+                    fields.Children.Add(Field(f.Label.Replace("自动速度","速度上限"),RaceProfile.Unit(f),input));
                 }
                 panel.Children.Add(new Expander {Header=group=="三轴软限位"?"电机全局限位、上电与扭矩":group,
                     Content=fields,FontSize=15,Margin=new Thickness(0,9,0,5),IsExpanded=group=="三轴软限位"});

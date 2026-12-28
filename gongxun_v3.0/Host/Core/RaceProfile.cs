@@ -199,6 +199,7 @@ namespace Gongxun.Host
 
         public static int Factor(RaceField f)
         {
+            if (f.Key == "boot_md") return 1000;
             if (f.Unit == "µm" || f.Key == "ratio_milli") return 1000;
             if (f.Unit == "× 100") return 100;
             return 1;
@@ -206,6 +207,7 @@ namespace Gongxun.Host
 
         public static string Unit(RaceField f)
         {
+            if (f.Key == "boot_md") return "°";
             if (f.Unit == "µm") return "mm";
             if (f.Key == "ratio_milli") return "倍";
             return Factor(f) == 100 ? "系数" : f.Unit;

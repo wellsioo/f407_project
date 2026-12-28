@@ -72,9 +72,13 @@ namespace Gongxun.Host
             p.Load(Directory.GetFiles(Path.Combine(root,"Calibration","process2-20261227"),"*.gx2").Single());
             Check(p["pose[5].rotate"].Value==4903 && p["reach_y100"].Value==-4685,"calibration pack");
             p["road_mode"].Value=1;
+            Check(p.EditDisplay(p["boot_md"],"90.125") && p["boot_md"].Value==90125,"single-turn units");
+            p["boot_md"].Value=0;
             var requests=new List<string>();
             var options=new Dictionary<string,double>{{"motor_per_arm",1},{"arm_zero_deg",0},
-                {"view_reach",1364},{"align_rpm",20},{"pick_tol",10}};
+                {"view_reach",1364},{"align_rpm",20},{"pick_tol",10},{"line_per_arm_deg",1},{"line_per_turn_deg",-1},
+                {"dx_per_forward",1},{"dy_per_forward",0},{"dx_per_left",0},{"dy_per_left",1},
+                {"target_x",320},{"target_y",240},{"pixel_tol",2},{"yaw_tol_deg",1},{"arm_tol_deg",0.5}};
             int views=0,colors=0;
             var run=new RoadRun(p,options,(cmd,prefix)=>{
                 requests.Add(cmd);

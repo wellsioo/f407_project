@@ -119,17 +119,35 @@ namespace Gongxun.Host
             double delta=await Travel(n<0?minus:plus,Math.Abs(n),rpm);
             return plus=="ccw"?delta:Math.Sign(n)*delta;
         }
-        public async Task Align()
+        public void CheckAlignment()
+        {
+            if(v["motor_per_arm"]==0 || v["line_per_arm_deg"]==0 || v["line_per_turn_deg"]==0 ||
+                v["dx_per_forward"]*v["dy_per_left"]==v["dy_per_forward"]*v["dx_per_left"])
+                throw new InvalidDataException("请先标定传动比、线角响应和前进 / 左移像素响应");
+            if(v["align_rpm"]<5 || v["align_rpm"]>P("travel_rpm"))
+                throw new InvalidDataException("校正速度超出底盘速度范围");
+            if(v["target_x"]<0 || v["target_y"]<0 || v["pixel_tol"]<=0 || v["yaw_tol_deg"]<=0 ||
+               v["arm_tol_deg"]<=0 || v["pick_tol"]<0)
+                throw new InvalidDataException("请复核环心像素和视觉容差");
+        }
+        public async Task ObservePose()
         {
             double ratio=v["motor_per_arm"];
-            if(ratio==0) throw new InvalidDataException("请先标定电机转数 / 臂转数，含方向");
+            if(ratio==0)throw new InvalidDataException("请先标定带方向的传动比和收车臂角");
             double ppr=P("axis[0].ppr");
             int zero=P("folded_rotate");
-            int obs=zero+Round((180-v["arm_zero_deg"])*ratio*ppr/360);
+            int obs=checked(zero+Round((180-v["arm_zero_deg"])*ratio*ppr/360));
             await Axis(6,P("safe_lift"));
             await Axis(7,P("folded_reach"));
             await Axis(5,obs);
             await Axis(7,Round(v["view_reach"]));
+        }
+        public async Task Align()
+        {
+            CheckAlignment();
+            await ObservePose();
+            double ratio=v["motor_per_arm"],ppr=P("axis[0].ppr");
+            int zero=P("folded_rotate");
             int speed=Round(v["align_rpm"]);
             for(int i=0;i<=P("adjust_tries");++i) {
                 await pause(200,token);

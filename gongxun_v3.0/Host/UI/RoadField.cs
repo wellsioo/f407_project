@@ -56,6 +56,7 @@ namespace Gongxun.Host
                 string url="http://"+host+":8766";
                 string info=await Task.Run(()=>Encoding.UTF8.GetString(Download(url+"/status")));
                 if(!info.StartsWith("ROAD 1 "))throw new IOException("未找到无雷达服务");
+                if(endpoint!=url)InvalidatePlan();
                 endpoint=url;online=true;network.Text=info.EndsWith("=1")?"树莓派 · 双摄在线":"树莓派 · 相机待就绪";
                 SaveSettings();Note("已连接 "+host);
             } catch(Exception e){online=false;network.Text="树莓派离线";Note(e.Message);}
@@ -168,6 +169,8 @@ namespace Gongxun.Host
         private async Task Start(RoadRun run)
         {
             if(plan==null)throw new IOException("请先扫码或在扫码位生成路线");
+            if(!online)throw new IOException("请先连接树莓派");
+            run.CheckAlignment();
             string[] steps=plan;plan=null;
             planLabel.Text="运行中 · "+code.Text;
             await run.Execute(steps);

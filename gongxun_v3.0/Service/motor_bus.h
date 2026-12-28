@@ -94,6 +94,7 @@ typedef struct {
     MotorEventKind reason;
     ArmReport arm;
     int32_t error_mm, cross_mm;
+    int32_t read_position; /* 单轴只读位置，统一每圈 65536 */
     bool track_sent;
 } MotorOutcome;
 

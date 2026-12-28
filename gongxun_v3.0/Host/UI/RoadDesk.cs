@@ -38,15 +38,16 @@ namespace Gongxun.Host
         private DateTime nextKeep;
         private uint? applied;
         private readonly string root;
+        private readonly bool testing;
         private int selected;
         private readonly FrameworkElement[] pages;
-        private string local { get { return Path.Combine(root,"Build","RoadDesk"); } }
+        private string local { get { return Path.Combine(root,"Build",testing?"RoadDeskTest":"RoadDesk"); } }
         private string localProfile { get { return Path.Combine(local,"current.gx2"); } }
 
         private readonly Func<SerialLink> create;
         public RoadDesk(string folder, Func<SerialLink> factory=null)
         {
-            root=folder; create=factory??(()=>new SerialLink());
+            root=folder; testing=factory!=null; create=factory??(()=>new SerialLink());
             using(Stream s=Assembly.GetExecutingAssembly().GetManifestResourceStream("Shell.xaml"))
                 Window=(Window)XamlReader.Load(s);
             Window.Title="工创搬运车   /   F407    ·    路段联调";
@@ -80,7 +81,7 @@ namespace Gongxun.Host
             p["road_mode"].Value=1;
             tuning=new LiveTuning(p,Manual,Note);
             ReadSettings();
-            RefreshPorts();
+            if(!testing)RefreshPorts();
             pages=new FrameworkElement[]{Connections(),tuning.View,Calibration(),Dashboard(),LogPage()};
             string[] titles={"串口与网络","独立调试","参数标定","数据与比赛","日志"};
             for(int i=0;i<titles.Length;i++) {
@@ -114,6 +115,7 @@ namespace Gongxun.Host
         internal void Select(int i)
         {
             if(selected==1 && i!=1) tuning.Reset();
+            if(i==1)tuning.RefreshLimits();
             selected=i;
             page.Content=pages[i];
             for(int n=0;n<tabs.Count;n++) {
@@ -138,7 +140,7 @@ namespace Gongxun.Host
                 UI.Button("返回上电初始姿态",()=>Run("返回上电姿态",async r=>{
                     await Exchange("cfg origin "+p.Hash,"DATUM state=origin");await r.Fold();}))));
             list.Children.Add(UI.Label("认零只建立坐标。返回初始姿态依次抬升、收回、旋转，底盘不移动。"));
-            list.Children.Add(Row(UI.Button("读取主控状态",()=>Send("cfg info")),UI.Button("读取 IMU",()=>Send("imu"))));
+            list.Children.Add(Row(UI.Button("读取主控状态",()=>Send("cfg info")),UI.Button("读取 IMU",()=>Send("imu")),UI.Button("读取上电轮位",()=>Send("wheelorigin"))));
             return Scroll(UI.Box(list));
         }
         private FrameworkElement LogPage()
@@ -226,6 +228,11 @@ namespace Gongxun.Host
                 Note("主控已应答 · 上电基准 "+f.Get("lastdatum")+" · 参数 "+f.Get("hash"));
             }
             if(s.StartsWith("ERR ") || s.StartsWith("STOP ")) Note(s);
+            if(s.Contains("overload")) {
+                tuning.Reset();
+                InvalidatePlan();
+                Note("过载 · 动作已撤销，保留编码器信息 · "+s);
+            }
             if(f.Type=="NAV" && activeRun!=null && keeping) activeRun.Navigation(f);
             if(s.StartsWith("BOOT ")) {
                 applied=null;InvalidatePlan();

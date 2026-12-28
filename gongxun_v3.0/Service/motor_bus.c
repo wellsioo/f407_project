@@ -598,6 +598,13 @@ static void read_done(uint32_t now)
     }
     if (active.job==CHECK || active.job==QUERY)
         event(ok ? MOTOR_REPLY : error, r);
+    if (active.job==QUERY && ok && r->command==ZDT_POSITION) {
+        ZdtReply q=*r;
+        if ((!Axes_X(r->address) || zdt_normalize_x(&q)) && q.magnitude<=INT32_MAX) {
+            working.ok=true;
+            working.read_position=signed_reply(&q);
+        }
+    }
     if (active.job==CHECK) {
         if (++cursor == 3U*WHEEL_COUNT) {
             event(MOTOR_WHEELS_END,NULL);

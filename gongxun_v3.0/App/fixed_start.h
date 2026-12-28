@@ -6,6 +6,7 @@
 bool FixedStart_Restore(const RaceConfig *cfg);
 bool FixedStart_Begin(const RaceConfig *cfg, bool power, bool match, uint32_t now);
 void FixedStart_Init(void);
+void FixedStart_ReportWheels(void);
 bool FixedStart_Busy(void);
 const char *FixedStart_Last(void);
 unsigned FixedStart_Axis(void);

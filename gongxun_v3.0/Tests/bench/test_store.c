@@ -6,7 +6,7 @@
 
 static void check_legacy_pid(unsigned count, bool uneven)
 {
-    uint32_t words[142] = {0x32505847UL,7,1,count,0,0,0};
+    uint32_t words[256] = {0x32505847UL,7,1,count,0,0,0};
     uint32_t crc=UINT32_MAX;
     unsigned i, bit;
     RaceConfig c,restored;
@@ -113,6 +113,7 @@ int main(void)
     check_legacy_pid(129,false);
     check_legacy_pid(133,false);
     check_legacy_pid(134,false);
+    check_legacy_pid(151,false);
     check_legacy_pid(133,true);
     check_rollover();
     return 0;

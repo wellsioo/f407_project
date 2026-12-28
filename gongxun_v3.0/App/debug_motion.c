@@ -1,5 +1,6 @@
 #include "debug_motion.h"
 #include "axis_pack.h"
+#include "fixed_start.h"
 #include "process_test.h"
 #include "race_io.h"
 #include "debug_arm.h"
@@ -369,6 +370,7 @@ bool DebugMotion_Command(unsigned argc, char **v, uint32_t now)
         MotorBus_Keep(now);
         return true;
     }
+    if (argc==1U && !strcmp(v[0],"wheelorigin")) { FixedStart_ReportWheels(); return true; }
     if (argc == 1U && !strcmp(v[0],"nav")) {
         report_nav();
         return true;

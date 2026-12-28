@@ -48,24 +48,10 @@ static void command(char *line, uint32_t now)
     } else if (argc == 1U && !strcmp(argv[0], "status")) {
         status(now);
     } else if (argc == 1U && !strcmp(argv[0], "help")) {
-        Console_Print("race status/dry/ready/trial/blind/segment/chassis/go/stop\r\n"
-                      "cfg info/get/begin/set/bench/apply/discard/pulse/hold | fault [clear] | screen test/clear\r\n");
-        Console_Print("cfg save hash mask mode | cfg datum hash | sight n view code hash\r\n");
-        Console_Print("ping/status/rtos/ports | alive on/off | code <task> | qr <baud>\r\n"
-                      "imu [on [baud]/test] | xy start/read/end\r\n");
-        Console_Print("zdt <id> ver/mv/enc/speed/pos/flags/homeflags/opt/hb/both/cfg\r\n"
-                      "wheels | jog <1..4> +/- [pulses] | pwm off\r\n");
-        Console_Print("nav | gain lock/turn P100 [I100] D100 | scale 50..150 | turn ccw/cw 5..%u 5..200\r\n",
-                      BENCH_TURN_MAX_DEG);
-        Console_Print("mix f left ccw | signs +-+-\r\n"
-                      "spin 1..4 +/- 1..20turns 10..200rpm | keep\r\n"
-                      "step <dir> [1..256] | drive <dir> <1..15> | hold <f/b/l/r> <rpm>\r\n");
-        Console_Print("move <f/b/l/r> 10..5000mm 5..200rpm [live/lock/xy] | manual dir rpm [live/lock/xy] | keep\r\n");
-        Console_Print("fp listen/status/go/stop/finish | fp ready <x_mm> <y_mm> <cw_cdeg> <hash>\r\n");
-        Console_Print("fp drivecheck x_mm y_mm cw_cdeg hash rpm\r\n");
-        Console_Print("pidiag <id> <mode> <zone> <slot> | pidiag stop\r\n");
-        Console_Print("arm <5..7> read/zero/clear/mark/run/jog/goto/target\r\n");
-        Console_Print("fold <hash> <5..30 rpm> | keep | stop\r\n");
+        Console_Print("ping/status/ports | cfg info/begin/set/bench/save/datum/origin | wheelorigin\r\n"
+                      "move <f/b/l/r> mm rpm lock | turn ccw/cw deg rpm | manual dir rpm live | nav | imu\r\n"
+                      "arm <5..7> read/target | cfg hold port us | keep | stop | pwm off\r\n"
+                      "screen test | spin 1..4 | fold <hash> | race chassis/go/stop\r\n");
     } else if (argc == 1U && !strcmp(argv[0], "ports")) {
         unsigned i;
         for (i = 0; i < PORT_COUNT; ++i) {

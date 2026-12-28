@@ -11,19 +11,34 @@ static struct {
     const RaceConfig *cfg;
     ArmTeaching points[ARM_AXES];
     uint32_t began, next;
-    unsigned sample, failed_axis;
+    unsigned sample, failed_axis, wheel;
     const char *last;
     bool active, waiting, power, match, rotating;
 } task;
 
+static int32_t wheel_zero[WHEEL_COUNT];
+static uint8_t wheel_mask;
 static ArmTeaching origin[ARM_AXES];
-static uint32_t origin_hash;
+static struct {
+    int32_t offset[ARM_AXES], ppr[ARM_AXES], drive_x[ARM_AXES];
+} basis;
 static bool origin_valid;
 
-void FixedStart_Init(void) { memset(&task, 0, sizeof(task)); origin_valid=false; }
+void FixedStart_Init(void) { memset(&task, 0, sizeof(task)); origin_valid=false; wheel_mask=0; }
+
+void FixedStart_ReportWheels(void)
+{
+    for (unsigned i=0;i<WHEEL_COUNT;i++) {
+        if (wheel_mask&(1U<<i)) Console_Print("DATUM wheel=%u initial=%ld\r\n",i+1U,(long)wheel_zero[i]);
+        else Console_Print("DATUM wheel=%u initial=NA\r\n",i+1U);
+    }
+}
 bool FixedStart_Restore(const RaceConfig *cfg)
 {
-    if (!origin_valid || origin_hash!=RaceConfig_Hash(cfg) || task.active) return false;
+    if (!origin_valid || task.active || basis.offset[0]!=cfg->folded_rotate ||
+        basis.offset[1]!=cfg->safe_lift || basis.offset[2]!=cfg->folded_reach) return false;
+    for (unsigned i=0; i<ARM_AXES; ++i)
+        if (basis.ppr[i]!=cfg->axis[i].ppr || basis.drive_x[i]!=cfg->drive_x[i+4]) return false;
     /* 保留原零点，下次采样核对驱动配置和全局行程。 */
     return MotorBus_References(origin);
 }
@@ -42,7 +57,7 @@ bool FixedStart_Begin(const RaceConfig *cfg, bool power, bool match, uint32_t no
     task.power = power;
     task.match = match;
     task.began = now;
-    task.next = now + (power && !cfg->road_mode ? 1500U : 0U);
+    task.next = now + (power ? (cfg->road_mode ? 6U : 1500U) : 0U);
     Console_Print("DATUM state=checking match=%u\r\n", (unsigned)match);
     return true;
 }
@@ -111,6 +126,24 @@ void FixedStart_Poll(uint32_t now)
     }
     if (now - task.began >= (task.power ? 15000U : 4000U)) { failed("axis_offline"); return; }
     if ((int32_t)(now-task.next) < 0) return;
+    if (task.power && task.cfg->road_mode && task.wheel<WHEEL_COUNT) {
+        if (!task.waiting) {
+            task.waiting=MotorBus_Query(axis_id[task.wheel],ZDT_POSITION,now);
+            return;
+        }
+        if (!MotorBus_Result(&out)) return;
+        task.waiting=false;
+        if (!out.ok || out.reason!=MOTOR_REPLY) {
+            Console_Print("WARN wheel=%u initial=NA\r\n",task.wheel+1U);
+        } else {
+            wheel_zero[task.wheel]=out.read_position;
+            wheel_mask|=(uint8_t)(1U<<task.wheel);
+            Console_Print("DATUM wheel=%u initial=%ld\r\n",task.wheel+1U,(long)out.read_position);
+        }
+        task.next=now+6U;
+        ++task.wheel;
+        return;
+    }
     axis = task.sample % ARM_AXES;
     if (!task.waiting) {
         ArmRequest read = {.action = ARM_READ};
@@ -149,7 +182,13 @@ ready:
     if (task.cfg->road_mode && (task.power || !origin_valid)) {
         memcpy(origin,task.points,sizeof(origin));
         for (unsigned i=0; i<ARM_AXES; ++i) origin[i].settle=true;
-        origin_hash=RaceConfig_Hash(task.cfg);
+        basis.offset[0]=task.cfg->folded_rotate;
+        basis.offset[1]=task.cfg->safe_lift;
+        basis.offset[2]=task.cfg->folded_reach;
+        for (unsigned i=0;i<ARM_AXES;++i) {
+            basis.ppr[i]=task.cfg->axis[i].ppr;
+            basis.drive_x[i]=task.cfg->drive_x[i+4];
+        }
         origin_valid=true;
     }
     task.active = false;
