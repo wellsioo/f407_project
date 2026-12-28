@@ -2,6 +2,8 @@
 #include "debug_race.h"
 #include "console.h"
 #include "motor_bus.h"
+#include "axis_pack.h"
+#include "race_config.h"
 #include "robot_config.h"
 #include <stdio.h>
 #include <string.h>
@@ -19,7 +21,7 @@ bool DebugArm_Parse(unsigned argc, char **v, ArmRequest *r)
         return true;
     }
     if (argc == 5U) {
-        if (!Console_Number(v[4], ARM_MAX_RPM, &rpm)) return false;
+        if (!Console_Number(v[4], Axes_Road() && !strcmp(v[2],"target") ? 300U : ARM_MAX_RPM, &rpm)) return false;
         r->rpm = (uint16_t)rpm;
     }
     if (argc == 5U && !strcmp(v[2],"target")) {
@@ -67,6 +69,10 @@ void DebugArm_Command(unsigned argc, char **v, uint32_t now)
         return;
     }
     DebugRace_BoundArm(&r);
+    if (r.manual && r.manual->road_mode && r.rpm > r.manual->axis[r.id-5].rpm) {
+        Console_Print("ERR ARM id=%u reason=speed max=%ld\r\n",r.id,(long)r.manual->axis[r.id-5].rpm);
+        return;
+    }
     if (r.station_jog && (!r.manual || !Arm_Valid(&r))) {
         Console_Print("ERR ARM id=6 reason=profile\r\n");
         return;
@@ -98,7 +104,9 @@ void DebugArm_Report(const ArmReport *r)
 {
     static const char *const states[] = {"read","zero","mark","clear","done","done","done","done"};
     const ArmSample *s = &r->sample;
-    char rel[13], a[13], b[13];
+    char rel[13], a[13], b[13], absolute[13], current[13];
+    value(absolute,r->has_absolute,(int32_t)(((uint64_t)r->absolute*360000U+32768U)/65536U));
+    value(current,Axes_Monitor(),r->phase_ma);
     if (r->error != ARM_OK) {
         if (r->has_limits)
             Console_Print("ERR ARM id=%u reason=%s rel=%ld lo=%ld hi=%ld target=%ld refused=%u\r\n",
@@ -113,11 +121,11 @@ void DebugArm_Report(const ArmReport *r)
         value(a, r->valid & 2U, r->a);
         value(b, r->valid & 4U, r->b);
         Console_Print("ARM id=%u state=%s pos=%ld rpm=%d flags=%u micro=%u ppr=%lu "
-                      "rel=%s a=%s b=%s response=%u options=%u pulse_mode=%u\r\n",
+                      "rel=%s a=%s b=%s response=%u options=%u pulse_mode=%u abs_md=%s ma=%s\r\n",
                       (unsigned)r->id, r->moving ? "moving" : states[r->action],
                       (long)s->position, (int)s->rpm, (unsigned)s->flags,
                       (unsigned)s->microsteps, (unsigned long)s->ppr,
                       rel, a, b, (unsigned)s->response, (unsigned)s->options,
-                      (unsigned)s->pulse_mode);
+                      (unsigned)s->pulse_mode,absolute,current);
     }
 }

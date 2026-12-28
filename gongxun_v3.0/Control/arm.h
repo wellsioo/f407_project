@@ -25,7 +25,7 @@ typedef enum {
     ARM_MODE, ARM_RESPONSE, ARM_FAULT, ARM_LIMIT, ARM_MOVING, ARM_RANGE,
     ARM_SPEED, ARM_UNREFERENCED, ARM_UNMARKED, ARM_CHANGED, ARM_TIMEOUT,
     ARM_LEASE, ARM_REVERSED, ARM_STALLED, ARM_TX, ARM_UART, ARM_CANCELED, ARM_ACK,
-    ARM_BRAKE, ARM_COLLISION, ARM_LOW_LIFT
+    ARM_BRAKE, ARM_COLLISION, ARM_LOW_LIFT, ARM_OVERLOAD
 } ArmError;
 
 typedef struct {
@@ -60,6 +60,8 @@ typedef struct {
     ArmError error;
     bool moving;
     ArmSample sample;
+    uint16_t absolute, phase_ma;
+    bool has_absolute;
     uint8_t valid;
     int32_t relative, a, b;
     int32_t lo, hi, target;

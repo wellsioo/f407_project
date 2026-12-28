@@ -11,6 +11,7 @@ typedef enum {
     ZDT_OPTIONS    = 0x1A, /* X42S/Y42, bit1: 0 X, 1 Emm. Version alone is insufficient. */
     ZDT_VERSION    = 0x1F,
     ZDT_VOLTAGE    = 0x24,
+    ZDT_PHASE_MA   = 0x27,
     ZDT_ENCODER    = 0x31,
     ZDT_SPEED      = 0x35,
     ZDT_POSITION   = 0x36,

@@ -57,6 +57,7 @@ bool Drive_Prepare(const DriveGoal *g, const DriveSettings *settings, DriveReque
         return false;
     r->source = g->source;
     r->travel = settings->travel;
+    r->fine=settings->fine;
     if (!r->travel.ramp) {
         const ChassisGeometry bench = {
             CHASSIS_DIAMETER_MM, CHASSIS_TRACK_MM, CHASSIS_WHEELBASE_MM, CHASSIS_MOTOR_PER_WHEEL
@@ -71,7 +72,7 @@ bool Drive_Prepare(const DriveGoal *g, const DriveSettings *settings, DriveReque
     switch (g->mode) {
     case DRIVE_TURN:
         if ((g->direction != CCW && g->direction != CW) ||
-            g->degrees < 5U || g->degrees > BENCH_TURN_MAX_DEG ||
+            g->degrees < (settings->fine ? 1U : 5U) || g->degrees > BENCH_TURN_MAX_DEG ||
             g->rpm < 5U || g->rpm > BENCH_TURN_MAX_RPM)
             return false;
         r->turn_deg = g->direction == CW ? -(int16_t)g->degrees : (int16_t)g->degrees;
@@ -102,7 +103,7 @@ bool Drive_Prepare(const DriveGoal *g, const DriveSettings *settings, DriveReque
         break;
     case DRIVE_MOVE:
         if (g->direction > RIGHT ||
-            g->distance_mm < (r->travel.pose_control ? 1U : 10U) || g->distance_mm > BENCH_MOVE_MAX_MM ||
+            g->distance_mm < ((settings->fine || r->travel.pose_control) ? 1U : 10U) || g->distance_mm > BENCH_MOVE_MAX_MM ||
             g->rpm < 5U || g->rpm > BENCH_MANUAL_MAX_RPM)
             return false;
         if (r->travel.pose_control && (!g->line_xy || !r->travel.yaw_limit ||
@@ -351,7 +352,7 @@ static void feedback(const DriveCycle *cycle, DriveOutput *out)
             out->status = DRIVE_FAULT;
             return;
         }
-        bool arrived = rem <= 3.0f;
+        bool arrived = rem <= (r->fine && r->distance_mm<10U ? 0.4f : 3.0f);
         if (r->travel.pose_control && !move_settling) {
             float lateral = r->travel.cross_target_mm-cross;
             float quality = hypotf(rem,lateral) + 2.0f*fabsf(control.error);

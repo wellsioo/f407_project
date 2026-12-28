@@ -2,7 +2,8 @@
 #define GX_FIXED_START_H
 #include "profile_store.h"
 
-/* 只读驱动器。调用者须先互锁手动、比赛和参数接口。 */
+/* 冷启动读取三轴，只有显式保存的非零 boot_rpm 可触发 5 轴旋转。 */
+bool FixedStart_Restore(const RaceConfig *cfg);
 bool FixedStart_Begin(const RaceConfig *cfg, bool power, bool match, uint32_t now);
 void FixedStart_Init(void);
 bool FixedStart_Busy(void);

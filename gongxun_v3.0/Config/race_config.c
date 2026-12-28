@@ -241,6 +241,13 @@ const char *RaceConfig_CheckBench(const RaceConfig *c)
         !RaceConfig_InRange(c, ARM_ROTATE, c->folded_rotate) ||
         !RaceConfig_InRange(c, ARM_REACH, c->folded_reach)) return "folded";
     if (!c->lift_sign || !c->reach_sign) return "axis_sign";
+    if (c->road_mode) {
+        if (!c->encoder_sign || (c->boot_rpm && (c->boot_rpm < 5 || c->boot_rpm > c->axis[0].rpm)))
+            return "boot_angle";
+        if (c->torque_mnm)
+            for (i=0; i<7; ++i) if (!c->kt[i]) return "torque_calibration";
+        return check_servos(c, true);
+    }
     if (c->tray_depth && !RaceConfig_InRange(c, ARM_LIFT, RaceConfig_TrayFloor(c)))
         return "tray_depth";
     return check_servos(c, true);

@@ -84,6 +84,10 @@ static void virtual_motor(void)
     reply[0] = (uint8_t)id;
     reply[1] = bytes[1];
     switch (bytes[1]) {
+    case 0x27: n=5; reply[2]=1; reply[3]=244; break; /* 500 mA */
+    case 0x31:
+        n=5; value=(uint16_t)(int32_t)round(encoder[id]);
+        reply[2]=(uint8_t)(value>>8); reply[3]=(uint8_t)value; break;
     case 0x16: n = 7; break;
     case 0x1A: n = 4; reply[2] = x ? 4 : 6; break;
     case 0x3C:

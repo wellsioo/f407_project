@@ -13,6 +13,7 @@ static uint8_t reply_size(uint8_t command)
     case ZDT_VERSION:    return 7U;
     case ZDT_BOTH_FLAGS:
     case ZDT_VOLTAGE:
+    case ZDT_PHASE_MA:
     case ZDT_ENCODER:    return 5U;
     case ZDT_SPEED:      return 6U;
     case ZDT_POSITION:   return 8U;

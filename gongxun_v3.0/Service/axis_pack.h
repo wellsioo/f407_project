@@ -6,6 +6,9 @@
 extern const uint8_t axis_id[AXIS_COUNT];
 
 struct RaceConfig;
+bool Axes_Road(void);
+bool Axes_Monitor(void);
+bool Axes_Overload(uint8_t id, uint32_t ma);
 void Axes_Configure(const struct RaceConfig *config);
 bool Axes_X(uint8_t id);
 uint16_t Axes_Ramp(uint8_t id);

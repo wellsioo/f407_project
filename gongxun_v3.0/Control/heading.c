@@ -82,7 +82,7 @@ static HeadingStatus turn_update(HeadingControl *c, const HeadingSample *s,
         c->best_error = score;
         c->progress_ms = now;
     }
-    if (magnitude <= 1.0f) {
+    if (magnitude <= (angle<5.0f ? 0.35f : 1.0f)) {
         c->output = 0;
         c->integral.rpm = 0;
         c->integral.sample_ms = s->angle_ms;

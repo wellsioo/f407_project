@@ -772,10 +772,10 @@ static bool motor_reply(uint8_t byte, uint32_t now)
             --telemetry_remaining;
             return true;
         }
-        if (ack_count==1U && (byte==ZDT_SPEED || byte==ZDT_POSITION)) {
+        if (ack_count==1U && (byte==ZDT_SPEED || byte==ZDT_POSITION || byte==ZDT_PHASE_MA)) {
             zdt_feed(&reader,ack[0],now);
             zdt_feed(&reader,byte,now);
-            telemetry_remaining = byte==ZDT_SPEED ? 4U : 6U;
+            telemetry_remaining = byte==ZDT_PHASE_MA ? 3U : byte==ZDT_SPEED ? 4U : 6U;
             telemetry_last_byte = now;
             ack_count = 0U;
             return true;
@@ -799,6 +799,11 @@ static void record_telemetry(const ZdtReply *r, uint32_t now)
         event(MOTOR_ENCODER_LOST,NULL); start_stop(); return;
     }
     r=&normalized;
+    if (r->command==ZDT_PHASE_MA && Axes_Overload(r->address,r->magnitude)) {
+        event(MOTOR_OVERLOAD,r);
+        start_stop();
+        return;
+    }
     event(MOTOR_WHEEL, r);
     if (settle.active && active.job == DRIVE && active.drive.distance_mm) {
         if (settle.samples >= STOP_ALL_SAMPLES ||
@@ -858,6 +863,9 @@ static void telemetry_step(uint32_t now, uint32_t remaining_ms)
         if (now-settle.since < 25U || settle.samples >= STOP_ALL_SAMPLES) return;
         id = axis_id[settle.samples % WHEEL_COUNT];
         code = settle.samples < STOP_SPEED_SAMPLES ? ZDT_SPEED : ZDT_POSITION;
+    } else if (Axes_Monitor() && telemetry_slot>=2U*WHEEL_COUNT) {
+        id=axis_id[telemetry_slot-2U*WHEEL_COUNT];
+        code=ZDT_PHASE_MA;
     } else if (active.drive.distance_mm || active.drive.waypoint || active.drive.travel.yaw_limit) {
         id = axis_id[telemetry_slot % WHEEL_COUNT];
         code = ZDT_POSITION;
@@ -868,6 +876,7 @@ static void telemetry_step(uint32_t now, uint32_t remaining_ms)
     if (zdt_begin(&reader,id,code,now,TELEMETRY_REPLY_MS,tx) && transmit(tx,sizeof(tx),now)) {
         uint8_t limit = (active.drive.distance_mm || active.drive.waypoint || active.drive.travel.yaw_limit)
                       ? WHEEL_COUNT : (uint8_t)(2U * WHEEL_COUNT);
+        if (Axes_Monitor()) limit=3U*WHEEL_COUNT;
         telemetry_slot = (uint8_t)((telemetry_slot + 1U) % limit);
         telemetry_last_query = now;
     } else zdt_cancel(&reader);

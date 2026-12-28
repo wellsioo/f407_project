@@ -57,6 +57,7 @@ typedef struct RaceConfig {
     int32_t drive_x[7]; /* 地址 1..7，0 Emm / 1 X */
     int32_t x_ramp[7]; /* RPM/s */
     int32_t finish_rpm[3]; /* 0 保持原速，否则长行程末段限速 */
+    int32_t road_mode, boot_md, boot_rpm, encoder_sign, torque_mnm, kt[7];
 } RaceConfig;
 
 typedef struct {

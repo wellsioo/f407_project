@@ -11,6 +11,7 @@
 #include <string.h>
 
 /* Debug configuration is copied into each accepted action. */
+static uint16_t road_rpm;
 static DriveSettings settings = {
     .lock = ROBOT_LOCK_GAINS, .turn = ROBOT_TURN_GAINS, .strafe_scale = 1.0f
 };
@@ -20,6 +21,8 @@ static DriveSettings settings = {
 void DebugMotion_Apply(const RaceConfig *cfg)
 {
     unsigned i;
+    settings.fine=cfg->road_mode!=0;
+    road_rpm=settings.fine ? (uint16_t)cfg->travel_rpm : 0;
     RaceIo_Travel(cfg, &settings.travel);
     for (i = 0; i < 4; ++i) settings.polarity[i] = (int8_t)cfg->motor_sign[i];
     settings.strafe_scale = cfg->strafe_pct * 0.01f;
@@ -127,9 +130,11 @@ void DebugMotion_Report(void)
             Console_Print("%s dir=%c rpm=%u peak=%ld delta=%ld cross=%ld maxcross=%ld loc=%s\r\n", event_text(e.kind),
                           e.direction,(unsigned)e.rpm,(long)e.peak_md,(long)e.delta_md,
                           (long)e.cross_mm,(long)e.max_cross_mm,source_name(e.source.mode));
+        } else if (e.kind == MOTOR_OVERLOAD) {
+            Console_Print("ERR DRIVE overload id=%u ma=%lu\r\n",e.reply.address,(unsigned long)e.reply.magnitude);
         } else if (e.kind == MOTOR_WHEEL) {
             Console_Print("WHEEL id=%u %s=%s%lu\r\n", (unsigned)e.reply.address,
-                          e.reply.command == ZDT_SPEED ? "rpm" : "pos",
+                          e.reply.command == ZDT_PHASE_MA ? "ma" : e.reply.command == ZDT_SPEED ? "rpm" : "pos",
                           e.reply.negative ? "-" : "", (unsigned long)e.reply.magnitude);
         } else if (e.kind == MOTOR_REPLY && e.reply.command == 0x42U) {
             Console_Print("CFG id=%u microsteps=%u response=%u\r\n",
@@ -304,7 +309,7 @@ static bool parse_drive(unsigned argc, char **v, DriveGoal *goal)
         goal->degrees = (uint16_t)amount;
     } else if (!strcmp(v[0],"move")) {
         if (argc < 4U || argc > 6U || goal->direction > RIGHT ||
-            !Console_Number(v[2],BENCH_MOVE_MAX_MM,&amount) || amount < 10U ||
+            !Console_Number(v[2],BENCH_MOVE_MAX_MM,&amount) || amount < (Axes_Road() ? 1U : 10U) ||
             !Console_Number(v[3],BENCH_MANUAL_MAX_RPM,&rpm) || rpm < 5U)
             return false;
         goal->mode = DRIVE_MOVE;
@@ -404,6 +409,10 @@ bool DebugMotion_Command(unsigned argc, char **v, uint32_t now)
     }
 
     if (!parse_drive(argc, v, &goal)) return false;
+    if (Axes_Road() && road_rpm && goal.rpm>road_rpm) {
+        Console_Print("ERR DRIVE speed max=%u\r\n",road_rpm);
+        return true;
+    }
     if (goal.source.mode == LOC_IMU || (goal.mode == DRIVE_MOVE && goal.source.mode == LOC_ENCODER)) {
         const char *error;
         if (!MotorBus_Idle()) return false;

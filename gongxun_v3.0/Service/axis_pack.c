@@ -6,12 +6,23 @@
 const uint8_t axis_id[AXIS_COUNT] = ROBOT_AXIS_IDS;
 
 static uint8_t x_mask;
+static bool road;
+static uint32_t kt[AXIS_COUNT], torque;
+bool Axes_Road(void) { return road; }
+bool Axes_Monitor(void) { return torque != 0; }
+bool Axes_Overload(uint8_t id, uint32_t ma)
+{
+    return torque && id && id<=AXIS_COUNT && (uint64_t)kt[id-1]*ma > (uint64_t)torque*1000U;
+}
 static uint16_t ramp[AXIS_COUNT], approach[3], motor_ppr[AXIS_COUNT];
 
 /* 仅应用已校验的整表或冷启动时更新，运动中禁止改写。 */
 void Axes_Configure(const RaceConfig *c)
 {
     x_mask=0;
+    road=c->road_mode!=0;
+    torque=road ? (uint32_t)c->torque_mnm : 0;
+    memcpy(kt,c->kt,sizeof(kt));
     for (unsigned i=0;i<AXIS_COUNT;i++) {
         if (c->drive_x[i]) x_mask |= 1U<<i;
         ramp[i]=(uint16_t)c->x_ramp[i];

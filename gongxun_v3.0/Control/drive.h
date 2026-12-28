@@ -39,12 +39,13 @@ typedef struct {
     HeadingGains lock, turn;
     float strafe_scale;
     TravelCalibration travel;
+    bool fine; /* 视觉整度、整毫米修正 */
 } DriveSettings;
 
 typedef struct {
     ChassisVector target;
     int8_t polarity[WHEEL_COUNT];
-    bool hold, manual, telemetry, lock_heading, waypoint, line_xy;
+    bool hold, manual, telemetry, lock_heading, waypoint, line_xy, fine;
     PositionSource source;
     HeadingGains gains;
     int16_t turn_deg;

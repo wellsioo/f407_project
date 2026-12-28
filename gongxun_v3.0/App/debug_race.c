@@ -1,5 +1,6 @@
 #include "debug_race.h"
 #include "axis_pack.h"
+#include "attitude.h"
 #include "arm_fold.h"
 #include "process_test.h"
 #include "pi_diag.h"
@@ -49,6 +50,7 @@ void DebugRace_Init(void)
     applied = loaded && !teaching;
     Axes_Configure(&current);
     if (loaded) DebugMotion_Apply(&current);
+    if (loaded && current.road_mode) (void)Attitude_Open((uint32_t)current.imu_baud);
 }
 
 static void header(const char *state);
@@ -68,7 +70,7 @@ void DebugRace_Boot(uint32_t now)
         Console_Print("DATUM state=skipped reason=reset\r\n");
         return;
     }
-    if (!FixedStart_Begin(&current, true, saved->mode == BOOT_MATCH, now))
+    if (!FixedStart_Begin(&current, true, !current.road_mode && saved->mode == BOOT_MATCH, now))
         Console_Print("ERR DATUM reason=busy\r\n");
 }
 
@@ -128,6 +130,9 @@ static bool apply_draft(const char *hash, bool bench)
     else {
         if (memcmp(current.drive_x+4,draft.drive_x+4,3*sizeof(int32_t)) != 0 &&
             !MotorBus_References(NULL)) { Console_Print("ERR PARAM reason=busy\r\n"); return true; }
+        if (draft.road_mode && (!current.road_mode || current.imu_baud!=draft.imu_baud ||
+            Serial_Stats(PORT_IMU).baud!=(uint32_t)draft.imu_baud))
+            (void)Attitude_Open((uint32_t)draft.imu_baud);
         current = draft;
         Axes_Configure(&current);
         DebugMotion_Apply(&current);
@@ -147,7 +152,7 @@ static bool pulse_or_hold(const char *port_text, const char *width_text, bool ho
     if ((!applied && !teaching) || editing || !Console_Number(port_text, PWM_COUNT, &port) || !port ||
         !Console_Number(width_text, SERVO_MAX_US, &width)) return false;
     if (Servo_TimedBusy()) return false;
-    for (i = 0; i < SERVO_ROLES; ++i) {
+    for (i = 0; i < (current.road_mode ? 2U : SERVO_ROLES); ++i) {
         const ServoLimit *s = &current.servo[i];
         if (s->port == (int32_t)port) {
             PwmPort socket = (PwmPort)(port-1);
@@ -178,7 +183,12 @@ static bool config_command(unsigned n, char **v, uint32_t now)
     }
     if (RaceApp_Locked() || !MotorBus_Idle() || Servo_TimedBusy() || screen_test) return false;
     if (n == 4 && !strcmp(v[1], "hold")) return pulse_or_hold(v[2], v[3], true, now);
-    if (Servo_Busy()) return false;
+    if (n==3 && !strcmp(v[1],"origin") && current.road_mode && !editing &&
+        hash_matches(&current,v[2]) && FixedStart_Restore(&current)) {
+        Console_Print("DATUM state=origin\r\n");
+        return true;
+    }
+    if (Servo_Busy() && !current.road_mode) return false;
     if (n == 5 && !strcmp(v[1], "save")) {
         uint32_t mask, mode;
         const char *error;
@@ -459,6 +469,12 @@ static const char *process_command(unsigned n, char **v, uint32_t now)
 
 bool DebugRace_Command(unsigned argc, char **argv, uint32_t now)
 {
+    if (current.road_mode && (!strcmp(argv[0],"race") || !strcmp(argv[0],"fp") ||
+        !strcmp(argv[0],"drop") || !strcmp(argv[0],"pidiag"))) {
+        if (argc==2 && !strcmp(argv[1],"stop")) MotorBus_Stop();
+        else Console_Print("ERR legacy mode disabled\r\n");
+        return true;
+    }
     if (!strcmp(argv[0],"drop")) {
         const char *error = process_command(argc,argv,now);
         if (error) Console_Print("DROP state=refused reason=%s\r\n",error);

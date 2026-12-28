@@ -113,6 +113,52 @@ static void check_old_display_profile(void)
     puts("PASS legacy U10 screen: read back only, no auto start or display traffic on Pi port");
 }
 
+static void check_road_boot(void)
+{
+    RaceConfig c;
+    char cmd[80];
+    MockFlash_Reset();
+    boot_as(true);
+    RaceConfig_Default(&c);
+    c.road_mode=1;
+    c.boot_md=90000;
+    c.boot_rpm=20;
+    c.torque_mnm=600;
+    assert(!strcmp(RaceConfig_CheckBench(&c),"torque_calibration"));
+    for (unsigned i=0;i<7;++i) c.kt[i]=1000;
+    assert(!RaceConfig_CheckBench(&c));
+    assert(!Profile_Save(&c,0,BOOT_TEACH_MARKS));
+    encoder[5]=encoder[6]=encoder[7]=0;
+    unsigned before=motor_moves;
+    boot_as(true);
+    for (unsigned i=0;i<5000 && FixedStart_Busy();++i) vehicle_tick();
+    assert(!FixedStart_Busy() && !strcmp(FixedStart_Last(),"ready"));
+    assert(motor_moves==before+1 && fabs(encoder[5]-16384)<150 && !encoder[6] && !encoder[7]);
+    command("arm 5 read\n","");
+    for (unsigned i=0;i<400 && !strstr((char *)bytes,"abs_md=");++i) vehicle_tick();
+    assert(Serial_Stats(PORT_IMU).baud==(uint32_t)c.imu_baud);
+    assert(strstr((char *)bytes,"abs_md=90000") && strstr((char *)bytes,"ma=500"));
+    assert(!Axes_Overload(5,600) && Axes_Overload(5,601));
+    check_manual_arm_done("arm 6 target -2200 20\n",20);
+    check_manual_arm_done("arm 5 target 80 20\n",20);
+    sprintf(cmd,"cfg origin %lu\n",(unsigned long)RaceConfig_Hash(&c));
+    command(cmd,"DATUM state=origin");
+    command("cfg begin\n","state=begin");
+    command("cfg set torque_mnm 499\n","state=set");
+    c.torque_mnm=499;
+    sprintf(cmd,"cfg bench %lu\n",(unsigned long)RaceConfig_Hash(&c));
+    command(cmd,"state=bench");
+    check_manual_arm_rejected("arm 7 target 80 20\n","reason=overload");
+    command("arm 7 target 80 121\n","reason=speed");
+    command("arm 7 target 99500 20\n","reason=range");
+    command("cfg hold 1 1500\n","ERR PARAM");
+    command("race go\n","ERR legacy");
+    MockFlash_Reset();
+    boot_as(true);
+    for (unsigned i=5;i<=7;++i) encoder[i]=arm_target[i]=0;
+    puts("PASS road: boot encoder, datum restore, torque, global travel, no radar");
+}
+
 static void check_boot_modes(void)
 {
     RaceConfig c;
@@ -120,6 +166,7 @@ static void check_boot_modes(void)
     char line[80];
     unsigned i, before;
     check_teach_boot();
+    check_road_boot();
     check_old_display_profile();
     /* 模拟旧版待赛存档，仍可读回，但不能自动准备、试动或重新下发。 */
     MockFlash_Reset();

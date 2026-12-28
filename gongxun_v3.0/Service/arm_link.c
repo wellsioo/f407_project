@@ -6,7 +6,7 @@
 
 /* One outstanding request across all seven drivers. No command retries.
  * Use pollable 3C/35/36 after the FD receipt, even for very short jogs. */
-typedef enum { OPTIONS, SETTINGS, FLAGS, SPEED, POSITION, MOVE, RECEIPT } Phase;
+typedef enum { OPTIONS, SETTINGS, FLAGS, SPEED, CURRENT_MA, ABSOLUTE, POSITION, MOVE, RECEIPT } Phase;
 static ArmTeaching history[AXIS_COUNT - WHEEL_COUNT];
 static struct {
     ArmRequest request;
@@ -54,7 +54,7 @@ void ArmLink_Begin(const ArmRequest *r, uint32_t now)
     job.report.id = r->id;
     job.start = now;
     job.retries_left = r->read_retries;
-    if (r->manual) {
+    if (r->manual && !r->manual->road_mode) {
         unsigned axis = r->id - 5U;
         job.probe_mask = (uint8_t)(7U & ~(1U << axis));
         /* 有升降参考即可向上脱离，不要求其它轴也已认标。 */
@@ -71,6 +71,12 @@ void ArmLink_Fail(ArmError error)
 {
     job.report.error = error;
     job.report.moving = false;
+    /* 急停或过载只取消动作。下一次静止读数刷新位置，不清除零点。 */
+    if (Axes_Road() && job.teach && job.teach->valid &&
+        (error==ARM_CANCELED || error==ARM_OVERLOAD)) {
+        job.teach->settle=true;
+        return;
+    }
     if (job.teach && error == ARM_BRAKE) {
         if (job.moving && job.teach->valid) job.teach->settle = true;
         return;
@@ -136,6 +142,7 @@ static ArmError check_manual(const ArmSample *s)
     out->target = goal;
     job.pos[axis] = here;
     if (goal < r->lower || goal > r->upper) return ARM_RANGE;
+    if (c->road_mode) return ARM_OK; /* 共用整轴行程，取消工位限深与局部降速。 */
     if (r->station_jog && (r->pulses*c->lift_sign>=0 ||
         !RaceConfig_StationJog(c,job.pos[ARM_ROTATE],job.pos[ARM_REACH]))) {
         int32_t floor=RaceConfig_LiftFloor(c,job.pos[ARM_ROTATE],job.pos[ARM_REACH]);
@@ -201,7 +208,7 @@ static ArmLinkStep evaluate(uint32_t now)
         error = Arm_Prepare(&job.request, s, job.teach, &job.move);
         if (error != ARM_OK) return fail(error);
         /* 长行程先停在目标同侧，实读后重算末段。点动、连续和补位不分段。 */
-        uint16_t slow=Axes_FinishRpm(job.query_id);
+        uint16_t slow=Axes_Road() ? 0 : Axes_FinishRpm(job.query_id);
         if (slow && slow<ARM_MIN_RPM) slow=ARM_MIN_RPM;
         if (slow && slow<job.request.rpm && job.request.action==ARM_TARGET &&
             !job.approach && job.move.pulses) {
@@ -340,6 +347,18 @@ static ArmLinkStep receive(uint32_t now)
         case SPEED:
             if (r->magnitude > 5000U) return fail(ARM_PROTOCOL);
             s->rpm = (int16_t)(r->negative ? -(int32_t)r->magnitude : (int32_t)r->magnitude);
+            job.phase = Axes_Monitor() ? CURRENT_MA :
+                (Axes_Road() && job.query_id==5 ? ABSOLUTE : POSITION);
+            break;
+        case CURRENT_MA:
+            job.report.phase_ma=(uint16_t)r->magnitude;
+            if (Arm_IsMotion(&job.request) && Axes_Overload(job.query_id,r->magnitude))
+                return fail(ARM_OVERLOAD);
+            job.phase=job.query_id==5 ? ABSOLUTE : POSITION;
+            break;
+        case ABSOLUTE:
+            job.report.absolute=(uint16_t)r->magnitude;
+            job.report.has_absolute=true;
             job.phase = POSITION;
             break;
         case POSITION:
@@ -355,7 +374,7 @@ static ArmLinkStep receive(uint32_t now)
 
 ArmLinkStep ArmLink_Poll(uint32_t now, bool writable, ZdtFrame *frame)
 {
-    static const uint8_t codes[] = {ZDT_OPTIONS, 0x42U, ZDT_BOTH_FLAGS, ZDT_SPEED, ZDT_POSITION};
+    static const uint8_t codes[] = {ZDT_OPTIONS, 0x42U, ZDT_BOTH_FLAGS, ZDT_SPEED, ZDT_PHASE_MA, ZDT_ENCODER, ZDT_POSITION};
     uint8_t id = job.query_id;
     if (!job.teach) return fail(ARM_ARGS);
     if (job.request.action == ARM_CLEAR) {

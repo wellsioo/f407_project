@@ -51,7 +51,7 @@ const char *Arm_ErrorName(ArmError error)
     static const char *const name[] = {
         "ok","args","busy","offline","protocol","config","mode","response",
         "fault","limit","moving","range","speed","unreferenced","unmarked",
-        "changed","timeout","lease","reversed","stalled","tx","uart","canceled","ack","brake","collision","low_lift"
+        "changed","timeout","lease","reversed","stalled","tx","uart","canceled","ack","brake","collision","low_lift","overload"
     };
     return (unsigned)error < sizeof(name)/sizeof(name[0]) ? name[error] : "unknown";
 }

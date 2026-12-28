@@ -35,6 +35,7 @@ static bool permitted(const RaceConfig *c, unsigned mask, BootMode mode)
     if (mask > 0x3FFFU || (unsigned)mode > BOOT_TEACH_MARKS) return false;
     if (mode == BOOT_MATCH)
         return (mask & MEASURED_HARDWARE) == MEASURED_HARDWARE && !c->chassis_only;
+    if (mode==BOOT_TEACH_MARKS && c->road_mode) return true;
     return mode == BOOT_MANUAL || (mask & MEASURED_AXES) != 0;
 }
 
@@ -43,7 +44,7 @@ static bool decode(const volatile uint32_t *src, RaceConfig *candidate, bool *re
     unsigned i, count = src[COUNT], tail = PAYLOAD + count;
     /* 兼容未带 PID 或车槽独立限深的旧版，先按原来的长度校验，再用默认值补齐。 */
     if (src[COMMIT] != RECORD_TAG || src[FORMAT] != FORMAT_VERSION ||
-        (count != race_field_count && count != 134U && count != 133U && count != 129U) || tail >= SLOT_WORDS) return false;
+        (count != race_field_count && count != 151U && count != 134U && count != 133U && count != 129U) || tail >= SLOT_WORDS) return false;
     for (i = SEQUENCE; i <= tail; ++i) data[i] = src[i];
     if (data[MODE] > BOOT_TEACH_MARKS || checksum(data+SEQUENCE, tail-SEQUENCE) != data[tail])
         return false;
