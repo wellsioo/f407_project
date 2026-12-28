@@ -1250,6 +1250,7 @@ namespace Gongxun.Host
                 System.Console.WriteLine("PASS serial link, queue, parser and pulse guard");
                 var app=new Application {ShutdownMode=ShutdownMode.OnExplicitShutdown};
                 SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(app.Dispatcher));
+                RoadTests.Run(Folder);
                 TestServoTuning();
                 TestWheelEncoder();
                 TestChassisPidXY();

@@ -11,7 +11,7 @@ namespace Gongxun.Host
             try
             {
                 var application=new Application();
-                var desk=new Desk();
+                var desk=new RoadDesk(AppDomain.CurrentDomain.BaseDirectory);
                 application.Run(desk.Window);
             }
             catch(Exception ex)

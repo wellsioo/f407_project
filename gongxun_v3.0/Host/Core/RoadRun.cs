@@ -1,0 +1,230 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Gongxun.Host
+{
+    // Only one active owner can request motion. Each step consumes its own terminal reply.
+    internal sealed class RoadRun
+    {
+        private readonly RaceProfile p;
+        private readonly Func<int,CancellationToken,Task> pause;
+        private readonly IDictionary<string,double> v;
+        private readonly Func<string,string,Task<Frame>> command;
+        private readonly Func<string,Task<string>> pi;
+        private readonly Action<string> note;
+        private readonly CancellationToken token;
+        private readonly Action<double,double,double> position;
+        private readonly static CultureInfo Inv=CultureInfo.InvariantCulture;
+        public RoadRun(RaceProfile profile, IDictionary<string,double> options,
+            Func<string,string,Task<Frame>> exchange, Func<string,Task<string>> request,
+            Action<string> report, Action<double,double,double> pose, CancellationToken cancellation, Func<int,CancellationToken,Task> delay=null)
+        {
+            p=profile; v=options; command=exchange; pi=request; note=report;
+            position=pose; token=cancellation; pause=delay??Task.Delay;
+        }
+        private int P(string key) { return p[key].Value; }
+        private static int Round(double d) { return checked((int)Math.Round(d,MidpointRounding.AwayFromZero)); }
+        private static double Number(string s) { return double.Parse(s,Inv); }
+        private static double Wrap(double d) { return d-360*Math.Floor((d+180)/360); }
+
+        public async Task Upload(bool save)
+        {
+            await command("cfg begin","PARAM state=begin");
+            foreach(var f in p.Fields) {
+                token.ThrowIfCancellationRequested();
+                await command("cfg set "+f.Key+" "+f.Value,"PARAM state=set key="+f.Key+" value="+f.Value);
+            }
+            Frame header=await command("cfg bench "+p.Hash,"PARAM state=bench");
+            if(header.Get("hash")!=p.Hash.ToString() || header.Get("teach")!="1")
+                throw new InvalidDataException("下位机参数哈希不一致");
+            if(save) {
+                header=await command("cfg save "+p.Hash+" "+p.MeasuredMask+" 3","PARAM state=saved");
+                if(header.Get("saved")!=p.Hash.ToString()) throw new InvalidDataException("Flash 回读不一致");
+            }
+        }
+        public async Task Axis(int id,int target)
+        {
+            string a="axis["+(id-5)+"].";
+            if(target<P(a+"min") || target>P(a+"max"))
+                throw new InvalidDataException(id+" 轴目标 "+target+" 超出全局行程 "+P(a+"min")+" … "+P(a+"max"));
+            Frame f=await command("arm "+id+" target "+target+" "+P(a+"rpm"),"ARM id="+id+" state=done");
+            int actual=int.Parse(f.Get("rel"));
+            if(actual!=target) note(id+" 轴目标 "+target+"，实测 "+actual+" 脉冲");
+        }
+        private async Task Servo(int i,int us)
+        {
+            string key="servo["+i+"].";
+            int port=P(key+"port");
+            if(port==0) throw new InvalidDataException("请标定舵机端口");
+            await command("cfg hold "+port+" "+us,"PARAM state=hold port="+port+" us="+us);
+            await pause(P(key+"wait_ms"),token);
+        }
+        public async Task Fold()
+        {
+            await Axis(6,P("safe_lift"));
+            await Axis(7,P("folded_reach"));
+            await Axis(5,P("folded_rotate"));
+        }
+        private async Task Above(int pose)
+        {
+            string key="pose["+pose+"].";
+            await Axis(6,P("safe_lift"));
+            await Axis(7,P("folded_reach"));
+            await Axis(5,P(key+"rotate"));
+            await Axis(7,P(key+"reach"));
+        }
+        private async Task Grip(int pose,bool close)
+        {
+            await Axis(6,P("pose["+pose+"].lift"));
+            await Servo(0,P(close?"closed_us":"open_us"));
+            await Axis(6,P("safe_lift"));
+        }
+        // Pose 0 raw, 1..3 tray, 4..6 process, 7..9 result, 10..12 upper layer.
+        public async Task Transfer(int slot,int station,bool fromTray,int color)
+        {
+            if(slot<1 || slot>3 || station<0 || station>12 || (station>0 && station<4))
+                throw new InvalidDataException("槽号或工位无效");
+            await Axis(6,P("safe_lift"));
+            await Servo(1,P("tray_us["+(slot-1)+"]"));
+            await Servo(0,P("open_us"));
+            int source=fromTray?slot:station, dest=fromTray?station:slot;
+            await Above(source);
+            if(source==0 && color>0) {
+                string ready=await pi("/pick?color="+color+"&confidence="+P("confidence")+"&tol="+v["pick_tol"].ToString(Inv));
+                if(ready!="READY "+color) throw new InvalidDataException("未收到目标色稳定观测");
+            }
+            await Grip(source,true);
+            await Above(dest);
+            await Grip(dest,false);
+        }
+        public async Task<double> Travel(string dir,int amount,int rpm)
+        {
+            if(amount==0) return 0;
+            bool turn=dir=="cw" || dir=="ccw";
+            string text=(turn?"turn ":"move ")+dir+" "+amount+" "+rpm+(turn?"":" lock");
+            Frame result=await command(text,turn?"TURN done":"MOVE done");
+            double delta=Number(result.Get("delta"))/(turn?1000:1);
+            if(Math.Abs(delta-amount)>0.01 && !turn) note("定距 "+amount+" mm，轮算 "+delta+" mm");
+            return delta;
+        }
+        private async Task<double> Relative(double amount,string plus,string minus,int rpm)
+        {
+            int n=Round(amount);
+            if(n==0 && amount!=0) throw new InvalidDataException("修正量小于固件分辨率，请复核像素容差");
+            double delta=await Travel(n<0?minus:plus,Math.Abs(n),rpm);
+            return plus=="ccw"?delta:Math.Sign(n)*delta;
+        }
+        public async Task Align()
+        {
+            double ratio=v["motor_per_arm"];
+            if(ratio==0) throw new InvalidDataException("请先标定电机转数 / 臂转数，含方向");
+            double ppr=P("axis[0].ppr");
+            int zero=P("folded_rotate");
+            int obs=zero+Round((180-v["arm_zero_deg"])*ratio*ppr/360);
+            await Axis(6,P("safe_lift"));
+            await Axis(7,P("folded_reach"));
+            await Axis(5,obs);
+            await Axis(7,Round(v["view_reach"]));
+            int speed=Round(v["align_rpm"]);
+            for(int i=0;i<=P("adjust_tries");++i) {
+                await pause(200,token);
+                Frame read=await command("arm 5 read","ARM id=5 state=read");
+                double rel=(Number(read.Get("rel"))-zero)*360/ppr;
+                double absolute=Number(read.Get("abs_md"))/1000;
+                // Use multi-turn feedback for the revolution and the single-turn encoder for phase.
+                double motor=rel+Wrap(P("encoder_sign")*(absolute-P("boot_md")/1000.0)-rel);
+                double angle=v["arm_zero_deg"]+motor/ratio;
+                string query=string.Join("&",v.Select(pair=>pair.Key+"="+Uri.EscapeDataString(pair.Value.ToString("R",Inv))));
+                string reply=await pi("/align?angle="+angle.ToString("R",Inv)+"&"+query);
+                note("三环 · 实测臂角 "+angle.ToString("F2")+"° · "+reply);
+                if(reply=="ALIGNED") return;
+                if(i==P("adjust_tries")) break;
+                string[] a=reply.Split(' ');
+                if(a[0]=="TURN" && a.Length==2) await Relative(Number(a[1]),"ccw","cw",speed);
+                else if(a[0]=="SHIFT" && a.Length==3) {
+                    double f=Number(a[1]), l=Number(a[2]);
+                    if(Math.Abs(f)>=Math.Abs(l)) await Relative(f,"f","b",speed);
+                    else await Relative(l,"l","r",speed);
+                } else throw new InvalidDataException(reply);
+            }
+            throw new InvalidDataException("仍有视觉残差，未确认对准，保留最后观测");
+        }
+
+        private Action<Frame> live;
+        public void Navigation(Frame report)
+        {
+            if(live!=null)live(report);
+        }
+        public async Task Execute(string[] lines)
+        {
+            var start=new Frame(lines[0]);
+            if(start.Type!="START") throw new InvalidDataException("路线缺起始位");
+            int x=int.Parse(start.Word(1)), y=int.Parse(start.Word(2)), yaw=int.Parse(start.Word(3));
+            double ex=x, ey=y, heading=yaw;
+            position(ex,ey,heading);
+            bool extended=true;
+            foreach(string line in lines.Skip(1)) {
+                token.ThrowIfCancellationRequested();
+                note(line);
+                var f=new Frame(line);
+                if(f.Type=="MOVE") {
+                    if(extended) { await Fold(); extended=false; }
+                    int nx=int.Parse(f.Word(1)),ny=int.Parse(f.Word(2)),na=int.Parse(f.Word(3));
+                    if((nx!=x?1:0)+(ny!=y?1:0)+(na!=yaw?1:0)!=1 || na%90!=0)
+                        throw new InvalidDataException("路径不是正交单步");
+                    int rpm=P("travel_rpm");
+                    if(na!=yaw) {
+                        live=nav=>{
+                            int value;
+                            if(nav.Word(1)=="turn" && int.TryParse(nav.Get("delta"),out value))
+                                position(ex,ey,heading+value/1000.0);
+                        };
+                        heading+=await Relative(Wrap(na-heading),"ccw","cw",rpm);
+                    }
+                    else {
+                        double rad=yaw*Math.PI/180,c=Math.Cos(rad),s=Math.Sin(rad);
+                        double dx=nx-x,dy=ny-y;
+                        double forward=Math.Round(dx*c+dy*s),left=Math.Round(dy*c-dx*s);
+                        live=nav=>{
+                            int along,cross;
+                            if(nav.Word(1)!="move" || !int.TryParse(nav.Get("delta"),out along) ||
+                               !int.TryParse(nav.Get("cross"),out cross))return;
+                            double fwd=forward!=0?Math.Sign(forward)*along:cross;
+                            double lat=left!=0?Math.Sign(left)*along:cross;
+                            position(ex+fwd*c-lat*s,ey+fwd*s+lat*c,heading);
+                        };
+                        double df=await Relative(forward,"f","b",rpm);
+                        double dl=await Relative(left,"l","r",rpm);
+                        double a=heading*Math.PI/180;
+                        ex+=df*Math.Cos(a)-dl*Math.Sin(a);
+                        ey+=df*Math.Sin(a)+dl*Math.Cos(a);
+                    }
+                    live=null; x=nx; y=ny; yaw=na;
+                    position(ex,ey,heading);
+                } else {
+                    extended=true;
+                    if(f.Type=="ALIGN") {
+                        await Align();
+                        // The visual dock defines a new local heading datum. Each lock/turn is relative to current IMU.
+                        ex=x; ey=y; heading=yaw; position(ex,ey,heading);
+                        continue;
+                    }
+                    int slot=int.Parse(f.Word(1)), n=int.Parse(f.Word(2));
+                    if(f.Type=="PICK" && n>=1 && n<=6) await Transfer(slot,0,false,n);
+                    else if(n>=1 && n<=3 && f.Type=="PLACE") {
+                        int layer=int.Parse(f.Word(3));
+                        if(layer<0 || layer>2) throw new InvalidDataException("放置层无效");
+                        await Transfer(slot,3+3*layer+n,true,0);
+                    } else if(n>=1 && n<=3 && f.Type=="TAKE") await Transfer(slot,3+n,false,0);
+                    else throw new InvalidDataException(line);
+                }
+            }
+            if(extended) await Fold();
+        }
+    }
+}
