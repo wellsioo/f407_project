@@ -1,0 +1,11 @@
+[Unit]
+Description=Gongxun camera and road planning service
+
+[Service]
+WorkingDirectory=%h/gongxun-road/Pi
+ExecStart=/usr/bin/python3 -u road_service.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

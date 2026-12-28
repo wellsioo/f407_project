@@ -22,6 +22,8 @@ __pycache__/
 # Track reproducible build and regression entry points only.
 !/Tools/build.ps1
 !/Tools/start_field.ps1
+!/Tools/install_road.ps1
+!/Tools/gongxun-road.service
 !/Tools/test.ps1
 !/Tools/test_fp.ps1
 !/Tools/test_pi.ps1

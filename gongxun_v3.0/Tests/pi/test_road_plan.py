@@ -1,0 +1,102 @@
+import unittest
+
+from road_plan import home, plan, roads
+
+
+DOCKS = [(2125, 1200), (1200, 2100), (1200, 350), (350, 1200)]
+CODE = "654+312+456+123"
+
+
+class RoadPlanTest(unittest.TestCase):
+    def assert_moves(self, lines, start, blocked):
+        pose = start
+        visited = []
+        closed = [roads()[road - 1] for road in blocked]
+        for line in lines:
+            if not line.startswith("MOVE "):
+                continue
+            x, y, yaw = map(int, line.split()[1:])
+            px, py, pyaw = pose
+            with self.subTest(pose=pose, target=(x, y, yaw)):
+                if (x, y) == (px, py):
+                    self.assertNotEqual(pyaw, yaw)
+                    self.assertNotIn((x, y), DOCKS[1:])
+                else:
+                    self.assertEqual(pyaw, yaw)
+                    self.assertTrue(x == px or y == py)
+                    for x1, y1, x2, y2 in closed:
+                        if y1 == y2 == y == py:
+                            self.assertTrue(max(x, px) <= x1 or min(x, px) >= x2)
+                        if x1 == x2 == x == px:
+                            self.assertTrue(max(y, py) <= y2 or min(y, py) >= y1)
+            pose = (x, y, yaw)
+            visited.append(pose)
+        return visited
+
+    def test_ids_agree_with_map_order(self):
+        self.assertEqual(12, len(set(roads())))
+        self.assertEqual((350, 2100, 1200, 2100), roads()[0])
+        self.assertEqual((1200, 350, 2125, 350), roads()[5])
+        self.assertEqual((350, 2100, 350, 1200), roads()[6])
+        self.assertEqual((2125, 1200, 2125, 350), roads()[-1])
+
+    def test_home_to_qr_both_zones_and_detour(self):
+        for zone, direct, alternate in ((1, 9, 2), (2, 12, 6)):
+            with self.subTest(zone=zone):
+                direct_path = plan(zone, [], "", DOCKS)
+                self.assertEqual("MOVE 2125 1200 0", direct_path[-1])
+                self.assertTrue(all(line.startswith("MOVE ") for line in direct_path))
+                detour = plan(zone, [direct], "", DOCKS)
+                self.assertGreater(len(detour), len(direct_path))
+                moves = self.assert_moves(detour, home(zone), [direct])
+                self.assertIn((1200, 1200, 0), moves)
+                self.assertEqual((2125, 1200, 0), moves[-1])
+                with self.assertRaisesRegex(ValueError, "无可通行路径"):
+                    plan(zone, [direct, alternate], "", DOCKS)
+
+    def test_two_batches_use_same_action_templates_and_second_layer_color(self):
+        lines = plan(1, [], CODE, DOCKS)
+        actions = [line for line in lines if not line.startswith("MOVE ")]
+        self.assertEqual([
+            "PICK 1 6", "PICK 2 5", "PICK 3 4", "ALIGN",
+            "PLACE 1 3 0", "PLACE 2 1 0", "PLACE 3 2 0",
+            "TAKE 1 3", "TAKE 2 1", "TAKE 3 2", "ALIGN",
+            "PLACE 1 3 1", "PLACE 2 1 1", "PLACE 3 2 1",
+            "PICK 1 4", "PICK 2 5", "PICK 3 6", "ALIGN",
+            "PLACE 1 1 0", "PLACE 2 2 0", "PLACE 3 3 0",
+            "TAKE 1 1", "TAKE 2 2", "TAKE 3 3", "ALIGN",
+            "PLACE 1 2 2", "PLACE 2 1 2", "PLACE 3 3 2",
+        ], actions)
+
+    def test_both_stations_reached_with_correct_yaw_and_no_closed_road(self):
+        for zone, inactive in ((1, [6, 12]), (2, [2, 9])):
+            for blocked in range(1, 13):
+                with self.subTest(zone=zone, blocked=blocked):
+                    sequence = plan(zone, [blocked], CODE, DOCKS)
+                    moves = self.assert_moves(sequence, (2125, 1200, 0), [blocked] + inactive)
+                    self.assertEqual((350, 1200, 90), moves[-1])
+                    self.assertEqual(2, moves.count((1200, 350, 180)))
+                    self.assertEqual(2, moves.count((350, 1200, 90)))
+
+    def test_dock_connectors_respect_calibration_and_closures(self):
+        adjusted = [*DOCKS[:2], (1200, 400), DOCKS[3]]
+        lines = plan(1, [], CODE, adjusted)
+        self.assertEqual(2, lines.count("MOVE 1200 400 180"))
+        with self.assertRaisesRegex(ValueError, "无可通行路径"):
+            plan(1, [11], CODE, adjusted)
+        with self.assertRaisesRegex(ValueError, "无可通行路径"):
+            plan(2, [4, 12], CODE, DOCKS)
+
+    def test_invalid_input_raises_value_error(self):
+        for code in ("654+312+123+123", "654+111+456+123", "654+312+456+123\n",
+                     "654+312+456", None):
+            with self.subTest(code=code), self.assertRaises(ValueError):
+                plan(1, [], code, DOCKS)
+        for zone, blocked, docks in ((0, [], DOCKS), (True, [], DOCKS), (1, [13], DOCKS),
+                                     (1, ["9"], DOCKS), (1, [], DOCKS[:3])):
+            with self.subTest(zone=zone, blocked=blocked, docks=docks), self.assertRaises(ValueError):
+                plan(zone, blocked, CODE, docks)
+
+
+if __name__ == "__main__":
+    unittest.main()
