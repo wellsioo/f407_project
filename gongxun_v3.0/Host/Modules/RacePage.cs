@@ -20,48 +20,89 @@ namespace Gongxun.Host
         private readonly TextBlock selection=UI.Text("",14,UI.Mint);
         internal TextBox TaskEditor { get { return code; } }
         private string TaskText { get { return code.Text.Trim(); } }
-        private bool taskSelected;
-        internal void ShowAllTasks()
-        {
-            taskSelected=false;
-            foreach (var widget in new UIElement[]{trial,single,blind,ready,chassis,desktop,dry,scenario})
-                widget.Visibility=Visibility.Visible;
-            cameraTools.Visibility=live()?Visibility.Visible:Visibility.Collapsed;
-            selection.Visibility=Visibility.Collapsed;
-            segmentTools.Visibility=legResult.Visibility=Visibility.Visible;
-        }
+        internal enum Job { Competition, Single, Survey, Segment, Empty }
+        private readonly ComboBox jobBox=UI.Select(145,"整场与演练","单件测试","带柱全程","空场分段","空场全程");
+        private readonly ComboBox competitionMount=UI.Select(112,"方向待核对","朝车头","朝车左","朝车尾","朝车右");
+        private readonly TextBlock codeLabel=UI.Label("任务码");
+        private Job job;
+        internal string NavigationTitle { get { return job==Job.Survey?"带柱巡航与地图":OnRoute?"空场分段与全程":"整场与单件"; } }
+        internal string RecordCategory { get { return job==Job.Single ? ((trial.SelectedIndex%12<3)?"抓取":"放置") : "底盘"; } }
+        internal string RecordStrategy { get { return job==Job.Single?"单件 "+(trial.SelectedIndex+1):OnRoute ? jobBox.SelectedItem+" · "+Strategy : "整场"; } }
+        private string armedMode;
+        private bool changing;
+        internal bool OnRoute { get { return job>=Job.Survey; } }
+        private bool MayChoose { get { return !BusyOnField && !loading && replay.Count==0 && !profile.Busy && expectedLeg==null && !expectSurvey; } }
 
+        internal void ShowAllTasks() { ChooseJob(Job.Competition); }
         internal void SelectTask(int number)
         {
-            if (!trial.IsEnabled || hostArmed || remoteRunning || running || expectedLeg!=null) {
-                Warn("当前任务未结束，未切换测试目标。");
-                return;
-            }
-            if (number>0) {
-                trial.SelectedIndex=number-1;
-                int stage=(number-1)%12/3;
-                subject.SelectedIndex=(stage==0 || stage==2)?0:1;
-                segmentTools.Visibility=legResult.Visibility=Visibility.Collapsed;
-            }
-            foreach (var widget in new UIElement[]{ready,desktop,dry,scenario}) widget.Visibility=Visibility.Collapsed;
-            chassis.Visibility=number==0 ? Visibility.Visible : Visibility.Collapsed;
-            trial.Visibility=single.Visibility=blind.Visibility=number==0 ? Visibility.Collapsed : Visibility.Visible;
-            taskSelected=true;
-            EnableControls();
-            selection.Visibility=Visibility.Visible;
+            if (!MayChoose) { Warn("请先结束当前任务，再切换测试目标。"); return; }
+            if (number>0) trial.SelectedIndex=number-1;
+            ChooseJob(number==0 ? Job.Segment : Job.Single);
+        }
+
+        internal void ChooseJob(Job requested)
+        {
+            if (changing) return;
+            changing=true;
+            if (MayChoose) job=requested;
+            else if (requested!=job) Warn("当前任务尚未结束，保留原模式。需要换模式时先点停止。");
+            jobBox.SelectedIndex=(int)job;
+            changing=false;
+            bool competition=job==Job.Competition, one=job==Job.Single;
+            if (headline.Text=="等待演练" || headline.Text=="等待准备")
+                headline.Text=competition?"等待演练":"等待准备";
+            foreach (var widget in new UIElement[]{ready,desktop,dry,scenario,tolerantBox,chassisOnlyBox})
+                widget.Visibility=competition?Visibility.Visible:Visibility.Collapsed;
+            codeLabel.Visibility=code.Visibility=OnRoute?Visibility.Collapsed:Visibility.Visible;
+            chassis.Visibility=job==Job.Empty?Visibility.Visible:Visibility.Collapsed;
+            trial.Visibility=single.Visibility=blind.Visibility=one?Visibility.Visible:Visibility.Collapsed;
+            segmentTools.Visibility=legResult.Visibility=OnRoute?Visibility.Visible:Visibility.Collapsed;
+            route.Visibility=job==Job.Segment?Visibility.Visible:Visibility.Collapsed;
+            radarRow.Visibility=job==Job.Survey?Visibility.Visible:Visibility.Collapsed;
+            competitionMount.Visibility=competition && live()?Visibility.Visible:Visibility.Collapsed;
+            selection.Visibility=competition?Visibility.Collapsed:Visibility.Visible;
             UpdateSelection();
+            RefreshLeg();
+            EnableControls();
+            if (StageSettingsChanged!=null) StageSettingsChanged();
         }
 
         private void UpdateSelection()
         {
-            if (!taskSelected) return;
-            if (segmentTools.Visibility==Visibility.Visible) {
-                selection.Text="空场分段    选择起终点 → 分段准备 → 上位机启动。空场没有实时避障。";
+            if (job==Job.Single) {
+                selection.Text=trial.SelectedIndex>=0 && RaceReplay.Valid(TaskText)
+                    ? TrialHint(TaskText,trial.SelectedIndex+1)+"    ·    单件准备后再启动，底盘保持静止"
+                    : "请核对任务码与单件序号。";
                 return;
             }
-            selection.Text=trial.SelectedIndex>=0 && RaceReplay.Valid(TaskText)
-                ? TrialHint(TaskText,trial.SelectedIndex+1)+"    ·    单件准备后再启动，底盘保持静止"
-                : "请核对任务码与单件序号。";
+            selection.Text=job==Job.Survey ? "带柱全程    开局建图一次，核图收回后按静态地图行驶。途中无实时避障。" :
+                job==Job.Segment ? "空场分段    只走选定路线。请清空车道，无避障。" :
+                job==Job.Empty ? "空场全程    从已同步的启停区出发。请清空全场，无避障。" : "";
+        }
+
+        internal string GuideText {
+            get {
+                if (loading || replay.Count>0) return "正在电脑演练，未驱动实车。可点停止结束。";
+                if (!live()) return OnRoute ? "实车测试请连接主控，在参数与示教中临时应用示教参数或整表。" :
+                    job==Job.Single ? "单件实测需连接主控并同步实测整表。可先核对任务码与目标。" : "可直接点电脑模拟。实车准备需连接主控并同步实测整表。";
+                if (remoteRunning) return "保持本页与串口连接。切页将请求停止，异常请按 Esc。";
+                if (hostArmed) {
+                    if (!JobMatchesTicket()) return "本页任务与主控准备模式不同，请停止并重新准备。";
+                    if (clock()-lastChassis>=750) return "就绪回包已过期，请检查串口并重新准备。";
+                    if (CanStartRemote()) return expectSurvey ? "目视确认雷达完全收回、地图未变化，再点上位机启动。" : "核对当前任务和实物，确认安全后点上位机启动。";
+                    if (reviewTicket!=0) return MapCurrent() ? "逐一核对地图柱位、数量和车头，确认无误再点核图后收回。" : "等待本轮完整地图，旧图和缺柱时禁止收回确认。";
+                    return detail.Text;
+                }
+                if (running) return headline.Text;
+                if (OnRoute && !profile.BenchSynced) return "先到参数与示教，临时应用示教参数或整表，再核对启停区。";
+                if (OnRoute && legMode.SelectedIndex==PositionModes.Inertial && legMount.SelectedIndex==0)
+                    return "纯 IMU 定位需要先核对模块 +X 箭头，选择安装方向。";
+                if (job==Job.Survey) return expectSurvey ? "已请求扫柱，请保持静止，等待本轮地图。" : "收臂并检查净空 → 伸出保持 → 目视确认到位 → 扫柱并预检全程。";
+                if (job==Job.Segment) return "选择起点和终点，核对定位与限速，点击分段准备。";
+                if (job==Job.Empty) return "核对启停区和限速，点击空场底盘准备。";
+                return job==Job.Single ? "核对批次、件次与目标，按需先只读观察，再准备单件。" : "板端模拟只演练流程。整场准备会进入实车检查，启动前核对车道和机械臂。";
+            }
         }
 
         private readonly ComboBox subject = UI.Select(128, "取料来源", "放前目标", "放后复核");
@@ -105,20 +146,23 @@ namespace Gongxun.Host
             this.clock = clock;
             Field.Zone=profile["zone"].Value;
             scenario.SelectedIndex = 1;
-            desktop = UI.Button("电脑演练", RunLocal, true);
-            dry = UI.Button("板端空跑", Dry);
+            desktop = UI.Button("电脑模拟", RunLocal, true);
+            desktop.ToolTip="使用电脑模拟反馈，不连接实车。";
+            dry = UI.Button("板端模拟", Dry);
+            dry.ToolTip="在主控演练比赛流程，使用模拟反馈，不行驶、不抓放。";
             query = Cmd("查询状态", "race status");
             stop = UI.Button("停止", Stop);
             stop.Foreground = UI.Red;
             stop.BorderBrush = UI.Red;
-            Add(UI.Label("演练码"), code, scenario, desktop, dry, query, stop);
+            jobBox.Tag="job";
+            Add(jobBox,codeLabel, code, scenario, desktop, dry, query, stop);
             selection.TextWrapping=TextWrapping.Wrap;
             selection.Margin=new Thickness(0,0,0,10);
             selection.Visibility=Visibility.Collapsed;
             View.Children.Add(selection);
             trial = UI.Select(218, Enumerable.Range(0,24).Select(i =>
                 String.Format("{0:00}   第 {1} 批 · {2} · 第 {3} 件", i + 1, i/12+1, stages[i/3], i%3+1)).ToArray());
-            trial.SelectionChanged+=delegate { UpdateSelection(); };
+            trial.SelectionChanged+=delegate { if (trial.SelectedIndex>=0) subject.SelectedIndex=(trial.SelectedIndex%12/3)%2; UpdateSelection(); if (StageSettingsChanged!=null) StageSettingsChanged(); };
             code.TextChanged+=delegate { UpdateSelection(); };
             single = UI.Button("单件准备", () => Prepare(true, false));
             blind = UI.Button("无视觉盲测", () => Prepare(true, true));
@@ -135,7 +179,11 @@ namespace Gongxun.Host
             actions.Children.Add(blind);
             actions.Children.Add(ready);
             actions.Children.Add(chassis);
-            actions.Children.Add(go);
+            competitionMount.ToolTip="整场 IMU +X 方向，与分段的安装选择同步。";
+            competitionMount.SelectionChanged+=delegate {legMount.SelectedIndex=competitionMount.SelectedIndex;};
+            legMount.SelectionChanged+=delegate {competitionMount.SelectedIndex=legMount.SelectedIndex;};
+            actions.Children.Add(competitionMount);
+            Actions.Children.Add(go);
             observe = UI.Button("只读观察 15 s", Inspect);
             observe.ToolTip = "按选中的单件请求新图像结果。无需按键，不驱动电机和舵机，不修改计数。";
             cameraTools.Children.Add(UI.Label("   视觉"));
@@ -190,7 +238,8 @@ namespace Gongxun.Host
             BuildField(box);
             Footer();
             Note.Margin = new Thickness(0, 9, 0, 0);
-            EnableControls();
+            jobBox.SelectionChanged+=delegate { if (jobBox.SelectedIndex>=0) ChooseJob((Job)jobBox.SelectedIndex); };
+            ShowAllTasks();
         }
 
         private void WirePolicy(CheckBox box, string key)
@@ -199,13 +248,13 @@ namespace Gongxun.Host
                 if (syncingFlags || profile.Busy) return;
                 profile.Edit(profile[key], "1");
                 Note.Foreground = UI.Gold;
-                Note.Text = "已开启 " + box.Content + "。连接实车后请到“参数与示教”点击“下发整表”生效。";
+                Note.Text = "已开启 " + box.Content + "。连接实车后请到“参数与示教”点击“临时应用整表”生效。";
             };
             box.Unchecked += delegate {
                 if (syncingFlags || profile.Busy) return;
                 profile.Edit(profile[key], "0");
                 Note.Foreground = UI.Muted;
-                Note.Text = "已关闭 " + box.Content + "。连接实车后请重新下发整表生效。";
+                Note.Text = "已关闭 " + box.Content + "。连接实车后请重新临时应用整表生效。";
             };
         }
 
@@ -222,26 +271,33 @@ namespace Gongxun.Host
             bool local = loading || replay.Count > 0;
             bool canUse = !running && !profile.Busy && !local;
             SyncPolicyBoxes();
+            jobBox.IsEnabled=MayChoose;
+            competitionMount.Visibility=job==Job.Competition && live()?Visibility.Visible:Visibility.Collapsed;
+            competitionMount.IsEnabled=canUse && live();
             RadarControls(canUse);
             tolerantBox.IsEnabled = chassisOnlyBox.IsEnabled = canUse;
             faultRead.IsEnabled = faultClear.IsEnabled = live() && canUse;
             cameraTools.Visibility = live() && trial.Visibility==Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
-            estimateTools.Visibility = live() || taskSelected ? Visibility.Collapsed : Visibility.Visible;
+            estimateTools.Visibility = live() || job!=Job.Competition ? Visibility.Collapsed : Visibility.Visible;
             observe.IsEnabled = subject.IsEnabled = canUse && live();
             desktop.IsEnabled = canUse && !live();
             dry.IsEnabled = single.IsEnabled = blind.IsEnabled = ready.IsEnabled = canUse && live();
             chassis.IsEnabled = canUse && live();
-            segmentTools.IsEnabled = canUse && live();
-            if (canUse && live()) RefreshLeg();
+            segmentTools.IsEnabled = canUse && live() && MayChoose;
+            if (canUse) RefreshLeg();
             if (drawing!=null && Field.Pose==null && !running && Field.Zone!=profile["zone"].Value) {
                 Field.Zone=profile["zone"].Value;
                 RefreshField(clock());
             }
             go.IsEnabled = CanStartRemote();
+            UI.DisabledReason(go,!live() ? "请先连接主控。" : !hostArmed ? "需先准备当前任务并收到主控就绪回包。" : GuideText);
             query.IsEnabled = live();
             wait.IsEnabled = canUse && !live();
             stop.IsEnabled = live() || local;
             trial.IsEnabled = scenario.IsEnabled = code.IsEnabled = canUse;
+            string block=!live()?"此操作需连接实车。":profile.Busy?"请等待参数传输完成。":"请先结束当前任务。";
+            foreach (var action in new[]{desktop,dry,single,blind,ready,chassis,observe,query,stop,faultRead,faultClear})
+                UI.DisabledReason(action,action==desktop && live()?"电脑演练需要先关闭实车串口。":block);
         }
 
         private void Warn(string text)
@@ -311,7 +367,7 @@ namespace Gongxun.Host
         private void Inspect()
         {
             if (!live() || !Check(true)) return;
-            if (!profile.BenchSynced) { Warn("请先下发示教范围或读回主控参数，核对树莓派串口波特率。"); return; }
+            if (!profile.BenchSynced) { Warn("请先临时应用示教参数或读回主控参数，核对树莓派串口波特率。"); return; }
             string[] targets = { "src", "dst", "verify" };
             if (Send("sight " + (trial.SelectedIndex+1) + " " + targets[subject.SelectedIndex] + " " +
                      code.Text.Trim() + " " + profile.Hash)) {
@@ -356,9 +412,16 @@ namespace Gongxun.Host
             return part + "  " + pocket + " → " + store + (b == 1 ? "（先放同色下层）" : "（空环）");
         }
 
+        private bool JobMatchesTicket()
+        {
+            return armedChassis ? (job==Job.Survey && expectSurvey || job==Job.Segment && expectedLeg!=null ||
+                job==Job.Empty && !expectSurvey && expectedLeg==null) :
+                (job==Job.Competition && armedMode=="auto" || job==Job.Single && (armedMode=="trial" || armedMode=="blind"));
+        }
+
         private bool CanStartRemote()
         {
-            return live() && hostArmed && !remoteRunning && ticket!=0 && clock()-lastChassis<750 &&
+            return JobMatchesTicket() && live() && hostArmed && !remoteRunning && ticket!=0 && clock()-lastChassis<750 &&
                    (armedChassis ? profile.BenchSynced : profile.Synced) && profile.Hash==armedHash;
         }
 
@@ -389,7 +452,7 @@ namespace Gongxun.Host
 
         internal void LeaveRun()
         {
-            if (remoteRunning || hostArmed || expectSurvey) Stop();
+            if (remoteRunning || hostArmed || expectSurvey || expectedLeg!=null) Stop();
         }
 
         internal void Stop()
@@ -424,7 +487,7 @@ namespace Gongxun.Host
             remoteRunning=hostArmed=false;
             ticket=0;
             foreach (var bar in progress) bar.Background = UI.Subtle;
-            headline.Text = "等待演练";
+            headline.Text = job==Job.Competition ? "等待演练" : "等待准备";
             positionReadout.Text = "";
             detail.Text = telemetry.Text = timing.Text = "";
             EnableControls();
@@ -522,6 +585,7 @@ namespace Gongxun.Host
             if (f.Type == "SIGHT") { ShowObservation(f); return; }
             if (f.Type == "ERR" && f.Word(1) == "RACE") {
                 if (remoteRunning) Stop();
+                if (!hostArmed && !running) { expectedLeg=null; expectSurvey=false; }
                 Warn("主控拒绝  " + Name(f.Get("reason"))); return;
             }
             if (f.Type != "RACE" || f.Get("state") == "—") return;
@@ -547,6 +611,7 @@ namespace Gongxun.Host
             if (!chassisRun) legResult.Text="";
             bool usesHost = chassisRun || mode=="auto" || mode=="trial" || mode=="blind";
             armedChassis=chassisRun;
+            armedMode=mode;
             hostArmed = usesHost && state=="armed";
             if (!usesHost || !running) { remoteRunning=false; ticket=0; expectedLeg=null; }
             if (usesHost && state=="running") lastChassis=now;

@@ -33,6 +33,23 @@ namespace Gongxun.Host
             return row;
         }
 
+        // Preserve the original tooltip when the guard is lifted.
+        private static readonly DependencyProperty OriginalTip = DependencyProperty.RegisterAttached(
+            "OriginalTip",typeof(object),typeof(UI));
+        internal static void DisabledReason(Button button,string reason)
+        {
+            if (button==null) return;
+            object previous=button.ReadLocalValue(OriginalTip);
+            if (!button.IsEnabled && !String.IsNullOrEmpty(reason)) {
+                if (previous==DependencyProperty.UnsetValue) button.SetValue(OriginalTip,button.ReadLocalValue(FrameworkElement.ToolTipProperty)==DependencyProperty.UnsetValue ? null : button.ToolTip);
+                button.ToolTip=reason;
+            } else if (previous!=DependencyProperty.UnsetValue) {
+                if (previous==null) button.ClearValue(FrameworkElement.ToolTipProperty);
+                else button.ToolTip=previous;
+                button.ClearValue(OriginalTip);
+            }
+        }
+
         public static Button Button(string text, Action action, bool primary=false)
         {
             var b = new Button { Content=text, Margin=new Thickness(0,0,8,0), MinHeight=32 };

@@ -91,7 +91,7 @@ namespace Gongxun.Host
             return (T)Window.FindName(key);
         }
 
-        public Desk() : this(SerialLink.GetPortNames,()=>new SerialLink()) {}
+        public Desk() : this(SerialLink.GetPortNames,()=>new SerialLink()) { LoadPreference(); }
 
         internal Desk(Func<string[]> enumerate,Func<SerialLink> factory)
         {
@@ -130,7 +130,7 @@ namespace Gongxun.Host
             processDrop = new ProcessDropPage(Send,live,profile);
             chassis.BindDock(processDrop,()=>clock.ElapsedMilliseconds);
             home=new Workbench(profile,race.TaskEditor,OpenModule,OpenTrial,
-                chassis,arm,servo,processDrop,race,calibration,pi,fp);
+                chassis,arm,servo,race,calibration,pi,fp,OpenFieldTask);
             Pages=new Module[] {
                 new MonitorPage(Send), new PortPage(Send), new ImuPage(Send),
                 stepper, servo, new TaskPage(Send), chassis, arm, fp, race, calibration, scoreboard, pi, survey, processDrop, home
@@ -192,8 +192,9 @@ namespace Gongxun.Host
         private void OpenTrial(int number)
         {
             OpenModule(race);
+            if (Pages[active]!=race) return;
             race.SelectTask(number);
-            if (number>0) book.Choose((number-1)%12<3?"抓取":"放置","单件 "+number);
+            RefreshGuide();
         }
 
         private void Group(string title,params Module[] members)
@@ -237,7 +238,7 @@ namespace Gongxun.Host
             if (page != active && Pages[active] == pi && pi.Active) pi.Cancel(true);
             active=page;
             SetWorkspace(Pages[page]);
-            if (Pages[page]==home) home.Refresh(clock.ElapsedMilliseconds);
+            if (Pages[page]==home) { home.Refresh(clock.ElapsedMilliseconds); home.Recent.Text=book.LastSaved; }
             if (Pages[page]==race) race.ShowAllTasks();
             if (Pages[active] == calibration) calibration.RefreshDraft();
             if (Pages[active] is ServoPage) ((ServoPage)Pages[active]).LoadEndpoint();
@@ -256,6 +257,7 @@ namespace Gongxun.Host
             Find<ScrollViewer>("PageScroll").ScrollToTop();
             FitPanel();
             ArrangeLog();
+            RefreshGuide();
         }
 
         private void EnablePage()
@@ -276,7 +278,15 @@ namespace Gongxun.Host
             bool compact=Window.ActualWidth>0 && Window.ActualWidth<1100;
             Find<TextBlock>("SerialFormat").Visibility=compact?Visibility.Collapsed:Visibility.Visible;
             connect.Margin=new Thickness(compact?10:0,0,0,0);
-            ports.Width=compact?96:126;
+            ports.Width=compact?88:126;
+            baud.Width=compact?94:105;
+            connect.Width=compact?90:100;
+            Find<TextBlock>("PortLabel").Visibility=Find<TextBlock>("BaudLabel").Visibility=compact?Visibility.Collapsed:Visibility.Visible;
+            ports.ToolTip="串口"; baud.ToolTip="波特率";
+            foreach(var item in shortcuts.Children.OfType<Button>()) {
+                item.MinHeight=Window.ActualHeight<720 ? 28 : 34;
+                item.Padding=new Thickness(9,3,3,3);
+            }
             double available=Window.ActualHeight>0?Window.ActualHeight:Window.Height;
             row.MaxHeight=Math.Max(row.MinHeight,available-(logFolded?105:350));
             bool shortWindow=available<870;
@@ -293,6 +303,7 @@ namespace Gongxun.Host
         {
             var line=Find<TextBlock>("Notice");
             line.Text=text; line.ToolTip=text;
+            if (error) { lastProblem=text; problemUntil=clock.ElapsedMilliseconds+7000; }
             line.Foreground=error?UI.Red:UI.Muted;
         }
 
@@ -384,6 +395,7 @@ namespace Gongxun.Host
             Paint();
             Message("离线演示已开启    ·    全部回包为模拟数据，不访问真实串口");
             simulator.Start();
+            if (clock.ElapsedMilliseconds>=guideDue) RefreshGuide();
             Console.Update();
         }
 
@@ -548,7 +560,7 @@ namespace Gongxun.Host
                     return false;
                 }
                 string problem = bareChassis ? (profile.BenchSynced ? null :
-                    "请先下发示教范围或整表，让主控使用当前启停区、工位和底盘参数。") : profile.StartProblem(n, blind);
+                    "请先临时应用示教参数或整表，让主控使用当前启停区、工位和底盘参数。") : profile.StartProblem(n, blind);
                 if (problem != null) { Notify(problem,true); return false; }
                 if (bareChassis) {
                     var original=link;
@@ -568,7 +580,7 @@ namespace Gongxun.Host
             if (simulator == null && request.Type == "cfg" &&
                 (request.Word(1) == "pulse" || request.Word(1) == "hold") && !profile.CanSendServo(request))
             {
-                Notify("请先下发示教范围或整表，确认舵机插座和脉宽未超限。",true);
+                Notify("请先临时应用示教参数或整表，确认舵机插座和脉宽未超限。",true);
                 return false;
             }
             if(simulator==null && Protocol.IsPulse(line))
@@ -620,10 +632,10 @@ namespace Gongxun.Host
             if(f.Type=="GONGXUN") Notify(source+"    ·    "+f.Word(1)+"    ·    "+f.Get("clock")+"    ·    复位标志 "+f.Get("reset_csr"));
             long now=clock.ElapsedMilliseconds;
             // 排队后才绘制的状态保留原接收时间，防止过期回包短暂解锁结束动作。
-            long receivedAt = f.Type=="FP" || f.Type=="RACE" || f.Type=="FIELD" || f.Type=="SIGHT" || f.Type=="DROP" ? now-Math.Max(0L,(long)(DateTime.Now-when).TotalMilliseconds) : now;
+            long receivedAt = f.Type=="MOVE" || f.Type=="MANUAL" || f.Type=="FP" || f.Type=="RACE" || f.Type=="FIELD" || f.Type=="SIGHT" || f.Type=="DROP" ? now-Math.Max(0L,(long)(DateTime.Now-when).TotalMilliseconds) : now;
             if(link!=null && simulator==null) chassis.Dock.Receive(f,now-Math.Max(0L,(long)(DateTime.Now-when).TotalMilliseconds));
             if(link!=null && simulator==null) book.Receive(f,now-Math.Max(0L,(long)(DateTime.Now-when).TotalMilliseconds));
-            foreach(var page in Pages) page.Receive(f,page==fp || page==race || page==processDrop || f.Type=="FIELD" ? receivedAt : now);
+            foreach(var page in Pages) page.Receive(f,page==fp || page==race || page==processDrop || page==chassis || f.Type=="FIELD" ? receivedAt : now);
         }
 
         internal void Tick()
@@ -644,6 +656,7 @@ namespace Gongxun.Host
             if (Connected || Pages[active] == race) Pages[active].Tick(clock.ElapsedMilliseconds);
             if (Connected && Pages[active]!=fp) fp.Tick(clock.ElapsedMilliseconds);
             if (!Connected && !busy && !ports.IsDropDownOpen && clock.ElapsedMilliseconds>=nextScan) Refresh(false);
+            if (clock.ElapsedMilliseconds>=guideDue) RefreshGuide();
             Console.Update();
         }
     }

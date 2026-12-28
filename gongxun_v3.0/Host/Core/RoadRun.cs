@@ -28,6 +28,16 @@ namespace Gongxun.Host
             position=pose; token=cancellation; pause=delay??Task.Delay;
         }
         private int P(string key) { return p[key].Value; }
+        // The initial position is not necessarily the previous command's endpoint.
+        // Budget a full calibrated stroke, plus time for the final stationary samples.
+        internal static int AxisWaitMs(RaceProfile profile,int id,int rpm)
+        {
+            string a="axis["+(id-5)+"].";
+            long stroke=profile[a+"max"].Value-profile[a+"min"].Value;
+            long rate=(long)profile[a+"ppr"].Value*rpm;
+            if(rate<=0 || stroke<=0)throw new InvalidDataException("请核对轴行程、转速与每圈脉冲");
+            return checked((int)Math.Max(68000L,8000L+(stroke*60000L+rate-1)/rate));
+        }
         private static int Round(double d) { return checked((int)Math.Round(d,MidpointRounding.AwayFromZero)); }
         private static double Number(string s) { return double.Parse(s,Inv); }
         private static double Wrap(double d) { return d-360*Math.Floor((d+180)/360); }

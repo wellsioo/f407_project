@@ -157,7 +157,7 @@ namespace Gongxun.Host
                 report("正在读取三轴。保持在标记处，不要移动。", false);
                 Request("cfg datum " + expected);
             } else End("主控已应用 " + profile.Fields.Count + " 项参数，校验值 " + expected +
-                       "。本次仅写 RAM，断电保留请点“下发并保存”。", false);
+                       "。本次仅写 RAM，断电保留请点“保存到主控（断电保留）”。", false);
         }
 
         public void Download()

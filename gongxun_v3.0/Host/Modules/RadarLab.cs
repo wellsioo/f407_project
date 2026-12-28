@@ -38,6 +38,16 @@ namespace Gongxun.Host
             loadButton, pasteButton;
         private RadarFit fit;
         internal bool Pending { get { return busy; } }
+        internal string GuideText {
+            get {
+                if (busy) return "等待树莓派响应，保持车身和场地不动。";
+                if (Record.Calibration==null) return "选启停区 → 确认雷达伸出且车身静止 → 采集标定点。独立供电可脱机采集。";
+                if (Record.Pairs.Count<3) return "逐个选雷达点，输入尺量柱心坐标并保存配对。还需至少 "+(3-Record.Pairs.Count)+" 个分散的点。";
+                if (fit!=null && Record.SavedTransform==fit.Transform.Query(Record.Zone) && Record.Verification!=null)
+                    return "核对复扫时间、误差、漏检和误报，换区需单独验证。结束后目视确认雷达收回。";
+                return readiness.Text;
+            }
+        }
         private bool busy, editing;
         private int currentTolerance;
         private uint operationId;
@@ -246,6 +256,10 @@ namespace Gongxun.Host
             point.IsEnabled = !busy && point.Items.Count > 0;
             x.IsEnabled = y.IsEnabled = addButton.IsEnabled = !busy && point.SelectedIndex >= 0;
             removeButton.IsEnabled = !busy && Record.Pairs.ContainsKey(point.SelectedIndex);
+            UI.DisabledReason(applyButton,readiness.Text);
+            UI.DisabledReason(saveButton,busy ? "请等待采集完成。" : "请先采集或载入本区扫描。");
+            UI.DisabledReason(addButton,busy ? "请等待采集完成。" : "先采集并选中一个柱心。");
+            UI.DisabledReason(removeButton,"请先选择已有配对的柱心。");
             tolerance.IsEnabled = truth.IsEnabled = pasted.IsEnabled = pasteFor.IsEnabled = !busy;
         }
 

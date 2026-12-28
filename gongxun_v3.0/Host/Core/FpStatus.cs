@@ -168,7 +168,7 @@ namespace Gongxun.Host
         {
             if (profile.Busy) return "参数同步中，请稍候。";
             if (!profile.Synced || !board.Matches(profile.Hash) || board.Recovered)
-                return "请在“参数与示教”读回主控，或核对后下发并保存实测档案。";
+                return "请在“参数与示教”读回主控，或核对后将实测档案保存到主控。";
             if ((profile.MeasuredMask & 8191) != 8191 || (board.Mask & 8191) != 8191)
                 return "实车准备需完成 13 组实测并保存到主控。";
             if (profile["screen_port"].Value != 4 || profile["pi_baud"].Value != 115200)

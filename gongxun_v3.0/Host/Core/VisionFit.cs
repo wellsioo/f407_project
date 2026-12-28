@@ -41,7 +41,7 @@ namespace Gongxun.Host
 
         internal string Begin(int point)
         {
-            if (!profile.BenchSynced) return "请先下发示教范围或整表，或读回已应用的参数。";
+            if (!profile.BenchSynced) return "请先临时应用示教参数或整表，或读回已应用的参数。";
             if (point < 0 || point >= 3) return "采样点无效。";
             if (point == 0) { Reset(); revision = profile.Hash; }
             if (revision != profile.Hash || (point != 0 && points[0] == null)) return "请先在同一份参数下重新采集对中点。";

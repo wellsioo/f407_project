@@ -121,7 +121,7 @@ namespace Gongxun.Host
             Check(TrialStore.CsvCell("\t=1+2").StartsWith("\"'",StringComparison.Ordinal) &&
                 TrialStore.CsvCell("   @SUM(A1)").StartsWith("\"'",StringComparison.Ordinal) &&
                 TrialStore.CsvCell("-6") == "\"-6\"","spreadsheet formula guard and signed numerical measurements");
-            string directory=Path.Combine(Path.GetTempPath(),"gongxun-trials-test-"+Guid.NewGuid().ToString("N"));
+            string directory=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"gongxun-trials-test-"+Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(directory);
             try {
                 string archive=Path.Combine(directory,"archive.xml"), export=Path.Combine(directory,"export.csv");
@@ -141,6 +141,7 @@ namespace Gongxun.Host
                 } catch (FormatException) { }
                 Check(File.ReadAllText(archive)=="<damaged/>","damaged archive is preserved");
                 SessionUi(new TrialStore(Path.Combine(directory,"ui.xml")));
+                DistanceTapeUi(new TrialStore(Path.Combine(directory,"distance.xml")));
             } finally {
                 // All filenames are created by this test under a fresh, private directory.
                 foreach (string path in Directory.EnumerateFiles(directory)) File.Delete(path);
@@ -176,9 +177,17 @@ namespace Gongxun.Host
             var conditions=Child<TextBox>(book,b=>b.Width==190);
             Check(conditions!=null,"conditions editor exists");
             conditions.Text="场地甲";
-            Click(book,"开始记这一趟");
+            Click(book,"开始对比实验");
+            Click(book,"收起记录");
+            Check(Child<DataGrid>(book,b=>true).Visibility==Visibility.Collapsed,"collapse comparison grid while recording");
+            Check(Child<Button>(book,b=>Equals(b.Content,"保存这一趟")).Parent is WrapPanel &&
+                ((WrapPanel)Child<Button>(book,b=>Equals(b.Content,"保存这一趟")).Parent).Visibility==Visibility.Collapsed,
+                "collapse result editors while recording");
             book.Sent(F("move l 1000 60"),now=200);
             book.Receive(F("MOVE done dir=l goal=1000 delta=993 cross=2"),now=450);
+            Check(Child<TextBlock>(book,t=>t.Text=="现场对比 · 底盘 · 编码器 · 待填结果")!=null,
+                "collapsed trial keeps strategy and completion status");
+            Click(book,"展开填写结果");
             book.Choose("放置","逐环纠偏");
             Check(Child<TextBlock>(book,t=>t.Text.Contains("993 mm"))!=null,"display machine estimate during page switch");
             var verdict=Child<ComboBox>(book,b=>b.Items.Contains("实物成功"));
@@ -192,6 +201,61 @@ namespace Gongxun.Host
             Check(row.Section=="底盘" && row.Strategy=="编码器" && row.Condition=="场地甲" &&
                 row.Outcome==TrialOutcome.Unverified && row.DeviceOutcome=="done","page switch keeps the original trial group");
             Check(Child<TextBlock>(book,t=>t.Text=="现场对比 · 放置")!=null,"new page shown after commit");
+        }
+
+        private static void DistanceTapeUi(TrialStore store)
+        {
+            long now=100;
+            var book=new TrialBook(new RaceProfile(),()=>now,store);
+            var request=F("locmove l 1000 60 kf 1");
+            const string line="MOVE done dir=l goal=1000 rpm=60 loc=kf mount=1 line=1 auto=0 delta=993 cross=2";
+            var done=F(line);
+            Check(ChassisPage.MatchesDistanceCompletion(request,done),"same direction, target, speed, source and mount");
+            foreach (Frame other in new[] { F(line.Replace("rpm=60","rpm=55")), F(line.Replace("loc=kf","loc=enc")),
+                F(line.Replace("mount=1","mount=2")), F(line.Replace("line=1","line=0")), F(line.Replace("auto=0","auto=1")) })
+                Check(!ChassisPage.MatchesDistanceCompletion(request,other),"reject another distance strategy or automatic run");
+            Check(ChassisPage.MatchesDistanceCompletion(F("move f 1000 60 live"),
+                F("MOVE done dir=f goal=1000 rpm=60 loc=enc mount=0 line=0 auto=0")),"plain encoder move without mount");
+            book.DistanceTapeSource=frame=>ReferenceEquals(frame,done) ? "989.5" : null;
+            book.Choose("底盘","定距");
+            Click(book,"展开记录");
+            Child<TextBox>(book,b=>b.Width==190).Text="场地甲";
+            Click(book,"开始对比实验");
+            book.Sent(request,now=200);
+            book.Receive(done,now=450);
+            Check(book.ReadDistanceTape(done)=="" && book.ReadDistanceTape(F(line))==null,
+                "no automatic tape adoption, even an identical frame instance cannot authorize copying");
+            Click(book,"复用定距卷尺行程");
+            Check(book.ReadDistanceTape(done)=="989.5","explicit copy targets only the same active distance run");
+            var tape=Child<TextBox>(book,b=>b.Text=="989.5");
+            tape.Text="990";
+            Click(book,"复用定距卷尺行程");
+            Check(tape.Text=="990" && store.Read().Count==0,"copy neither overwrites nor saves");
+            book.Choose("底盘","另一项底盘策略");
+            Check(book.ReadDistanceTape(done)==null,"wrong foreground strategy blocks reuse");
+            book.Choose("底盘","定距");
+            Click(book,"收起记录");
+            Click(book,"展开填写结果");
+            Check(book.ReadDistanceTape(done)=="990","folding preserves the draft tape value");
+            Click(book,"保存这一趟");
+            Check(book.ReadDistanceTape(done)=="990","same completed run can share its saved tape value");
+            book.Sent(request,now=500);
+            Check(book.ReadDistanceTape(done)==null,"a repeat command invalidates the previous tape transfer");
+            book.Receive(done,now=600);
+            Check(book.ReadDistanceTape(done)==null,"a second completion cannot reopen the first trial");
+            Click(book,"开始对比实验");
+            book.Sent(request,now=700);
+            book.Receive(done,now=820);
+            Check(book.ReadDistanceTape(done)=="","the next trial starts with an empty tape editor");
+            book.Sent(F("manual f 20 live"),now=830);
+            Check(book.ReadDistanceTape(done)==null,"a different movement makes the tape ineligible for reuse");
+            Click(book,"保存这一趟");
+            Click(book,"开始对比实验");
+            book.Sent(request,now=900);
+            book.Receive(done,now=960);
+            Check(book.ReadDistanceTape(done)=="","fresh completion establishes new eligibility");
+            book.ResetSession();
+            Check(book.ReadDistanceTape(done)==null,"disconnect invalidates even a completed trial's tape transfer");
         }
 
         internal static void Run()

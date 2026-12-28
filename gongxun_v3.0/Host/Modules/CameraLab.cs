@@ -110,6 +110,16 @@ namespace Gongxun.Host
             status.Foreground = failed ? UI.Red : UI.Accent;
         }
 
+        internal string GuideText {
+            get {
+                if (busy) return "等待树莓派响应，请保持连接。";
+                if (draft==null) return "先从树莓派读取配置，再选择相机和标定平面。";
+                if (advancedDirty || planeDirty || colorDirty) return "先记录本次编辑或撤销输入，再切换项目或保存到树莓派。";
+                if (write.IsEnabled) return "核对修改后的参数和识别结果，确认后保存到树莓派。";
+                return preview==null ? "点击取当前画面，确认相机和标定平面。" : "选择工具，在画面上点选中心、边缘或颜色。";
+            }
+        }
+
         private void UpdateControls()
         {
             bool ready = !busy && draft != null;
@@ -128,6 +138,13 @@ namespace Gongxun.Host
             advancedEdit.IsEnabled = ready && advancedDirty;
             undo.IsEnabled = ready && (planeDirty || colorDirty || advancedDirty);
             verified.IsEnabled = ready && !planeDirty && !colorDirty && !advancedDirty;
+            string reason=busy ? "请等待本次请求完成。" : draft==null ? "请先从树莓派读取配置。" : null;
+            UI.DisabledReason(snapshot,reason);
+            UI.DisabledReason(write,reason ?? (planeDirty || colorDirty || advancedDirty ? "先记录或撤销未提交的编辑。" : "尚无已记录的更改。"));
+            UI.DisabledReason(undo,reason ?? "没有未记录的输入。");
+            UI.DisabledReason(planeEdit,reason ?? "先修改平面，若有高级编辑请先采用或撤销。");
+            UI.DisabledReason(colorEdit,reason ?? "先修改颜色，若有高级编辑请先采用或撤销。");
+            UI.DisabledReason(advancedEdit,reason ?? "先编辑高级配置。");
             canvas.Cursor = ready && preview != null && !advancedDirty ? Cursors.Cross : Cursors.Arrow;
         }
 

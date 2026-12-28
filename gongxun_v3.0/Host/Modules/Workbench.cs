@@ -15,14 +15,15 @@ namespace Gongxun.Host
         private readonly ComboBox batch=UI.Select(98,"第 1 批","第 2 批");
         private readonly ComboBox item=UI.Select(98,"第 1 件","第 2 件","第 3 件");
         private readonly TextBox task=UI.Entry("",170);
+        internal readonly TextBlock Recent=UI.Text("",13,UI.Accent);
         private string board, fault;
         private long last=-1, imu=-1, fp=-1, refresh;
         private int Trial(int stage) { return 12*batch.SelectedIndex+3*stage+item.SelectedIndex+1; }
 
         internal Workbench(RaceProfile profile,TextBox source,Action<Module> open,
                            Action<int> select,Module chassis,Module arm,Module servo,
-                           Module drop,Module race,Module calibration,Module pi,Module fpPage)
-            :base(null,"整车工作台","\uE80F",500,"选择任务只切换页面。实车准备和启动仍需分别确认。")
+                           Module race,Module calibration,Module pi,Module fpPage,Action<string> field)
+            :base(null,"整车工作台","\uE80F",500,"工作台只切换页面。实际动作需在任务页确认，Esc 请求停止。")
         {
             this.profile=profile;
             task.SetBinding(TextBox.TextProperty,new Binding("Text") {
@@ -37,18 +38,25 @@ namespace Gongxun.Host
             View.Children.Add(signals);
             View.Children.Add(warning);
             Section("01    底盘运动","先查轮向与航向，再看地图和到站误差",
-                UI.Button("手动与定距",()=>open(chassis),true),
-                UI.Button("分段与地图",()=>select(0)),UI.Button("现场标定",()=>open(calibration)));
+                UI.Button("雷达标定",()=>field("radar")),UI.Button("带柱巡航",()=>field("survey"),true),
+                UI.Button("空场分段",()=>select(0)),UI.Button("空场全程",()=>field("empty")),
+                UI.Button("手动与定距",()=>open(chassis)),UI.Button("现场标定",()=>open(calibration)));
             Section("02    原料抓取","按批次和件次带入取料任务，单件测试时底盘保持静止",
-                UI.Button("取料单件",()=>select(Trial(0)),true),
+                UI.Button("分步抓取",()=>field("pick"),true), UI.Button("取料单件",()=>select(Trial(0))),
                 UI.Button("三轴示教",()=>open(arm)),UI.Button("夹爪与料盘",()=>open(servo)));
             Section("03    物料放置","六步放料单独选槽与环。其余单件按任务码分配",
-                UI.Button("粗加工六步",()=>{((ProcessDropPage)drop).SelectMethod(0);open(drop);},true),
+                UI.Button("粗加工六步",()=>field("drop"),true),UI.Button("相机标定",()=>field("camera")),
                 UI.Button("加工放置",()=>select(Trial(1))),UI.Button("加工取回",()=>select(Trial(2))),
                 UI.Button("暂存或码垛",()=>select(Trial(3))));
             Section("04    整场比赛","先校验通信与参数，离线演练不连接实车",
                 UI.Button("整场与演练",()=>open(race),true),
                 UI.Button("Q/R 自检",()=>open(pi)),UI.Button("树莓派 FP",()=>open(fpPage)));
+            Section("05    参数与诊断","电脑草稿、主控临时参数与断电存档分开管理",
+                UI.Button("参数与示教",()=>open(calibration)), UI.Button("连接与视频",()=>field("link")),
+                UI.Button("串口诊断",()=>field("ports")), UI.Button("全部工具",()=>field("tools")));
+            Recent.TextWrapping=TextWrapping.Wrap;
+            Recent.Margin=new Thickness(0,8,0,2);
+            View.Children.Add(Recent);
             Footer();
             Note.Margin=new Thickness(0,4,0,0);
             Reset();
@@ -111,6 +119,7 @@ namespace Gongxun.Host
             string state=profile.Busy?"传输中":profile.Synced?"整表已同步":profile.BenchSynced?"仅示教":"待同步";
             signals.Text="主控 "+board+"    回包 "+Age(last,now)+"    有效航向 "+Age(imu,now)+
                 "    FP 状态 "+Age(fp,now)+"    参数 "+state;
+            warning.Foreground=fault==null?UI.Muted:UI.Gold;
             warning.Text=fault==null?"设备数据按最近回包展示，未读取不代表故障。":"本次连接最近异常    "+fault;
         }
 

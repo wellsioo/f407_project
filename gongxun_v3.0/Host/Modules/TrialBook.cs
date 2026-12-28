@@ -28,15 +28,19 @@ namespace Gongxun.Host
             historyDetail=UI.Text("",12,UI.Muted), outcomeHint=UI.Text("",12,UI.Muted);
         private readonly ComboBox verdict=UI.Select(116,"待核实","实物成功","失败或中止");
         private readonly ComboBox history=new ComboBox { Width=290, Margin=new Thickness(0,0,9,0) };
-        private readonly Button begin, save, cancel, export;
+        private readonly Button toggle, begin, save, cancel, export, reuseTape;
         private readonly DataGrid comparison;
         private readonly WrapPanel setup, entry, historyTools;
         private List<TrialRecord> rows;
         private TrialRecord[] shown = new TrialRecord[0];
         private TrialCapture active;
+        private Frame distanceCompletion;
+        private string savedDistanceTape;
+        private string distancePageStrategy;
+        private string pageStrategy="雷达复扫";
         private string section="雷达", nextStrategy="雷达复扫", firmware;
         private uint lastDropId, lastRaceTicket;
-        private bool painting, expanded;
+        private bool painting, expanded, distanceCapturePending;
 
         internal TrialBook(RaceProfile profile, Func<long> clock=null) : this(profile, clock, TrialStore.Local()) { }
 
@@ -46,17 +50,18 @@ namespace Gongxun.Host
             var fallback=Stopwatch.StartNew();
             this.clock=clock ?? (()=>fallback.ElapsedMilliseconds);
             this.store=store;
-            Margin=new Thickness(0,12,0,6);
+            Margin=new Thickness(0,6,0,0);
             var box=new StackPanel();
-            var toggle=UI.Button("展开记录",()=>Toggle());
+            toggle=UI.Button("展开记录",Toggle);
             toggle.Margin=new Thickness(0);
+            toggle.MinHeight=25;
+            toggle.Padding=new Thickness(10,2,10,2);
             var title=new DockPanel();
             DockPanel.SetDock(toggle,Dock.Right);
             title.Children.Add(toggle);
+            heading.TextTrimming=TextTrimming.CharacterEllipsis;
             title.Children.Add(heading);
             box.Children.Add(title);
-            toggle.Loaded+=delegate { toggle.Content=expanded ? "收起记录" : "展开记录"; };
-            toggle.Click+=delegate { toggle.Content=expanded ? "收起记录" : "展开记录"; };
             condition.MaxLength=strategy.MaxLength=80;
             firmwareBuild.MaxLength=48;
             notes.MaxLength=400;
@@ -65,13 +70,14 @@ namespace Gongxun.Host
             condition.ToolTip="同一停车点、场地、布置和批次用相同组名。试验条件变化后换组。";
             strategy.ToolTip="填写本趟策略。版本和主控参数不同的试验分行展示。";
             firmwareBuild.ToolTip="填烧录固件所对应的 Git 提交，同一现场不用重复填写。";
-            begin=UI.Button("开始记这一趟",Begin,true);
+            begin=UI.Button("开始对比实验",Begin,true);
             cancel=UI.Button("放弃本趟",Abandon);
             save=UI.Button("保存这一趟",Save,true);
+            reuseTape=UI.Button("复用定距卷尺行程",ReuseDistanceTape);
             export=UI.Button("导出全部 CSV",ExportCsv);
             setup=Wrap(UI.Label("同条件组"),condition,UI.Label("方案"),strategy,UI.Label("固件提交"),firmwareBuild,begin);
             entry=Wrap(UI.Label("结果"),verdict,UI.Label("实测误差 mm"),errorMm,
-                Pair(0),Pair(1),Pair(2),UI.Label("备注或失败原因"),notes,save,cancel);
+                Pair(0),reuseTape,Pair(1),Pair(2),UI.Label("备注或失败原因"),notes,save,cancel);
             historyTools=Wrap(UI.Label("本类记录"),history,export,UI.Button("重新读取",Reload));
             historyTools.ToolTip="每次试验的原始回包随档保存，导出 CSV 可查看全文。";
             comparison=new DataGrid { AutoGenerateColumns=false, IsReadOnly=true, CanUserAddRows=false, CanUserDeleteRows=false,
@@ -101,11 +107,22 @@ namespace Gongxun.Host
             box.Children.Add(historyTools);
             box.Children.Add(historyDetail);
             box.Children.Add(comparison);
-            Children.Add(UI.Box(box));
+            var frame=UI.Box(box);
+            frame.Padding=new Thickness(12,4,12,4);
+            Children.Add(frame);
             rows=new List<TrialRecord>();
             Reload();
             Choose(section,nextStrategy);
             Paint();
+        }
+
+        internal string LastSaved
+        {
+            get {
+                var last=rows.OrderByDescending(r=>r.Started).FirstOrDefault();
+                return last==null ? "" : "最近保存    "+last.Started.ToLocalTime().ToString("MM-dd HH:mm")+
+                    "    "+last.Section+" · "+last.Strategy+"    "+TrialStore.OutcomeText(last.Outcome);
+            }
         }
 
         private void Toggle()
@@ -135,7 +152,7 @@ namespace Gongxun.Host
             if (!TrialRecord.KnownSection(newSection)) throw new ArgumentException("未知的现场记录类别", "newSection");
             if (active==null) conditions[section]=condition.Text;
             section=newSection;
-            nextStrategy=newStrategy ?? "";
+            pageStrategy=nextStrategy=newStrategy ?? "";
             if (active==null) ApplyNext();
             Paint();
         }
@@ -166,10 +183,12 @@ namespace Gongxun.Host
                 BoardHash=CurrentBoardHash(), HostBuild="v3.0 " + typeof(TrialBook).Module.ModuleVersionId.ToString("N").Substring(0,8)
             };
             active=new TrialCapture(row,clock(),lastDropId,lastRaceTicket);
+            InvalidateDistanceTape();
+            distancePageStrategy=pageStrategy;
             verdict.SelectedIndex=0;
             notes.Text=errorMm.Text="";
             foreach (TextBox input in measurement) input.Text="";
-            SetStatus("已开始记这一趟。现在可操作上方测试控件，结束后填实测结果。",false);
+            SetStatus("已开始记录。可收起记录并操作下方控件，结束后展开填写结果。",false);
             Paint();
         }
 
@@ -181,13 +200,24 @@ namespace Gongxun.Host
 
         internal void Sent(Frame f,long now)
         {
-            if (active!=null && active.Sent(f,now)) PaintEvidence();
+            bool fixedDistance=f.Type=="move" || f.Type=="locmove";
+            if (fixedDistance || f.Type=="manual" || f.Type=="locmanual" || f.Type=="turn" ||
+                f.Type=="step" || f.Type=="drive" || f.Type=="race" && f.Word(1)=="go") {
+                ++DistanceMotionVersion;
+                InvalidateDistanceTape();
+            }
+            if (active!=null && active.Sent(f,now)) {
+                if (fixedDistance) distanceCapturePending=true;
+                PaintEvidence();
+            }
         }
 
         internal void Receive(Frame f,long now)
         {
             if (f.Type=="GONGXUN") firmware=f.Word(1);
             if (active!=null && !painting && active.Receive(f,now)) {
+                if (distanceCapturePending && active.Ended && active.Row.DeviceOutcome=="done" && f.Type=="MOVE" && f.Word(1)=="done")
+                    distanceCompletion=f;
                 if (f.Type=="LABRADAR" && f.Get("state")=="ok") {
                     if (String.IsNullOrWhiteSpace(errorMm.Text)) errorMm.Text=TrialStore.Format(active.Row.ErrorMm);
                     if (String.IsNullOrWhiteSpace(measurement[0].Text)) measurement[0].Text=TrialStore.Format(active.Row.Measurement1);
@@ -204,6 +234,7 @@ namespace Gongxun.Host
 
         internal void ResetSession()
         {
+            InvalidateDistanceTape();
             firmware=null;
             lastDropId=lastRaceTicket=0;
             if (active==null || active.Ended || active.IsRadarScan) return;
@@ -274,6 +305,7 @@ namespace Gongxun.Host
                 SetStatus("保存未完成，当前趟仍保留。"+ex.Message,true);
                 return;
             }
+            savedDistanceTape=distanceCompletion!=null ? measurement[0].Text : null;
             active=null;
             ApplyNext();
             SetStatus("已保存现场试验。",false);
@@ -285,6 +317,7 @@ namespace Gongxun.Host
             if (active==null || MessageBox.Show("丢弃本趟未保存的测量和回包？", "放弃现场记录", MessageBoxButton.YesNo)!=MessageBoxResult.Yes)
                 return;
             active=null;
+            InvalidateDistanceTape();
             ApplyNext();
             SetStatus("已放弃本趟记录。",false);
             Paint();
@@ -346,11 +379,16 @@ namespace Gongxun.Host
         private void Paint()
         {
             string currentSection=active==null ? section : active.Row.Section;
-            heading.Text="现场对比 · "+currentSection + (active==null ? "" : " · 正在记前台试验");
-            Visibility details=expanded || active!=null ? Visibility.Visible : Visibility.Collapsed;
-            setup.Visibility=status.Visibility=historyTools.Visibility=historyDetail.Visibility=comparison.Visibility=details;
-            feedback.Visibility=entry.Visibility=outcomeHint.Visibility=active==null ? Visibility.Collapsed : Visibility.Visible;
-            condition.IsEnabled=strategy.IsEnabled=firmwareBuild.IsEnabled=begin.IsEnabled=active==null;
+            heading.Text="现场对比 · "+currentSection;
+            toggle.Content=expanded ? "收起记录" : active==null ? "展开记录" : "展开填写结果";
+            Visibility details=expanded ? Visibility.Visible : Visibility.Collapsed;
+            Visibility input=active!=null ? details : Visibility.Collapsed;
+            setup.Visibility=active==null ? details : Visibility.Collapsed;
+            historyTools.Visibility=historyDetail.Visibility=comparison.Visibility=details;
+            status.Visibility=details;
+            feedback.Visibility=entry.Visibility=outcomeHint.Visibility=input;
+            if (active==null && !expanded)
+                heading.Text+=" · "+(Trim(strategy.Text) ?? "待选方案")+" · 待开始";
             PaintEvidence();
         }
 
@@ -358,6 +396,11 @@ namespace Gongxun.Host
         {
             if (active==null) return;
             var row=active.Row;
+            if (!expanded)
+                heading.Text="现场对比 · "+row.Section+" · "+row.Strategy+
+                    (active.Ended ? " · 待填结果" : " · 记录中");
+            reuseTape.Visibility=HasDistanceCompletion(distanceCompletion) && DistanceTapeSource!=null ?
+                Visibility.Visible : Visibility.Collapsed;
             string result=row.DeviceOutcome==null ? "等本次设备回包" : "设备 " + DescribeDevice(row.DeviceOutcome);
             feedback.Text=row.Section+" / "+row.Strategy+" · "+result+" · 主控哈希 "+(row.BoardHash ?? "待读")+
                 (row.Target==null ? "" : "\n目标   "+row.Target)+
@@ -367,6 +410,44 @@ namespace Gongxun.Host
             outcomeHint.Text="选实物成功前请按现场结果复核。未量的数值留空，设备回读不填到尺测栏。";
             if (row.Section=="底盘") outcomeHint.Text += " 定距试验只填尺测行程时，误差按尺测减目标计算。";
             if (row.Section=="放置") outcomeHint.Text += " 落入一环的件数只记在一环栏。";
+        }
+
+        internal Func<Frame,string> DistanceTapeSource { private get; set; }
+        internal long DistanceMotionVersion { get; private set; }
+
+        internal void InvalidateDistanceTape()
+        {
+            distanceCompletion=null;
+            savedDistanceTape=null;
+            distanceCapturePending=false;
+            reuseTape.Visibility=Visibility.Collapsed;
+        }
+
+        private bool HasDistanceCompletion(Frame completion)
+        {
+            return completion!=null && ReferenceEquals(completion,distanceCompletion) &&
+                section=="底盘" && pageStrategy==distancePageStrategy;
+        }
+
+        internal string ReadDistanceTape(Frame completion)
+        {
+            return HasDistanceCompletion(completion) ? active==null ? savedDistanceTape : measurement[0].Text : null;
+        }
+
+        private void ReuseDistanceTape()
+        {
+            if (!String.IsNullOrWhiteSpace(measurement[0].Text)) {
+                SetStatus("尺测行程已有内容，请清空后再复用。",true);
+                return;
+            }
+            string value=HasDistanceCompletion(distanceCompletion) && DistanceTapeSource!=null ?
+                DistanceTapeSource(distanceCompletion) : null;
+            if (value==null) {
+                SetStatus("请先在本次定距的标定区或三模式表填入有效卷尺行程。",true);
+                return;
+            }
+            measurement[0].Text=value;
+            SetStatus("已把本次定距的卷尺行程填入。请核对并保存本趟结果。",false);
         }
 
         private static string DescribeDevice(string value)
@@ -391,6 +472,7 @@ namespace Gongxun.Host
                 history.SelectedIndex=shown.Length==0 ? -1 : 0;
                 comparison.ItemsSource=TrialComparison.Summarize(rows,current).Select(r=>new ComparisonLine(r,current)).ToArray();
                 export.IsEnabled=rows.Count!=0;
+                UI.DisabledReason(export,"还没有保存的实验记录。");
             } finally { painting=false; }
             PaintHistory();
         }

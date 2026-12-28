@@ -229,6 +229,12 @@ namespace Gongxun.Host
             go.IsEnabled=CanGo(now);
             finish.IsEnabled=online && pending==null && status!=null && status.CanFinish(now);
 
+            string blocked=!online ? "请连接实车 DAP 串口。" : "等待当前请求结束，核对最新 FP 状态。";
+            UI.DisabledReason(listen,blocked);
+            UI.DisabledReason(query,blocked);
+            UI.DisabledReason(stop,blocked);
+            UI.DisabledReason(go,!online ? blocked : "需本轮准备通过，并收到有效启动许可。");
+            UI.DisabledReason(finish,!online ? blocked : "等待本轮有效的到站状态。");
             if (status==null || stale) {
                 Values.Reset();
                 Values[0]=stale ? "回报过期" : "未测试";

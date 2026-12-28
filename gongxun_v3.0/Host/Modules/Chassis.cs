@@ -42,6 +42,32 @@ namespace Gongxun.Host
         private readonly Dictionary<string,TextBox> gainInputs = new Dictionary<string,TextBox>();
         private readonly Dictionary<string,string[]> pendingGains = new Dictionary<string,string[]>();
 
+        internal string GuideText
+        {
+            get {
+                if (moving) return "定距运行中。按住至自动停车，松手中止。";
+                if (held!=null) return "底盘正在运行。松开当前按钮，车稳后再做定距。";
+                if (!hasSerial()) return "连接实车串口后，核对并应用四轮方向。";
+                if (profile.Busy) return "参数正在读写。等主控完成后再做定距。";
+                if (record.IsEnabled) return "确认车已停稳，用卷尺量沿目标方向的行程。填入后点“记录标定距离”。";
+                if (!signsConfirmed) return "核对实测四轮方向，点“应用轮向”并等待主控确认。";
+                if (positionMode.SelectedIndex==PositionModes.Inertial && mounting.SelectedIndex<1)
+                    return "纯 IMU 定位需先按 JY901S 的 +X 箭头选择安装方向。";
+                if (lockHeading.IsChecked==true && (!navReady || lastNav<0))
+                    return "平移保向需先开启 IMU，等待角度和角速度有效。";
+                int mm, limit;
+                if (!TryMoveSettings(out mm,out limit)) return "目标距离填 10–5000 的整数 mm，定距限速填 5–200 RPM。";
+                if (distanceCompletion!=null && Experimental)
+                    return "确认车已停稳。可在三模式定距对比表填写卷尺行程和终点偏移。";
+                if (!Experimental && !profile.BenchSynced)
+                    return "可先试定距。若要标定距离，请先临时应用示教参数、整表或读回主控。";
+                if (distanceFitIssue!=null) return distanceFitIssue;
+                if (fit.Count>0 && fit.Current)
+                    return "已记录标定距离。可按同条件复测，或核对建议值后采纳并下发。";
+                return "留足车道净空，再按住所需定距方向。要保存现场对比，请在运行前开始对比实验。";
+            }
+        }
+
         public ChassisPage(Func<string,bool> send, Func<bool> hasSerial, RaceProfile profile, RaceSync sync)
             : base(send, "底盘控制", "\uE7C0", 448,
                    "按住方向按钮运行，松手停止。定角转动需让车身实际转动。")
@@ -154,6 +180,14 @@ namespace Gongxun.Host
             View.Children.Add(readouts);
             ClearReadouts();
             BuildCalibration();
+            moveDistance.TextChanged += delegate { ClearDistanceTape(); UpdateFit(null); };
+            moveLimit.TextChanged += delegate { ClearDistanceTape(); UpdateFit(null); };
+            lockHeading.Checked += delegate { ClearDistanceTape(); UpdateFit(null); };
+            lockHeading.Unchecked += delegate { ClearDistanceTape(); UpdateFit(null); };
+            lineXY.Checked += delegate { ClearDistanceTape(); UpdateFit(null); };
+            lineXY.Unchecked += delegate { ClearDistanceTape(); UpdateFit(null); };
+            mounting.SelectionChanged += delegate { ClearDistanceTape(); UpdateFit(null); };
+            positionMode.SelectionChanged += delegate { ClearDistanceTape(); UpdateFit(null); };
             Footer();
             var tuning = new Expander {
                 Header = "调整保向与定角 PID 参数", Foreground = UI.Light,
@@ -259,8 +293,7 @@ namespace Gongxun.Host
             }
             if (fixedDistance) {
                 int mm, limit;
-                if (!int.TryParse(moveDistance.Text,out mm) || mm<10 || mm>5000 ||
-                    !int.TryParse(moveLimit.Text,out limit) || limit<5 || limit>FpGuard.MaxChassisRpm) {
+                if (!TryMoveSettings(out mm,out limit)) {
                     Note.Text = "目标距离填 10–5000 的整数 mm，定距限速填 5–200 RPM。";
                     return null;
                 }
@@ -269,6 +302,12 @@ namespace Gongxun.Host
                 return (path ? "locmove " : "move ")+direction+" "+mm+" "+limit+feedback;
             }
             return (path ? "locmanual " : "manual ") + direction + " " + (int)rpm.Value + feedback;
+        }
+
+        private bool TryMoveSettings(out int mm,out int limit)
+        {
+            bool validLimit=int.TryParse(moveLimit.Text,out limit) && limit>=5 && limit<=FpGuard.MaxChassisRpm;
+            return int.TryParse(moveDistance.Text,out mm) && mm>=10 && mm<=5000 && validLimit;
         }
 
         private Button Direction(string label, string direction, bool fixedAngle=false, bool fixedDistance=false, bool joint=false)
@@ -283,13 +322,14 @@ namespace Gongxun.Host
                     return;
                 }
                 if (fixedDistance && !Experimental && fit.Pending != null && (fit.Count > 0 || tape.Text.Trim().Length > 0)) {
-                    UpdateFit("上一趟尚未记录。请填卷尺读数回车，或点“跳过本趟”后再测。");
+                    UpdateFit("上一趟尚未记录。请填写卷尺并点“记录标定距离”，或点“跳过本趟”后再测。");
                     tape.Focus();
                     return;
                 }
                 if (joint && !PrepareDock(direction,fixedAngle)) return;
                 string command = MotionCommand(direction,fixedAngle,fixedDistance);
                 if (command==null || !button.CaptureMouse()) return;
+                ClearDistanceTape();
                 held = button;
                 RefreshPositionMode();
                 turning = fixedAngle;
@@ -301,12 +341,18 @@ namespace Gongxun.Host
                 nextKeep = 0;
                 ClearReadouts();
                 SendingPosition = command.StartsWith("loc");
+                if (fixedDistance) distanceSentAt=distanceClock!=null ? distanceClock() : 0;
                 try { if (!Send(command)) { Stop(); return; } }
                 finally { SendingPosition = false; }
-                if (fixedDistance && !Experimental) {
-                    var request = new Frame(command);
-                    fit.Begin(direction, int.Parse(request.Word(2)), request.Word(3) + "/" + request.Word(4));
-                    tape.Clear();
+                if (fixedDistance) {
+                    distanceRequest=new Frame(command);
+                    distanceMotionVersion=trialBook!=null ? trialBook.DistanceMotionVersion : 0;
+                    distanceDraftHash=profile.Hash;
+                    distanceBoardHash=profile.BenchHash ?? profile.BoardHash;
+                    if (!Experimental) {
+                        fit.Begin(direction,int.Parse(distanceRequest.Word(2)),distanceRequest.Word(3)+"/"+distanceRequest.Word(4));
+                        tape.Clear();
+                    }
                 }
                 UpdateFit("行驶中。定距自动结束后再填写实测值。");
                 Note.Text = "已请求" + label + "，等待主控检查。";
@@ -330,12 +376,17 @@ namespace Gongxun.Host
             UpdateFit(null);
         }
 
-        internal void CancelHold() { if (held!=null) ReleaseButton(); }
+        internal void CancelHold()
+        {
+            if (held==null) return;
+            ClearDistanceTape();
+            ReleaseButton();
+        }
 
         public void Stop()
         {
             if (held == null) return;
-            ReleaseButton();
+            CancelHold();
             if (hasSerial()) Send("stop");
             Note.Text = "已请求停止。四轮读数保留最后一次回包。";
         }
@@ -343,6 +394,7 @@ namespace Gongxun.Host
         public override void Reset()
         {
             Stop();
+            ClearDistanceTape();
             signsConfirmed = navReady = uploading = false;
             fit.Clear();
             tape.Clear();
@@ -497,10 +549,24 @@ namespace Gongxun.Host
             } else if (frame.Type=="MOVE" && frame.Word(1)=="done") {
                 if (frame.Get("auto")=="1") return; // 分段结果由整场页展示，保留手动卷尺对照
                 ShowComparison(frame);
-                RecordTrial(frame);
+                var row=RecordTrial(frame);
+                bool sameRun=moving && distanceStarted && now>=distanceSentAt && MatchesDistanceCompletion(distanceRequest,frame) &&
+                    profile.Hash==distanceDraftHash && (profile.BenchHash ?? profile.BoardHash)==distanceBoardHash &&
+                    (trialBook==null || trialBook.DistanceMotionVersion==distanceMotionVersion);
+                if (sameRun) {
+                    distanceCompletion=frame;
+                    distanceRow=row;
+                    if (row!=null) row.ShowReuse(true);
+                }
+                if (moving) {
+                    distanceRequest=null;
+                    distanceStarted=false;
+                }
                 if (moving && Experimental) ReleaseButton();
                 else if (moving) {
                     string issue = fit.Finish(frame);
+                    distanceFitIssue=issue;
+                    if (sameRun) distanceSample=fit.Pending;
                     ReleaseButton();
                     UpdateFit(issue);
                     if (!trials.IsExpanded && fit.Current) {
@@ -550,6 +616,7 @@ namespace Gongxun.Host
                 requestedSigns = null;
                 Note.Text = "轮向已确认，按住方向按钮开始。";
             } else if (held != null && frame.Type == "MANUAL" && frame.Word(1) == "active") {
+                if (moving && now>=distanceSentAt) distanceStarted=true;
                 Note.Text = turning ? "正在定角转动，按住至到位，松手可中止。" :
                             moving ? "正在定距移动，按住至到位，松手可中止。" :
                             "正在按住控制，松手停止。";

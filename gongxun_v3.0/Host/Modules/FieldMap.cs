@@ -136,7 +136,7 @@ namespace Gongxun.Host
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width=GridLength.Auto });
             grid.ColumnDefinitions.Add(new ColumnDefinition());
             drawing=new FieldDrawing(Field,profile);
-            var scale=new Viewbox { Child=drawing,Width=316,Height=316,VerticalAlignment=VerticalAlignment.Top };
+            var scale=new Viewbox { Child=drawing,Width=278,Height=278,VerticalAlignment=VerticalAlignment.Top };
             var data=new StackPanel { Margin=new Thickness(16,5,0,5),VerticalAlignment=VerticalAlignment.Center };
             var titleRow=new DockPanel();
             var zoom=UI.Button("放大地图",delegate {});
@@ -145,8 +145,8 @@ namespace Gongxun.Host
             zoom.Margin=new Thickness(0);
             DockPanel.SetDock(zoom,Dock.Right);
             zoom.Click+=delegate {
-                bool big=scale.Width==316;
-                scale.Width=scale.Height=big ? Math.Max(316,Math.Min(540,grid.ActualWidth-255)) : 316;
+                bool big=scale.Width==278;
+                scale.Width=scale.Height=big ? Math.Max(316,Math.Min(540,grid.ActualWidth-255)) : 278;
                 zoom.Content=big ? "还原" : "放大地图";
             };
             titleRow.Children.Add(zoom);

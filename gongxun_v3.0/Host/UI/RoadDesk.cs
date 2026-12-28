@@ -249,12 +249,19 @@ namespace Gongxun.Host
         {
             var ct=owner.Token;ct.ThrowIfCancellationRequested();
             if(wait!=null)throw new InvalidOperationException("正在等上一条回包");
+            bool target=cmd.StartsWith("arm ") && cmd.Contains(" target ");
+            bool travel=cmd.StartsWith("move ") || cmd.StartsWith("turn ");
+            int timeout=travel?68000:5500;
+            if(target) {
+                string[] args=cmd.Split(' ');
+                timeout=RoadRun.AxisWaitMs(p,int.Parse(args[1]),int.Parse(args[4]));
+            }
             wait=new TaskCompletionSource<Frame>();expect=prefix;motion=null;
-            keeping=cmd.StartsWith("move ") || cmd.StartsWith("turn ") || cmd.Contains(" target ");
+            keeping=travel || target;
             try {
                 if(!Send(cmd))throw new IOException("命令未发送");
                 var result=wait.Task;
-                if(await Task.WhenAny(result,Task.Delay(keeping?68000:5500,ct))!=result) {
+                if(await Task.WhenAny(result,Task.Delay(timeout,ct))!=result) {
                     ct.ThrowIfCancellationRequested();
                     if(keeping)Send("stop");
                     throw new TimeoutException("等待 "+prefix+" 超时");

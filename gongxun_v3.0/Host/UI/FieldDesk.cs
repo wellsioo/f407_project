@@ -28,6 +28,7 @@ namespace Gongxun.Host
         private void Shortcut(string title,Action go)
         {
             var b=UI.Button(title,go);
+            b.Padding=new Thickness(9,3,3,3);
             b.HorizontalContentAlignment=HorizontalAlignment.Left;
             b.Margin=new Thickness(0,2,0,2);
             b.MinHeight=36;
@@ -37,12 +38,14 @@ namespace Gongxun.Host
         private void ConfigureFieldDesk()
         {
             book=new TrialBook(profile,()=>clock.ElapsedMilliseconds);
+            chassis.BindTrialBook(book,()=>clock.ElapsedMilliseconds);
+            ConfigureGuidance();
             radarLab=new RadarLab { Interlock=FieldInterlock };
             cameraLab=new CameraLab(FieldInterlock);
             fieldLink=new FieldLink(FieldInterlock);
             radarLab.TrialEvidence+=f=>book.Receive(f,clock.ElapsedMilliseconds);
             race.StageSettingsChanged+=delegate {
-                if (Pages[active]==race) book.Choose("底盘",race.Strategy);
+                if (Pages[active]==race) book.Choose(race.RecordCategory,race.RecordStrategy);
             };
             processDrop.TaskCode=()=>race.TaskEditor.Text.Trim();
             processDrop.Selection+=delegate {book.Choose(processDrop.Category,processDrop.Strategy);};
@@ -51,11 +54,13 @@ namespace Gongxun.Host
             shortcuts.Children.Add(UI.Text("现场联调    /    V3",12,UI.Mint));
             Shortcut("工作台",()=>OpenModule(home));
             Shortcut("设备连接与视频",()=>OpenLab(fieldLink));
-            Shortcut("①  雷达标定与复扫",()=>OpenLab(radarLab));
-            Shortcut("②  带柱巡航与地图",()=>OpenTrial(0));
-            Shortcut("③  底盘定距与标定",()=>OpenModule(chassis));
-            Shortcut("④  视觉放置与回取",()=>OpenTransfer(0));
-            Shortcut("⑤  原料抓取",()=>OpenTransfer(2));
+            Shortcut("雷达标定与复扫",()=>OpenLab(radarLab));
+            Shortcut("带柱巡航与地图",()=>OpenFieldTask("survey"));
+            Shortcut("空场分段与全程",()=>OpenTrial(0));
+            Shortcut("底盘定距与标定",()=>OpenModule(chassis));
+            Shortcut("原料抓取",()=>OpenTransfer(2));
+            Shortcut("视觉放置与回取",()=>OpenTransfer(0));
+            Shortcut("整场与单件",()=>OpenModule(race));
             Shortcut("相机标定与对准",()=>OpenLab(cameraLab));
             Shortcut("参数与示教",()=>OpenModule(calibration));
             Shortcut("机械臂调试",()=>OpenModule(arm));
@@ -100,12 +105,15 @@ namespace Gongxun.Host
             bottom.Children.Clear();
             fieldLink.DetachPreview();
             Find<StackPanel>("PageHost").Visibility=Visibility.Visible;
-            logFolded=page==home || page==race || page==processDrop || page==calibration || page==chassis;
+            problemUntil=0;
+            currentLab=null;
+            logFolded=page!=Pages[0];
             if (page==race || page==chassis || page==processDrop) {
                 if (page==processDrop) book.Choose(processDrop.Category,processDrop.Strategy);
-                else book.Choose("底盘",page==race ? race.Strategy : "定距");
+                else if (page==race) book.Choose(race.RecordCategory,race.RecordStrategy);
+                else book.Choose("底盘","定距");
                 top.Children.Add(book);
-                if (page==processDrop) fieldLink.AttachPreview(bottom);
+                if (page==processDrop) fieldLink.AttachPreview(processDrop.PreviewHost);
             }
         }
 
@@ -114,7 +122,7 @@ namespace Gongxun.Host
             string block=FieldInterlock();
             if (block!=null) {radarState.Text=block;return;}
             radarState.Text=race.RadarHold(extend) ? "已请求"+(extend?"伸出":"收回")+"，请目视核实。":
-                "未发出。请先连接实车、下发示教范围并核对 PB4。";
+                "未发出。请先连接实车、临时应用示教参数并核对 PB4。";
         }
 
         private void OpenLab(StackPanel lab)
@@ -123,6 +131,8 @@ namespace Gongxun.Host
                 Notify("请先停止实车作业。",true);return;
             }
             OpenModule(home);
+            if (Pages[active]!=home) return;
+            currentLab=lab;
             Find<StackPanel>("PageHost").Visibility=Visibility.Collapsed;
             var top=Find<StackPanel>("FieldTop");
             var title=UI.Text(lab==fieldLink?"树莓派连接与视频":lab==cameraLab?"相机标定与对准":"雷达标定与复扫",20,UI.Mint);
@@ -137,6 +147,7 @@ namespace Gongxun.Host
                 top.Children.Add(radarControls);
             }
             top.Children.Add(lab);
+            RefreshGuide();
             if (lab==fieldLink) fieldLink.AttachPreview(Find<StackPanel>("FieldBottom"));
         }
     }

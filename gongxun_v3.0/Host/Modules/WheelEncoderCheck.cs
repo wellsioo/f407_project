@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -71,6 +72,25 @@ namespace Gongxun.Host
                 jogButton.IsEnabled = raised.IsEnabled = scanButton.IsEnabled = !EncoderCheckActive;
                 Actions.IsEnabled = queries.IsEnabled = wheel.IsEnabled = !CapturingEncoder && !Spinning;
             }
+            const string scanReason = "请先结束七轴巡检。";
+            const string captureReason = "正在等待编码器读数。";
+            const string spinReason = "请先结束定圈转动。";
+            const string measureReason = "请先完成或取消本轮编码器测量。";
+            string readReason = Scanning ? scanReason : CapturingEncoder ? captureReason : Spinning ? spinReason : null;
+            UI.DisabledReason(encoderStart, readReason);
+            UI.DisabledReason(encoderEnd, readReason ?? "请先读编码器起点。");
+            UI.DisabledReason(encoderCancel, Spinning ? spinReason : "当前没有可取消的测量。");
+            UI.DisabledReason(confirmSpin, Scanning ? scanReason : EncoderCheckActive ?
+                readReason ?? measureReason : "请先完成一次定圈转动并读到终点。");
+            string runReason = Scanning ? scanReason : readReason ?? measureReason;
+            UI.DisabledReason(spinForward, runReason);
+            UI.DisabledReason(spinBack, runReason);
+            UI.DisabledReason(jogButton, runReason);
+            UI.DisabledReason(scanButton, readReason ?? measureReason);
+            foreach (var button in Actions.Children.OfType<Button>())
+                UI.DisabledReason(button, readReason);
+            foreach (var button in queries.Children.OfType<Button>())
+                UI.DisabledReason(button, readReason);
         }
 
         private void CancelEncoderCheck()

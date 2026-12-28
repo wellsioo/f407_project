@@ -265,15 +265,17 @@ namespace Gongxun.Host
             int target = axis.Pending.Value;
             axis.Pending = null;
             int rpm;
-            if (!int.TryParse(axis.Rpm.Text, NumberStyles.None, CultureInfo.InvariantCulture, out rpm) || rpm <= 0) {
-                log(Number(axis.Port) + " 轴速度须为正整数 RPM");
+            int max=profile["axis["+(axis.Port-5)+"].rpm"].Value;
+            if (!int.TryParse(axis.Rpm.Text, NumberStyles.None, CultureInfo.InvariantCulture, out rpm) || rpm < 5 || rpm > max) {
+                log(Number(axis.Port) + " 轴速度须为 5 到 " + Number(max) + " RPM，最大值在参数标定页设置");
                 return false;
             }
+            int timeout=RoadRun.AxisWaitMs(profile,axis.Port,rpm);
             if (!send("arm " + Number(axis.Port) + " target " + Number(target) + " " + Number(rpm))) return false;
             axis.Sent.Text = "已发送 " + Number(target) + " 脉冲 / " + Number(rpm) + " RPM";
             armId = axis.Port;
             armMoving = true;
-            deadline = now + 65000;
+            deadline = now + timeout;
             nextKeep = now;
             return true;
         }

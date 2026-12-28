@@ -90,6 +90,7 @@ namespace Gongxun.Host
                     Note.Text = "已请求 " + n + " 号正向点动。观测轮毂顶部，等待停止帧。";
                 }
             });
+            jogButton.ToolTip = "架空固定后勾选允许单轮测试。";
             controls.Children.Add(jogButton);
             controls.Children.Add(UI.Button("停止",delegate { Disarm(); if (live()) Send("stop"); }));
             foreach (string direction in new[] {"顶部朝前", "顶部朝后"}) {
@@ -210,6 +211,8 @@ namespace Gongxun.Host
             reminder.Text = "";
             if (capture != null) capture.IsEnabled = false;
             if (test != null) test.IsEnabled = true;
+            if (capture != null) UI.DisabledReason(capture, "请完成当前插座和脉宽的 1 秒测试。");
+            if (test != null) UI.DisabledReason(test, null);
         }
 
         private int Role { get { return target.SelectedIndex < 2 ? 0 : target.SelectedIndex < 5 ? 1 : 2; } }
@@ -280,7 +283,7 @@ namespace Gongxun.Host
                 Note.Text = "脉宽超出当前草稿的安全范围。";
                 return;
             }
-            if (!profile.CanPulse(Role)) { Note.Text = "请先下发示教范围或整表，核对插座与安全脉宽。"; return; }
+            if (!profile.CanPulse(Role)) { Note.Text = "请先临时应用示教参数或整表，核对插座与安全脉宽。"; return; }
             fromButton = true;
             try {
                 if (!Send("cfg pulse " + Port + " " + us)) return;
@@ -288,6 +291,8 @@ namespace Gongxun.Host
                 requested = us;
                 deadline = clock() + 2200;
                 test.IsEnabled = capture.IsEnabled = false;
+                UI.DisabledReason(test, "正在等主控确认脉冲。");
+                UI.DisabledReason(capture, "正在等主控确认脉冲。");
             } finally { fromButton = false; }
         }
 
@@ -321,6 +326,11 @@ namespace Gongxun.Host
             }
             test.IsEnabled = requested == 0 && now >= pulseEnds && !profile.Busy;
             capture.IsEnabled = test.IsEnabled && accepted != 0 && accepted.ToString() == width.Text;
+            string reason = requested != 0 ? "正在等主控确认脉冲。" :
+                now < pulseEnds ? "请等待 1 秒测试结束。" :
+                profile.Busy ? "请等待当前参数操作结束。" : null;
+            UI.DisabledReason(test, reason);
+            UI.DisabledReason(capture, reason ?? "请完成当前插座和脉宽的 1 秒测试。");
             reminder.Text = expires > now ? "剩 " + ((expires-now+999)/1000) + " 秒，每次变化不超过 50 µs。仍需手动点测试。" :
                 "勾选后首次测试仍需确认。切换目标或插座即失效。";
         }

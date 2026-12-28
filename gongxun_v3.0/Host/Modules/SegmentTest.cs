@@ -32,13 +32,13 @@ namespace Gongxun.Host
                 Field.Pose.Run==reviewRun && Field.Pose.State=="idle" && reviewPosts>0 && Field.Pose.Posts.Count==reviewPosts &&
                 Field.Pose.Zone==profile["zone"].Value;
         }
-        private readonly WrapPanel radarRow=new WrapPanel();
+        private readonly WrapPanel radarRow=new WrapPanel(), route=new WrapPanel();
         private readonly TextBlock radarTip=UI.Text("",13,UI.Gold);
-        private Button extendRadar, surveyRoute, stowRadar, retractRadar;
+        private Button extendRadar, surveyRoute, stowRadar, retractRadar, prepareLeg;
 
         internal bool RadarHold(bool extend)
         {
-            if (!live() || running || !profile.BenchSynced || profile["servo[2].port"].Value!=1) {
+            if (!live() || running || expectSurvey || !profile.BenchSynced || profile["servo[2].port"].Value!=1) {
                 Warn("请先连接实车、停止任务，并下发包含 PB4 雷达的示教范围。");
                 return false;
             }
@@ -61,9 +61,12 @@ namespace Gongxun.Host
         private void RadarControls(bool available)
         {
             if (surveyRoute==null) return;
-            extendRadar.IsEnabled=retractRadar.IsEnabled=surveyRoute.IsEnabled=available && live();
+            extendRadar.IsEnabled=retractRadar.IsEnabled=surveyRoute.IsEnabled=available && live() && MayChoose;
+            prepareLeg.IsEnabled=available && live() && MayChoose;
             stowRadar.IsEnabled=MapCurrent();
-            radarRow.Visibility=segmentTools.Visibility;
+            string blocked=!live()?"先连接实车主控。":"请等待参数传输或当前任务结束。";
+            foreach (var button in new[]{extendRadar,retractRadar,surveyRoute,prepareLeg}) UI.DisabledReason(button,blocked);
+            UI.DisabledReason(stowRadar,reviewTicket==0 ? "需先完成扫柱，等主控请求核图。" : "等待本轮相同启停区、柱数和编号的有效地图。");
         }
 
         private int LegZone {
@@ -108,18 +111,20 @@ namespace Gongxun.Host
             controller.Tag="chassisControl"; turnRpm.Tag="turnRpm";
             controller.ToolTip="分段和整圈共用。坐标闭环持续修正 X、Y 和车头角度，原定距用于对照。";
             turnRpm.ToolTip="原地转向的电机限速，5–200 RPM。临近目标角度自动减速。";
-            var route=new WrapPanel { Margin=new Thickness(0,0,0,5) };
+            prepareLeg=UI.Button("分段准备",PrepareSegment);
+            route.Margin=new Thickness(0,0,0,5);
             foreach (var item in new UIElement[]{UI.Text("空场分段   ",14,UI.Mint),legFrom,UI.Label("→"),legTo,
-                         legAdvance,UI.Button("分段准备",PrepareSegment),UI.Label("仅分段使用所选起终点")})
+                         legAdvance,prepareLeg})
                 route.Children.Add(item);
             var control=new WrapPanel();
-            foreach (var item in new UIElement[]{UI.Text("行驶设置   ",14,UI.Mint),controller,legMode,
+            foreach (var item in new UIElement[]{controller,legMode,
                       UI.Label("IMU +X"),legMount,UI.Label("行驶 RPM"),NumberEditor.For(legRpm,5,200,5),
                       UI.Row(UI.Label("转向 RPM"),NumberEditor.For(turnRpm,5,200,5))})
                 control.Children.Add(item);
             legHint.TextWrapping=legResult.TextWrapping=TextWrapping.Wrap;
             legMount.ToolTip="按模块 +X 箭头选择方向。纯 IMU 控制必选，其他模式可选以显示独立 IMU 坐标。";
             legHint.Margin=new Thickness(0,4,0,6);
+            control.Margin=new Thickness(0,0,0,4);
             segmentTools.Children.Add(control);
             segmentTools.Children.Add(route);
             segmentTools.Children.Add(legHint);
@@ -143,7 +148,7 @@ namespace Gongxun.Host
 
         private void RefreshLeg()
         {
-            legHint.Text=SegmentLabel()+(legMode.SelectedIndex==PositionModes.Inertial ?
+            legHint.Text=(job==Job.Segment ? SegmentLabel() : "启停区 "+profile["zone"].Value+" · 全程") +(legMode.SelectedIndex==PositionModes.Inertial ?
                 "    长直线分段，停稳后重新积分" :
                 legMount.SelectedIndex>0 ? "    IMU 加速度积分仅供观察" : "");
         }
@@ -172,8 +177,8 @@ namespace Gongxun.Host
         private void PrepareChassis(bool segment,bool survey=false)
         {
             int rpm,turn;
-            if (!live() || running || profile.Busy) return;
-            if (!profile.BenchSynced) { Warn("请在参数与示教先下发示教范围或整表。"); return; }
+            if (!live() || !MayChoose || job!=(survey?Job.Survey:segment?Job.Segment:Job.Empty)) return;
+            if (!profile.BenchSynced) { Warn("请在参数与示教先临时应用示教参数或整表。"); return; }
             if (segment && (legFrom.SelectedIndex==legTo.SelectedIndex || (legFrom.SelectedIndex<2 && legTo.SelectedIndex<2))) {
                 Warn("请选择不同工位。规划器将另一启停区视为禁区。"); return;
             }

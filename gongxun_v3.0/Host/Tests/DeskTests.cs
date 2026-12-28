@@ -285,11 +285,29 @@ namespace Gongxun.Host
             Check(Math.Abs(delta[0]+10)<.01 && Math.Abs(delta[1]-22)<.01 && Math.Abs(delta[2]-90)<.01 &&
                 Math.Abs(delta[3]-2)<.01 && delta[4]<.01,"three-ring pixel transform");
             var home=d.Pages[15].View;
+            var guided=d.Find<CheckBox>("Guided");
+            guided.IsChecked=false;
+            Check(d.Find<Border>("GuideBar").Visibility==Visibility.Collapsed,"compact view");
+            guided.IsChecked=true;
+            Click(shortcuts.Children.OfType<Button>().First(b=>b.Content.ToString().Contains("带柱巡航")));
+            var jobs=Child<ComboBox>(d.Pages[9].View,b=>b.Tag as string=="job");
+            var scan=Child<Button>(d.Pages[9].View,b=>b.Content as string=="② 扫柱并预检全程");
+            var leg=Child<Button>(d.Pages[9].View,b=>b.Content as string=="分段准备");
+            var full=Child<Button>(d.Pages[9].View,b=>b.Content as string=="空场底盘准备");
+            Render(d,"survey-route");
+            Check(scan.IsVisible && !leg.IsVisible && !full.IsVisible && !scan.IsEnabled,"survey only, no empty course prompts");
+            jobs.SelectedIndex=(int)RacePage.Job.Empty;
+            Render(d,"empty-route");
+            Check(!scan.IsVisible && !leg.IsVisible && full.IsVisible,"empty course only");
+            jobs.SelectedIndex=(int)RacePage.Job.Segment;
+            Render(d,"segment-route");
+            Check(!scan.IsVisible && leg.IsVisible && !full.IsVisible,"segment only");
+            d.ShowPage(15);
             var editor=Child<TextBox>(home,b=>b.MaxLength==15);
             editor.Text="156+213+516+231";
             Check(((RacePage)d.Pages[9]).TaskEditor.Text==editor.Text,"shared task code");
             editor.Text="156+123+516+231";
-            Click(Child<Button>(home,b=>(string)b.Content=="分段与地图"));
+            Click(Child<Button>(home,b=>(string)b.Content=="空场分段"));
             Check(d.Find<StackPanel>("PageHost").Children[0]==d.Pages[9].View,"segment route");
             Check(!Child<Button>(d.Pages[9].View,b=>(string)b.Content=="分段准备").IsEnabled,"offline segment locked");
             d.ShowPage(15);
@@ -351,7 +369,7 @@ namespace Gongxun.Host
             d.ShowPage(9);
             Check(!Child<Button>(d.Pages[9].View,b=>(string)b.Content=="空场底盘准备").IsEnabled,
                 "offline demo does not arm the real chassis");
-            ActionButton(d,"电脑演练");
+            ActionButton(d,"电脑模拟");
             WaitUntil(d,()=>Has(d,"RACE mode=dry"));
             d.Accept(DateTime.Now, "RX", "RACE mode=dry state=running stage=put_process batch=1 item=2 action=aim color=5 from=tray2 to=process2 pick=3 put=1 ms=23000 code=156+123+516+231 error=- x=1200 y=350 posts=1 budget_ms=60400");
             Render(d,"race");
@@ -359,7 +377,7 @@ namespace Gongxun.Host
             Check(HasReadout(d.Pages[9].View,"演练    流程完成，预计超时"),
                   "late estimated finish must be highlighted independently of dry-run time");
             Render(d,"race-estimate");
-            ActionButton(d,"电脑演练");
+            ActionButton(d,"电脑模拟");
             ActionButton(d,"停止");
             d.ShowPage(10);
             Render(d,"calibration");
@@ -395,6 +413,11 @@ namespace Gongxun.Host
             filter.Text="";
             d.Window.Width=960; d.Window.Height=600;
             d.ShowPage(15); Render(d,"home-small");
+            var connect=d.Find<Button>("Connect");
+            var state=d.Find<TextBlock>("Connection");
+            Check(connect.TranslatePoint(new Point(connect.ActualWidth,0),d.Window).X <
+                state.TranslatePoint(new Point(0,0),d.Window).X-8,"serial button clears status at minimum width");
+            d.ShowPage(14); Render(d,"transfer-small");
             d.ShowPage(3); Render(d,"small");
             d.ShowPage(7); Render(d,"arm-small");
             d.ShowPage(8); Render(d,"fp-small");
@@ -592,7 +615,7 @@ namespace Gongxun.Host
             var target=Child<TextBox>(manual.View,b=>(string)b.Tag=="armTarget");
             target.Text="+20";
             Click(move);
-            Check(sent.Count==0 && manual.BeginProblem.Contains("示教范围"),"do not send absolute target without confirmed limits");
+            Check(sent.Count==0 && manual.BeginProblem.Contains("临时应用示教参数"),"do not send absolute target without confirmed limits");
             profile.BenchHash=profile.Hash;
             target.Text="100000";
             Click(move);
@@ -638,7 +661,7 @@ namespace Gongxun.Host
             var pose = Child<ComboBox>(page.View,b=>b.Items.Contains("加工 1"));
             pose.SelectedIndex = 6;
             Check(group.Text == "粗加工工位","selected point changes displayed group");
-            ActionButton(d,"下发整表");
+            Click(Child<Button>(page.View,b=>(string)b.Content=="临时应用整表"));
             WaitUntil(d,()=>fake.Writes.Contains("cfg begin\r\n"));
             Check(!d.Send("manual f 20") && !d.Send("cfg set zone 2"),"sync blocks other commands");
             string header=" count="+profile.Fields.Count+" hash="+profile.Hash+" applied=1\r\n";
@@ -651,7 +674,7 @@ namespace Gongxun.Host
             WaitUntil(d,()=>fake.Writes.Contains("cfg apply "+profile.Hash+"\r\n"));
             fake.Input.Enqueue("PARAM state=applied"+header);
             WaitUntil(d,()=>HasReadout(page.View,"主控已应用 "+profile.Fields.Count+
-                " 项参数，校验值 "+profile.Hash+"。本次仅写 RAM，断电保留请点“下发并保存”。"));
+                " 项参数，校验值 "+profile.Hash+"。本次仅写 RAM，断电保留请点“保存到主控（断电保留）”。"));
             d.ShowPage(11);
             var test=Child<Button>(d.Pages[11].View,b=>(string)b.Content=="写屏并读回");
             Click(test);
@@ -660,6 +683,7 @@ namespace Gongxun.Host
             fake.Input.Enqueue("SCREEN state=writing port=4 baud=115200\r\nSCREEN state=verified fields=6\r\n");
             WaitUntil(d,()=>test.IsEnabled && HasReadout(d.Pages[11].View,"6 个文本控件均已读回。请实测字高和遮挡。"));
             d.ShowPage(9);
+            ((RacePage)d.Pages[9]).SelectTask(1);
             Click(Child<Button>(d.Pages[9].View,b=>(string)b.Content=="只读观察 15 s"));
             WaitUntil(d,()=>fake.Writes.Contains("sight 1 src "+code+" "+profile.Hash+"\r\n"));
             string sample = "RACE mode=look state=running stage=raw batch=1 item=1 action=aim color=1 "+
@@ -676,6 +700,7 @@ namespace Gongxun.Host
             }
             fake.Input.Enqueue(sample.Replace("state=running","state=done"));
             WaitUntil(d,()=>Child<Button>(d.Pages[9].View,b=>(string)b.Content=="整场准备").IsEnabled);
+            ((RacePage)d.Pages[9]).ChooseJob(RacePage.Job.Empty);
             var chassis = Child<Button>(d.Pages[9].View,b=>(string)b.Content=="空场底盘准备");
             var go = Child<Button>(d.Pages[9].View,b=>(string)b.Content=="上位机启动");
             Check(chassis.IsEnabled,"real chassis test entry");
@@ -718,6 +743,7 @@ namespace Gongxun.Host
             var requests=new List<string>();
             profile.BenchHash=profile.Hash;
             var routePage=new RacePage(s=>{requests.Add(s);return true;},()=>true,profile,s=>{},()=>100L);
+            routePage.ChooseJob(RacePage.Job.Segment);
             var prepareLeg=Child<Button>(routePage.View,b=>(string)b.Content=="分段准备");
             var launchLeg=Child<Button>(routePage.View,b=>(string)b.Content=="上位机启动");
             var segmentMode=Child<ComboBox>(routePage.View,b=>(string)b.Tag=="segmentMode");
@@ -732,6 +758,7 @@ namespace Gongxun.Host
             Check(Child<TextBlock>(routePage.View,b=>b.Text.Contains("坐标闭环 · 航向卡尔曼"))!=null,"Kalman control readout");
             requests.Clear();
             var surveyPage=new RacePage(s=>{requests.Add(s);return true;},()=>true,profile,s=>{},()=>100L);
+            surveyPage.ChooseJob(RacePage.Job.Survey);
             var stow=Child<Button>(surveyPage.View,b=>(string)b.Content=="③ 核图后收回");
             Click(Child<Button>(surveyPage.View,b=>(string)b.Content=="② 扫柱并预检全程"));
             Check(requests.Single()=="race survey "+profile.Hash+" pc 60 3 0 pose 30","survey preflight only");
@@ -740,6 +767,8 @@ namespace Gongxun.Host
             surveyPage.Receive(new Frame(map),100);
             surveyPage.EnableControls();
             Check(!stow.IsEnabled,"old map blocked");
+            surveyPage.ChooseJob(RacePage.Job.Empty);
+            Check(surveyPage.NavigationTitle=="带柱巡航与地图","cannot change mode while checking survey");
             surveyPage.Receive(new Frame(map.Replace("run=39","run=40")),100);
             surveyPage.EnableControls();
             Check(stow.IsEnabled && !Child<Button>(surveyPage.View,b=>(string)b.Content=="上位机启动").IsEnabled,"same map only permits stow");
@@ -775,9 +804,14 @@ namespace Gongxun.Host
             Check(Child<TextBlock>(routePage.View,b=>b.Text.Contains("误差 ΔX 3 / ΔY -1 mm"))!=null,"field pose residual");
             Child<ComboBox>(routePage.View,b=>(string)b.Tag=="chassisControl").SelectedIndex=1;
             Child<TextBox>(routePage.View,b=>(string)b.Tag=="turnRpm").Text="45";
+            routePage.ChooseJob(RacePage.Job.Empty);
             Click(Child<Button>(routePage.View,b=>(string)b.Content=="空场底盘准备"));
             Check(requests.Last()=="race chassis "+profile.Hash+" pc 60 1 1 line 45","full route control selection");
             profile.BoardHash=profile.Hash;
+            routePage.Receive(new Frame("RACE mode=trial state=armed ready=1 hash="+profile.Hash+" ticket=24"),107);
+            Check(!launchLeg.IsEnabled,"single ticket cannot start from empty course");
+            routePage.Receive(new Frame("RACE mode=trial state=done"),107);
+            routePage.ChooseJob(RacePage.Job.Single);
             routePage.Receive(new Frame("RACE mode=trial state=armed stage=check ready=1 pi=1 imu=1 screen=ok zone=1 hash="+profile.Hash+" ticket=25"),108);
             Check(launchLeg.IsEnabled,"Q/R single starts from host");
             Click(launchLeg);
@@ -792,7 +826,7 @@ namespace Gongxun.Host
                   "terminal obeys the same calibration checklist");
             Check(!fake.Writes.Any(x=>x.StartsWith("race ready") || x.StartsWith("race trial")),
                   "unmeasured profile blocked");
-            ActionButton(d,"板端空跑");
+            ActionButton(d,"板端模拟");
             WaitUntil(d,()=>fake.Writes.Contains("race dry "+code+" 1\r\n"));
             d.ShowPage(11);
             fake.Input.Enqueue("RACE mode=dry state=running stage=qr code="+code+" pick=0 put=0\r\n");
@@ -834,9 +868,11 @@ namespace Gongxun.Host
             Check(requests.Count==0 && Child<TextBlock>(page.View,
                 block=>block.Text.Contains("超过下降极限 10100 脉冲"))!=null,"temporary target cannot lower tray protection");
             trayHeight.Text="-1000";
+            Child<TextBox>(page.View,b=>(string)b.Tag=="dropRpm5").Text="90";
+            Child<TextBox>(page.View,b=>(string)b.Tag=="dropRpm7").Text="25";
             Click(begin);
-            Check(requests.Single()=="drop begin "+profile.Hash+" 1 2 1 10 50 -1000 3662 5014 -11300 1140",
-                "slot 1 to ring 2 and both calibrated poses");
+            Check(requests.Single()=="drop begin "+profile.Hash+" 1 2 1 90 10 25 50 -1000 3662 5014 -11300 1140",
+                "slot 1 to ring 2, independent axis speeds and both calibrated poses");
             page.Receive(new Frame("DROP state=working id=91 step=0 next=0 phase=wheels"),10);
             page.Receive(new Frame("DROP state=ready id=91 step=0 next=1"),30);
             Check(view.IsEnabled && !align.IsEnabled,"only next stage enabled");
@@ -1251,6 +1287,7 @@ namespace Gongxun.Host
                 var app=new Application {ShutdownMode=ShutdownMode.OnExplicitShutdown};
                 SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(app.Dispatcher));
                 RoadTests.Run(Folder);
+                TransferGuideTests.Run();
                 TestServoTuning();
                 TestWheelEncoder();
                 TestChassisPidXY();

@@ -136,6 +136,10 @@ namespace Gongxun.Host
             connection.Text = path + (port == 2 || port == 4 ? "    " + profile["screen_baud"].Value + " bps" : "") +
                           (profile.BenchSynced ? "    已同步" : "    本地草稿，请在参数与示教页下发");
             test.IsEnabled = clear.IsEnabled = live() && profile.BenchSynced && !reserved && !writing && (port == 2 || port == 4);
+            string reason=!live()?"请连接实车。":!profile.BenchSynced?"先同步屏幕参数。":
+                reserved?"串口屏正在被任务使用。":writing?"正在等待读回。":"请先指定主控屏幕接口。";
+            UI.DisabledReason(test,reason);
+            UI.DisabledReason(clear,reason);
         }
 
         private void Write(bool blank)

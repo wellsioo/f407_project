@@ -18,6 +18,7 @@ namespace Gongxun.Host
         private readonly WrapPanel teach = new WrapPanel();
         private readonly CheckBox measured = new CheckBox { Content = "本组已实测" };
         private readonly TextBlock badge = UI.Text("", 12, UI.Gold);
+        private readonly TextBlock ram = UI.Text("", 12, UI.Muted);
         private readonly Button restoreWiring;
         private readonly Button upload, download, capture, cancel, persist, datum, info, bench;
         private readonly ComboBox power = UI.Select(212, BoardProfile.Modes);
@@ -33,7 +34,7 @@ namespace Gongxun.Host
 
         public CalibrationPage(Func<string, bool> send, Func<bool> live, RaceProfile profile)
             : base(send, "参数与示教", "\uE9D2", 580,
-                "初值仅供演练。下发整表用于临时调试，断电保留请用“下发并保存”。认标记前须手动摆正三轴。")
+                "初值仅供演练。应用到 RAM 后可临时调试，冷启动使用主控存档。设置参考位置前须手动对齐三轴收车标记。")
         {
             this.profile = profile;
             this.live = live;
@@ -45,22 +46,33 @@ namespace Gongxun.Host
             group = UI.Select(162, profile.Groups);
             pose = UI.Select(152, Enumerable.Range(0, 13)
                 .Select(i => profile["pose[" + i + "].rotate"].Label.Split('·')[0].Trim()).ToArray());
-            upload = UI.Button("下发整表", Sync.Upload);
-            upload.ToolTip = "临时写入主控 RAM，不修改板上档案";
-            download = UI.Button("读回主控", Download);
+            upload = UI.Button("临时应用整表", Sync.Upload);
+            upload.ToolTip = "应用草稿整表，本次在主控 RAM 中生效";
+            download = UI.Button("从主控读回", Download);
             cancel = UI.Button("取消传输", Sync.Cancel);
-            info = UI.Button("查存档", () => Send("cfg info"));
-            Add(group, UI.Button("导入档案", Load), UI.Button("另存档案", Save),
-                upload, download, info, cancel, UI.Button("实测手册", Manual));
-            persist = UI.Button("下发并保存", Persist, true);
-            datum = UI.Button("三轴认标记", Datum);
-            datum.ToolTip = "已手动对齐三处收车标记后，将本次编码器位置设为档案对应坐标。不会自动转动";
-            Row(UI.Label("下次上电"), power, persist, datum, storage);
-            bench = UI.Button("下发示教范围", Sync.Teach);
-            bench.ToolTip = "使用本表手动限位和舵机范围，允许 13 个点尚未教完。仅写 RAM，暂时禁用比赛";
+            info = UI.Button("查询主控存档", () => Send("cfg info"));
+            var status = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
+            var draftStatus = new WrapPanel();
+            badge.Margin = new Thickness(0, 0, 18, 0);
+            draftStatus.Children.Add(badge);
+            draftStatus.Children.Add(ram);
+            status.Children.Add(draftStatus);
+            storage.TextWrapping = TextWrapping.Wrap;
+            status.Children.Add(storage);
+            View.Children.Insert(1, status);
+            Add(UI.Label("电脑文件"), UI.Button("从电脑载入", Load), UI.Button("保存到电脑", Save),
+                UI.Button("实测手册", Manual));
+            persist = UI.Button("保存到主控（断电保留）", Persist, true);
+            datum = UI.Button("将当前姿态设为参考位置", Datum);
+            datum.ToolTip = "手动对齐三处收车标记后，把当前位置对应到草稿中的收车坐标";
+            bench = UI.Button("临时应用示教参数", Sync.Teach);
+            bench.ToolTip = "在主控 RAM 中启用手动限位和舵机范围，可继续示教未完成的点。比赛暂时禁用";
+            Row(UI.Label("主控 RAM"), bench, upload, download, cancel);
+            Row(UI.Label("下次上电"), power, persist, info);
             restoreWiring = UI.Button("恢复实车插座", RestoreWiring);
             restoreWiring.ToolTip = "只改草稿。旧 U10 屏幕改为 U14，舵机插座设为 PB4 雷达、PB5 夹爪、PB6 料盘";
-            Row(UI.Label("上位机启动"), bench, restoreWiring);
+            measured.Margin = new Thickness(0, 0, 16, 0);
+            Row(UI.Label("标定分组"), group, measured, datum, restoreWiring);
             var axis = UI.Select(110, "5 回转", "6 升降", "7 伸缩");
             axes.Children.Add(UI.Button("读三轴每圈脉冲", Sync.ReadMotorSetup));
             axes.Children.Add(UI.Button("记录收车姿态", Sync.CaptureFolded));
@@ -86,10 +98,6 @@ namespace Gongxun.Host
             vision.Children.Add(samples);
             vision.ToolTip = "固定车身和 6 轴。先对中，再单独微调 5 轴、回到中心后微调 7 轴。每点只读观察 15 秒。";
             View.Children.Add(vision);
-            var options = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
-            measured.Margin = new Thickness(0, 0, 16, 0);
-            options.Children.Add(measured);
-            options.Children.Add(badge);
             capture = UI.Button("读取三轴填入该点", () => Sync.Capture(pose.SelectedIndex));
             teach.Children.Add(UI.Label("示教目标"));
             teach.Children.Add(pose);
@@ -102,8 +110,8 @@ namespace Gongxun.Host
             teach.Children.Add(HoldServoButton("雷达伸出并保持", 2, "scan_out_us"));
             teach.Children.Add(HoldServoButton("雷达收回并保持", 2, "scan_in_us"));
             teach.Children.Add(UI.Button("释放舵机", () => Send("pwm off")));
-            options.Children.Add(teach);
-            View.Children.Add(options);
+            teach.Margin = new Thickness(0, 0, 0, 8);
+            View.Children.Add(teach);
             Footer();
             Note.Margin = new Thickness(0, 0, 0, 10);
             View.Children.Add(form);
@@ -187,7 +195,7 @@ namespace Gongxun.Host
         private Button HoldServoButton(string title, int role, string usKey)
         {
             return UI.Button(title, delegate {
-                if (!profile.CanPulse(role)) { Report("请先下发示教范围或整表，让端口与安全脉宽一致。", true); return; }
+                if (!profile.CanPulse(role)) { Report("请先临时应用示教参数或整表，让端口与安全脉宽一致。", true); return; }
                 int port = profile["servo[" + role + "].port"].Value;
                 if (port <= 0) { Report(title + "：该舵机端口设为 0（固定式）。", true); return; }
                 Send("cfg hold " + port + " " + profile[usKey].Value);
@@ -203,14 +211,21 @@ namespace Gongxun.Host
 
         private void Badge()
         {
-            badge.Text = "已测 " + profile.Measured.Count(g => g != "容错与联调") + " / 13" +
-                (profile.Synced ? "   已同步    " : profile.BenchSynced ? "   手动示教    " : profile.Busy ? "   传输中    " : "   本地草稿    ");
+            badge.Text = "电脑草稿 · 已实测 " + profile.Measured.Count(g => g != "容错与联调") + " / " +
+                profile.Groups.Count(g => g != "容错与联调") + " 组";
+            string ramState = "未确认";
+            if (profile.Busy) ramState = "操作中";
+            else if (profile.BoardHash.HasValue) ramState = "整表 · " + (profile.Synced ? "与草稿一致" : "与草稿不同");
+            else if (profile.BenchHash.HasValue) ramState = "示教参数 · " + (profile.BenchSynced ? "与草稿一致" : "与草稿不同");
+            ram.Text = "主控 RAM · " + ramState;
+            ram.Foreground = profile.BenchSynced ? UI.Mint : UI.Muted;
             bool legacy = profile.WiringMismatch;
             restoreWiring.Visibility = legacy ? Visibility.Visible : Visibility.Collapsed;
             restoreWiring.IsEnabled = !profile.Busy;
-            storage.Text = legacy ? "接线不符，请恢复实车插座后复测" : Sync.Board.Summary(profile);
+            UI.DisabledReason(restoreWiring, "请先完成或取消当前参数操作。");
+            storage.Text = "主控存档 · " + Sync.Board.Summary(profile) +
+                (legacy ? "   ·   接线不符，请恢复实车插座后复测" : "");
             storage.Foreground = legacy || Sync.Board.Recovered ? UI.Red : UI.Muted;
-            badge.Foreground = profile.Synced ? UI.Mint : UI.Gold;
         }
 
         internal void EnableControls()
@@ -222,6 +237,13 @@ namespace Gongxun.Host
             power.IsEnabled = idle;
             vision.IsEnabled = idle && live();
             cancel.IsEnabled = !idle;
+            string reason = !idle ? "请先完成或取消当前参数操作。" : "请连接实车。";
+            foreach (var button in new[] { upload, download, info, persist, bench, datum })
+                UI.DisabledReason(button, button.IsEnabled ? null : reason);
+            foreach (var button in axes.Children.OfType<Button>().Concat(teach.Children.OfType<Button>())
+                         .Concat(vision.Children.OfType<Button>()))
+                UI.DisabledReason(button, button.IsEnabled ? null : reason);
+            UI.DisabledReason(cancel, "当前没有可取消的参数操作。");
             Badge();
         }
 
@@ -337,7 +359,7 @@ namespace Gongxun.Host
                 profile.Load(dialog.FileName);
                 Draw();
                 if (profile.WiringMismatch) { Report(RaceMessages.Text("wiring"), true); return; }
-                Report("已加载 " + Path.GetFileName(dialog.FileName) + "。请检查是否对应本车和本次原点。", false);
+                Report("已载入电脑草稿 " + Path.GetFileName(dialog.FileName) + "。请检查是否对应本车和本次原点。", false);
             }
             catch (Exception e) { Report(e.Message, true); }
         }
@@ -349,7 +371,7 @@ namespace Gongxun.Host
                 Filter = "工创搬运 v2 档案|*.gx2", FileName = "实车标定-" + DateTime.Now.ToString("yyyyMMdd-HHmm")
             };
             if (dialog.ShowDialog() != true) return;
-            try { profile.Save(dialog.FileName); Report("已保存到 " + dialog.FileName, false); }
+            try { profile.Save(dialog.FileName); Report("已保存到电脑 " + dialog.FileName, false); }
             catch (Exception e) { Report(e.Message, true); }
         }
 
@@ -374,7 +396,7 @@ namespace Gongxun.Host
                     if (int.TryParse(f.Get("lastaxis"), out id) && id > 0)
                         Report("上次认标记在 " + id + " 号轴中断，" + RaceMessages.Text(f.Get("lastdatum")), true);
                     else Report("当前 RAM 校验值 " + f.Get("hash") + "，板上存档校验值 " + f.Get("saved") +
-                        "。查存档保留电脑草稿，读回主控才替换。", false);
+                        "。如需用主控当前值替换电脑草稿，请选“从主控读回”。", false);
                 }
                 Badge();
             }

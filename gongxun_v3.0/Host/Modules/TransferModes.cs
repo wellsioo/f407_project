@@ -16,7 +16,7 @@ namespace Gongxun.Host
         private readonly TextBlock[] poseTitle={UI.Label("车槽取料"),UI.Label("加工放料")};
         private readonly TextBlock methodHelp=UI.Text("",13,UI.Gold);
         private Button remember,observe;
-        private bool watching, seenFrame;
+        private bool watching, seenFrame, applyingTask;
         private long windowSince=-1, longest, lastAt;
         private int windows;
         private uint lastFrame;
@@ -35,13 +35,13 @@ namespace Gongxun.Host
             method.Tag="transferMode";
             method.SelectedIndex=candidate.SelectedIndex=batch.SelectedIndex=0;
             observe=UI.Button("只看目标 15 s",Observe);
-            selectors.Children.Add(observe);
             remember=UI.Button("保存候选点",SaveCandidate);
-            foreach (var item in new UIElement[]{method,candidate,remember,batch,
-                UI.Button("按任务码带入本槽",LoadTask),UI.Button("下一槽",()=>{if (PcMode) return;slot.SelectedIndex=(slot.SelectedIndex+1)%3;LoadTask();})})
+            foreach (var item in new UIElement[]{method,candidate,batch,
+                UI.Button("按任务码带入本槽",()=>LoadTask(false)),UI.Button("下一槽",()=>LoadTask(true))})
                 methodBar.Children.Add(item);
             View.Children.Add(methodBar);
             methodHelp.TextWrapping=TextWrapping.Wrap;
+            methodHelp.Margin=new Thickness(0,4,0,4);
             View.Children.Add(methodHelp);
             method.SelectionChanged+=delegate { RefreshMode(); };
             candidate.SelectionChanged+=delegate { RefreshMode(); };
@@ -54,20 +54,26 @@ namespace Gongxun.Host
             if (!Active) method.SelectedIndex=index;
         }
 
-        private void LoadTask()
+        private void LoadTask(bool advance)
         {
             if (Active) return;
-            string text=TaskCode==null ? "" : TaskCode();
+            if (PcMode && advance) { Show("本机视觉固定使用车槽 2，不能自动换槽。",true); return; }
+            string text=(TaskCode==null ? null : TaskCode()) ?? "";
             if (!RaceReplay.Valid(text)) { Show("先到工作台核对四段任务码。",true); return; }
             int k=method.SelectedIndex;
             if ((k==4 && batch.SelectedIndex!=0) || (k==5 && batch.SelectedIndex!=1)) {
                 Show("暂存下层选第 1 批，同色码垛选第 2 批。",true); return;
             }
             string[] g=text.Split('+');
-            int b=2*batch.SelectedIndex, i=slot.SelectedIndex;
+            int b=2*batch.SelectedIndex, i=advance ? (slot.SelectedIndex+1)%3 : slot.SelectedIndex;
             char c=g[b][i];
-            color.SelectedIndex=c-'1';
-            ring.SelectedIndex=k==2 ? 0 : (k>=4 ? g[1][g[0].IndexOf(c)] : g[b+1][i])-'1';
+            int destination=k==2 ? 0 : (k>=4 ? g[1][g[0].IndexOf(c)] : g[b+1][i])-'1';
+            applyingTask=true;
+            try {
+                slot.SelectedIndex=i;
+                color.SelectedIndex=c-'1';
+                ring.SelectedIndex=destination;
+            } finally { applyingTask=false; }
             LoadPoses();
             Show(text+"    "+RacePage.TrialHint(text,6*b+3*(k==2?0:k==3?2:k>=4?3:1)+i+1)+"    只带入参数，未动作。");
         }
@@ -93,9 +99,9 @@ namespace Gongxun.Host
                 k==5 ? new[]{"空爪到下层","核对同色纠偏","转槽取料","返回纠偏点","下降松爪","复核收臂"} : OriginalSteps;
             for (int i=0;i<6;++i) stages[i].Content=(i+1)+" "+StepNames[i];
             methodHelp.Text=pick?"确认车槽空闲。第 3 步重看物料，目标移动或错色时禁止下探。请先测停留窗口，连续转动时只观察。":
-                k==1?"固定示教不看环、不验色，请人工确认物料与空环。":"先空爪看目标，再回车槽验色。对准后保持车、工位和物料不动，发生变化立即停止。";
+                k==1?"固定示教请人工确认车槽物料与目标空环。":"先确认源槽物料，再用空爪对准目标。对准后保持车、工位和物料不动，发生变化立即停止。";
             LoadPoses();
-            feedback.Text=vision.Text="";
+            ClearReadbacks();
             Show("只切换工序。先核对槽位、颜色、目标及行程。");
             if (Selection!=null) Selection();
         }
@@ -117,7 +123,7 @@ namespace Gongxun.Host
             observedPlace=k==2 ? "raw1" : (k==4?"store":k==5?"stack":"process")+(ring.SelectedIndex+1);
             watching=true; seenFrame=false;
             deadline=longest=0; windowSince=-1; windows=0;
-            vision.Text=feedback.Text="";
+            ClearReadbacks();
             Show("只读观察 "+observedPlace+"，不驱动底盘和机械臂。合格窗口按主控连续新帧估算。");
             Update();
         }

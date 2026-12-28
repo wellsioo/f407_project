@@ -163,7 +163,9 @@ namespace Gongxun.Host
                 source = Source.Drop;
                 Row.Approach = "分步 " + action;
                 Row.Target = "车槽 " + f.Word(3) + " · 工位 " + f.Word(4) + " · 色号 " + f.Word(5);
-                Row.Setup = Row.Target + " · " + f.Word(6) + " RPM · " + String.Join(" ",f.Words.Skip(7));
+                int pose = f.Words.Length == 15 ? 9 : 7;
+                Row.Setup = Row.Target + " · " + String.Join("/",f.Words.Skip(6).Take(pose-6)) +
+                    " RPM · " + String.Join(" ",f.Words.Skip(pose));
             } else if (Row.Section == "雷达" && f.Type == "pidiag" && f.Word(2) == "map" && int.TryParse(f.Word(3),out zone)) {
                 source = Source.PiTest;
                 token = action;
@@ -291,8 +293,26 @@ namespace Gongxun.Host
                 if (state == "done") Finish("done",null,now);
             } else return false;
             Row.Target = AxisText(f,"t");
-            Row.Estimate = AxisText(f,"p") + " · 已确认轴掩码 " + f.Get("mask");
+            Row.Estimate = AxisText(f,"p") + " · 已确认轴掩码 " + f.Get("mask") + DropSettleSummary(f);
             return true;
+        }
+
+        internal static string DropSettleSummary(Frame f)
+        {
+            var axes = new List<string>();
+            var recovered = new List<string>();
+            for (int axis=5;axis<=7;++axis) {
+                int count;
+                if (int.TryParse(f.Get("s"+axis),out count) && count>0)
+                    axes.Add(axis+" 轴 "+count+" 次");
+                if (int.TryParse(f.Get("r"+axis),out count) && count>0)
+                    recovered.Add(axis+" 轴 "+count+" 次");
+            }
+            int rotateError;
+            string accepted = int.TryParse(f.Get("e5"),out rotateError) && rotateError!=0 ?
+                " 5 轴停稳后按容差继续，最大偏差 "+rotateError+" 脉冲。" : "";
+            return (axes.Count==0 ? "" : " 停稳复读后继续："+String.Join("、",axes)+"。")+
+                (recovered.Count==0 ? "" : " 低速补位后继续："+String.Join("、",recovered)+"。")+accepted;
         }
 
         private static string AxisText(Frame f, string prefix)

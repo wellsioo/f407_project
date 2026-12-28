@@ -95,7 +95,10 @@ namespace Gongxun.Host
             bool online = live();
             all.IsEnabled = zone.IsEnabled = place.IsEnabled = slot.IsEnabled = online && !Active;
             cancel.IsEnabled = online && Active;
-            foreach (var button in buttons) button.IsEnabled = all.IsEnabled;
+            string reason=online?"已有自检任务，请等待或取消。":"先连接实车串口。";
+            UI.DisabledReason(all,reason);
+            UI.DisabledReason(cancel,online?"没有进行中的自检。":reason);
+            foreach (var button in buttons) { button.IsEnabled = all.IsEnabled; UI.DisabledReason(button,reason); }
             prompt.Text = !online ? "请打开实车 DAP 串口。离线演示不产生自检结果。" :
                 String.IsNullOrEmpty(checks.Message) ? "旧 Q/R 协议专用。备份程序请用“树莓派 FP”。" : checks.Message;
             Render(clock());

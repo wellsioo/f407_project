@@ -16,7 +16,7 @@ namespace Gongxun.Host
         private readonly TextBlock info=UI.Text("",13,UI.Accent), message=UI.Text("",13,UI.Gold), age=UI.Text("",13,UI.Muted);
         private readonly TextBlock raw=UI.Text("",12,UI.Muted);
         private readonly StackPanel preview=new StackPanel();
-        private readonly Image image=new Image {Height=270,HorizontalAlignment=HorizontalAlignment.Left};
+        private readonly Image image=new Image {MaxHeight=220,HorizontalAlignment=HorizontalAlignment.Left};
         private readonly CheckBox live=new CheckBox {Content="显示实时画面",VerticalAlignment=VerticalAlignment.Center};
         private readonly ComboBox camera=UI.Select(110,"夹爪相机","前摄");
         private readonly Func<string> locked;
@@ -41,12 +41,17 @@ namespace Gongxun.Host
             Children.Add(info);
             raw.TextWrapping=TextWrapping.Wrap;
             Children.Add(new Expander {Header="原始状态与错误详情",Content=raw,Margin=new Thickness(0,6,0,4)});
-            var bar=UI.Row(camera,live,age);
+            var bar=new WrapPanel();
             bar.Margin=new Thickness(0,8,0,8);
+            bar.Children.Add(camera);
+            bar.Children.Add(live);
             preview.Children.Add(bar);
+            age.TextWrapping=TextWrapping.Wrap;
+            preview.Children.Add(age);
             preview.Children.Add(image);
             camera.SelectionChanged+=delegate {InvalidateFrame();};
             live.Unchecked+=delegate {InvalidateFrame();};
+            preview.IsVisibleChanged+=delegate {if (!preview.IsVisible) InvalidateFrame();};
             InvalidateFrame();
         }
 

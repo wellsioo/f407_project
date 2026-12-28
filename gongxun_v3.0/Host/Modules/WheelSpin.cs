@@ -35,6 +35,7 @@ namespace Gongxun.Host
         private Button SpinButton(string label, bool forward, Func<bool> live, RaceProfile profile)
         {
             var b = UI.Button(label,delegate {},true);
+            b.ToolTip = "架空固定后勾选允许单轮测试，按住转动，松开停止。";
             b.Focusable = false;
             b.PreviewMouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e) {
                 e.Handled = true;

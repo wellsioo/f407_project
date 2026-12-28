@@ -72,6 +72,10 @@ namespace Gongxun.Host
             p.Load(Directory.GetFiles(Path.Combine(root,"Calibration","process2-20261227"),"*.gx2").Single());
             Check(p["pose[5].rotate"].Value==4903 && p["reach_y100"].Value==-4685,"calibration pack");
             p["road_mode"].Value=1;
+            int previousMax=p["axis[0].max"].Value;
+            p["axis[0].max"].Value=64000;
+            Check(RoadRun.AxisWaitMs(p,5,5)>=128000,"long stroke at low speed");
+            p["axis[0].max"].Value=previousMax;
             Check(p.EditDisplay(p["boot_md"],"90.125") && p["boot_md"].Value==90125,"single-turn units");
             p["boot_md"].Value=0;
             var requests=new List<string>();
@@ -111,7 +115,8 @@ namespace Gongxun.Host
             run.Execute(lines.ToArray()).GetAwaiter().GetResult();
             Check(views==6 && colors==6 && requests.Count(s=>s=="cfg hold 2 1980")==24,"two rounds");
             Check(requests.Contains("turn cw 3 20") && requests.Contains("move f 12 20 lock"),"vision sequence");
-            Check(!requests.Any(s=>s.StartsWith("cfg hold 1 ") || s.StartsWith("race ")),"no radar");
+            Check(!requests.Any(s=>s.StartsWith("cfg hold 1 ") || s.StartsWith("race ") ||
+                s.StartsWith("drop ") || s.StartsWith("fp ")),"no radar or legacy transfer");
             Console.WriteLine("PASS road WPF: five pages, COM cancellation, calibration, two batches, 24 transfers, 4 alignments");
         }
     }

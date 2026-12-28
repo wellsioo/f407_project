@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -241,6 +242,32 @@ namespace Gongxun.Host
             fold.IsEnabled = idle && held==null && profile!=null && live();
             target.IsEnabled = idle;
             moveTarget.IsEnabled = canMove && referenced;
+            string busyReason = Transferring ? "请等待当前参数操作结束。" :
+                pending != null ? "请等待当前机械臂操作完成或超时。" : null;
+            string liveReason = live() ? null : "请连接实车。";
+            string readyReason = busyReason ?? liveReason ??
+                (!ready ? "请先读取本轴状态并确认驱动器就绪。" : null);
+            string referenceReason = referenced ? null : "请先设置本轴参考点。";
+            string moveReason = readyReason ?? (unlock.IsChecked != true ? "请核对行程并勾选允许本轴运动。" : null);
+            UI.DisabledReason(read, busyReason);
+            UI.DisabledReason(zero, readyReason);
+            UI.DisabledReason(clear, busyReason ?? liveReason ?? referenceReason);
+            UI.DisabledReason(a, readyReason ?? referenceReason);
+            UI.DisabledReason(b, readyReason ?? referenceReason);
+            UI.DisabledReason(minus, moveReason);
+            UI.DisabledReason(plus, moveReason);
+            UI.DisabledReason(runMinus, moveReason);
+            UI.DisabledReason(runPlus, moveReason);
+            UI.DisabledReason(goZero, moveReason ?? referenceReason);
+            UI.DisabledReason(goA, moveReason ?? referenceReason ?? "请先记录本轴 A 点。");
+            UI.DisabledReason(goB, moveReason ?? referenceReason ?? "请先记录本轴 B 点。");
+            UI.DisabledReason(moveTarget, moveReason ?? referenceReason);
+            UI.DisabledReason(fold, busyReason ?? liveReason ??
+                (held != null ? "请松开连续运动按钮。" : "请先载入标定参数。"));
+            foreach (var button in steps.Children.OfType<Button>().Concat(speeds.Children.OfType<Button>()))
+                UI.DisabledReason(button, busyReason);
+            foreach (var button in teaching.Children.OfType<Button>())
+                UI.DisabledReason(button, readyReason ?? referenceReason ?? "请停止连续运动并确认已停稳。");
             PaintMotionDetails();
         }
 
@@ -263,8 +290,9 @@ namespace Gongxun.Host
             if (!Moving && !shownTarget.HasValue && ParsePosition(target.Text.Trim(),out goal)) shownTarget=goal;
             string bounds=AxisBounds();
             motionDetails.Text="当前位置 "+Pulses(currentPosition)+"   ·   目标 "+Pulses(shownTarget)+" 脉冲   ·   "+
-                (bounds==null ? "限位未同步，请下发示教范围。无表仅能 ≤32 脉冲找零" : "已同步软限位 "+bounds+" 脉冲")+
+                (bounds==null ? "限位未同步，请临时应用示教参数。无表仅能 ≤32 脉冲找零" : "已同步软限位 "+bounds+" 脉冲")+
                 "。低位回转和伸缩只允许 ≤32 脉冲点动，主控限速 5 RPM。"+
+                (Id=="5" ? "回转点动 ≤32 脉冲时，最高 10 RPM。" : "")+
                 (Id=="6" ? "粗加工示教仅限车外伸臂，1–128 脉冲，固定 5 RPM。每步重新核对净空。" : "");
         }
 
@@ -274,7 +302,7 @@ namespace Gongxun.Host
             if (!ParsePosition(input,out goal)) return "目标应填相对参考点的整数脉冲。";
             if (!referenced) return "请先设置本轴参考点。";
             string bounds=AxisBounds();
-            if (bounds==null) return "请先下发示教范围，再移动到目标脉冲。";
+            if (bounds==null) return "请先临时应用示教参数，再移动到目标脉冲。";
             string key="axis["+axis.SelectedIndex+"]";
             if (goal<profile[key+".min"].Value || goal>profile[key+".max"].Value)
                 return "目标 "+goal+" 超出本轴软限位 "+bounds+" 脉冲。";
@@ -308,7 +336,7 @@ namespace Gongxun.Host
         {
             if (!live() || pending!=null || Transferring || held!=null) return "请连接实车并等机械臂空闲。";
             if (profile==null || !profile.BenchSynced)
-                return "请先在参数与示教页下发示教范围或整表。";
+                return "请先在参数与示教页临时应用示教参数或整表。";
             if (command.Words.Length!=3 || command.Word(1)!=profile.Hash.ToString(CultureInfo.InvariantCulture) ||
                 !InRange(command.Word(2),30,5)) return "请核对档案和限速，收车速度范围为 5–30 RPM。";
             return null;
@@ -479,7 +507,7 @@ namespace Gongxun.Host
                 return;
             }
             long maxTime = pending=="target" ? 63000 :
-                pending=="run" ? 60000 : pending=="fold" ? 40000 : 13000;
+                pending=="run" ? 60000 : pending=="fold" ? 190000 : 13000;
             if (now-feedback>=1000 || now-started>=maxTime) {
                 Fail("等待反馈超时。请检查机构是否停稳，再读取状态。");
                 return;
@@ -495,7 +523,7 @@ namespace Gongxun.Host
             switch(code) {
                 case "args": return "检查动作参数、脉冲数和转速";
                 case "speed": return "预计单轴行程用时超限，请核对行程并选择合适的限速";
-                case "profile": return "请下发示教范围或整表。无表时仅能用 ≤32 脉冲点动找零，限 5 RPM";
+                case "profile": return "请临时应用示教参数或整表。无表时仅能用 ≤32 脉冲点动找零，限 5 RPM";
                 case "busy": case "moving": return "总线忙或电机未停稳";
                 case "offline": case "uart": case "tx": case "protocol": case "ack": return "检查电机地址、供电和串口回包";
                 case "config": case "mode": return "核对驱动板 FWType 和已下发的 X/Emm 模式、闭环、16 细分和倍率";
@@ -503,6 +531,7 @@ namespace Gongxun.Host
                 case "fault": case "stalled": return "检查使能、保护状态和卡阻";
                 case "brake": return "已到软限位停车缓冲区，请停稳后读回，必要时小步反向点动";
                 case "range": case "limit": return "检查限位和本次行程";
+                case "overshoot": return "越过目标，已请求停止。停稳后读取状态，参考点有效时可回收车姿态";
                 case "collision": case "arm_collision": return RaceMessages.Text("arm_collision");
                 case "low_lift": return "请先将 6 号轴抬至安全高度，或使用 5/7 号轴的小步点动（至多 32 脉冲，限 5 RPM）";
                 case "reference": return "请读取并设置参与防撞判断的轴参考点，再重试";

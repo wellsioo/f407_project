@@ -15,21 +15,27 @@ namespace Gongxun.Host
         private readonly TextBox tape = UI.Entry("", 75);
         private readonly TextBlock fitInfo = UI.Text("", 12, UI.Muted);
         private readonly TextBlock fitStatus = UI.Text("", 12, UI.Gold);
-        private Button record, undo, applyFit, push;
+        private Button record, undo, applyFit, push, reuseFitTape;
         private bool uploading;
         private string pendingScale;
+        private string distanceFitIssue;
 
         private void BuildCalibration()
         {
             var row = new WrapPanel { Margin = new Thickness(0, 0, 0, 3) };
-            tape.ToolTip = "用车体同一基准点测量沿目标方向的实际移动距离，回车记一趟";
+            tape.ToolTip = "用车体同一基准点测量沿目标方向的实际移动距离，回车记录标定距离。";
             tape.KeyDown += delegate(object sender, KeyEventArgs e) {
                 if (e.Key == Key.Enter) { e.Handled = true; Record(); }
             };
-            record = UI.Button("记一趟", Record, true);
+            record = UI.Button("记录标定距离", Record, true);
+            reuseFitTape = UI.Button("复用卷尺行程", delegate {
+                if (distanceSample==null || !ReferenceEquals(fit.Pending,distanceSample) || !record.IsEnabled) return;
+                UpdateFit(CopyDistanceTape(tape,6500) ?? "已填入本次定距的卷尺行程。核对后可记录标定距离。");
+            });
             undo = UI.Button("改上一趟", delegate {
                 if (fit.Count == 0 || fit.Pending != null) return;
                 fit.Undo();
+                recordedTape=null;
                 tape.Text = fit.Pending.Tape.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 UpdateFit(null);
                 tape.Focus();
@@ -43,15 +49,15 @@ namespace Gongxun.Host
                 UploadForTest(teaching);
             });
             applyFit.ToolTip = "更新草稿，按当前示教或整表模式下发到 RAM。保留原 Flash 存档，不自动试跑";
-            push = UI.Button("下发整表到 RAM", ()=>UploadForTest(false));
+            push = UI.Button("临时应用整表", ()=>UploadForTest(false));
             var skip = UI.Button("跳过本趟", delegate {
                 if (held != null || profile.Busy || fit.Pending == null) return;
                 fit.Skip();
                 tape.Clear();
                 UpdateFit("已跳过未记录的一趟，已录入的测量保留。");
             });
-            var clear = UI.Button("清空", () => { fit.Clear(); tape.Clear(); UpdateFit(null); });
-            foreach (var item in new UIElement[] { UI.Label("卷尺实测 mm"), tape, record, undo, skip, clear, applyFit, push })
+            var clear = UI.Button("清空", () => { fit.Clear(); recordedTape=null; tape.Clear(); UpdateFit(null); });
+            foreach (var item in new UIElement[] { UI.Label("卷尺实测 mm"), tape, record, reuseFitTape, undo, skip, clear, applyFit, push })
                 row.Children.Add(item);
             fitInfo.TextWrapping = fitStatus.TextWrapping = TextWrapping.Wrap;
             var panel = new StackPanel();
@@ -105,23 +111,35 @@ namespace Gongxun.Host
             var sample = fit.Pending;
             bool idle = held == null && !profile.Busy && !Experimental;
             record.IsEnabled = tape.IsEnabled = idle && sample != null && fit.Current;
+            reuseFitTape.Visibility=record.IsEnabled && HasDistanceTape(distanceCompletion) && ReferenceEquals(sample,distanceSample) ?
+                Visibility.Visible : Visibility.Collapsed;
             undo.IsEnabled = applyFit.IsEnabled = idle && sample == null && fit.Count > 0 && fit.Current;
             push.IsEnabled = idle && hasSerial();
+            string reason=Experimental?"请切回编码器定位进行距离标定。":!idle?"请先停稳并等待本次操作结束。":
+                !fit.Current?"先同步参数，再跑一趟定距。":null;
+            UI.DisabledReason(record,reason ?? "定距自动停车后，填写本趟卷尺实测距离。");
+            UI.DisabledReason(undo,reason ?? (sample!=null?"先处理本趟读数。":"还没有已记录的标定距离。"));
+            UI.DisabledReason(applyFit,reason ?? "先记录定距结果，处理当前未记录的读数。");
+            UI.DisabledReason(push,reason ?? "请连接实车串口。");
             fitStatus.Text = Experimental ? "纯 IMU 和航向卡尔曼数据用于定位对比。切回编码器定位后可标定轮径和补偿。" : note ?? (sample != null ?
                 "向" + sample.Direction + "  " + sample.Goal + " mm    编码器 " + sample.Encoder + " mm    横偏 " +
                 sample.Cross + " mm    " + (sample.Peak < 0 ? "无连续航向" : "最大偏角 " +
                 (sample.Peak/1000m).ToString("0.00") + "°") + "    填入卷尺读数后按回车。" :
                 profile.Synced ? "整表已同步。按住定距按钮至自动停车，松手中断不计入。" :
                 profile.BenchSynced ? "示教参数已同步，采纳结果时仍按示教模式下发。" :
-                "如需标定，请先下发示教范围或整表，或读回主控。");
+                "如需标定，请先临时应用示教参数或整表，或读回主控。");
             fitInfo.Text = fit.Summary;
         }
 
         private void Record()
         {
             if (!record.IsEnabled || held != null) return;
+            bool sameRun=HasDistanceTape(distanceCompletion) && ReferenceEquals(distanceSample,fit.Pending);
             string issue = fit.Record(tape.Text);
-            if (issue == null) tape.Clear();
+            if (issue == null) {
+                if (sameRun) recordedTape=tape.Text;
+                tape.Clear();
+            }
             UpdateFit(issue);
             fitInfo.BringIntoView();
         }
@@ -141,7 +159,7 @@ namespace Gongxun.Host
             profile.Edit(profile[key], number);
             fit.Clear();
             tape.Clear();
-            UpdateFit("已把本次调试值同步到电脑草稿，需下发整表后才用于比赛。");
+            UpdateFit("已把本次调试值同步到电脑草稿，需应用整表后才用于比赛。");
         }
     }
 }
