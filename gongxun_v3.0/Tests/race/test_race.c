@@ -80,6 +80,7 @@ static void exercise(unsigned zone, unsigned scene, unsigned trial)
         if (o) {
             const Action *a = &o->action;
             uint32_t ticket = o->ticket;
+            assert(a->type != CHECK_SLOT); /* 场地取料和落点复核保留，车槽取料不发验色请求。 */
             assert(++commands < 5000U);
             assert(Race_Next(&r, tick)->ticket == ticket);
             RaceStatus_Format(line, &r, "dry");

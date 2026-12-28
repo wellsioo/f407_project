@@ -132,7 +132,8 @@ static void build_transfer(Recipe *r, const RaceConfig *c, const Transfer *t, bo
     }
 
     approach(r, src, false);
-    if (!blind) append(r, Recipe_Observation(t, LOOK_SOURCE));
+    /* 车槽由任务库存指定。场地上的取料仍以视觉确认目标。 */
+    if (!blind && !from_car) append(r, Recipe_Observation(t, LOOK_SOURCE));
     vertical_pick(r, c, src, t->source);
 
     approach(r, dst, from_car && !blind);

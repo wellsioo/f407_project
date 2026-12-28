@@ -1,4 +1,5 @@
 #include "arm.h"
+#include "race_config.h"
 #include "robot_config.h"
 #include <string.h>
 
@@ -9,6 +10,21 @@
 static uint32_t distance(int32_t a, int32_t b)
 {
     return a >= b ? (uint32_t)a - (uint32_t)b : (uint32_t)b - (uint32_t)a;
+}
+
+void Arm_ExpectStoppedReference(ArmTeaching *t, int32_t current, int32_t endpoint)
+{
+    t->settle = t->settle_bounded = true;
+    t->settle_lo = current < endpoint ? current : endpoint;
+    t->settle_hi = current > endpoint ? current : endpoint;
+}
+
+static bool unexpected_position(const ArmTeaching *t, int32_t pos)
+{
+    if (!t->settle) return distance(pos, t->last) > DRIFT_COUNTS;
+    if (!t->settle_bounded) return false;
+    return (pos < t->settle_lo && distance(pos, t->settle_lo) > DRIFT_COUNTS) ||
+           (pos > t->settle_hi && distance(pos, t->settle_hi) > DRIFT_COUNTS);
 }
 
 /* Round symmetrically without overflowing near a signed multi-turn boundary. */
@@ -23,11 +39,24 @@ bool Arm_IsMotion(const ArmRequest *r)
     return r->action == ARM_TARGET || r->action == ARM_GOTO || r->action == ARM_JOG || r->action == ARM_RUN;
 }
 
+static bool road_request(const ArmRequest *r)
+{
+    return r->manual && r->manual->road_mode;
+}
+
 bool Arm_Valid(const ArmRequest *r)
 {
     if (!r || (unsigned)r->action > ARM_TARGET) return false;
+    unsigned max_rpm = ARM_MAX_RPM;
+    if (road_request(r) && Arm_IsMotion(r)) {
+        if (r->id < 5U || r->id > 7U || !r->expected_ppr) return false;
+        max_rpm = (unsigned)r->manual->axis[r->id-5U].rpm;
+        if (r->rpm > max_rpm) return false;
+    }
     if (r->station_jog && (r->id!=6 || r->action!=ARM_JOG || !r->manual ||
         !r->expected_ppr || r->rpm!=ARM_MIN_RPM || r->pulses < -128 || r->pulses > 128)) return false;
+    if ((r->fold_target && (r->action != ARM_TARGET || r->rpm > max_rpm)) ||
+        (r->preview && !r->fold_target)) return false;
     if (Arm_IsMotion(r) && (r->action == ARM_TARGET || r->expected_ppr)) {
         if ((r->expected_ppr != 3200U && r->expected_ppr != 6400U) ||
             r->lower < -100000 || r->upper > 100000 || r->lower >= r->upper)
@@ -37,7 +66,7 @@ bool Arm_Valid(const ArmRequest *r)
             return r->rpm >= ARM_MIN_RPM && r->rpm <= 300U &&
                    r->target >= r->lower && r->target <= r->upper;
     }
-    if (Arm_IsMotion(r) && (r->rpm < ARM_MIN_RPM || r->rpm > ARM_MAX_RPM)) return false;
+    if (Arm_IsMotion(r) && (r->rpm < ARM_MIN_RPM || r->rpm > max_rpm)) return false;
     if (r->action == ARM_RUN) return r->pulses == 1 || r->pulses == -1;
     if (r->action == ARM_JOG)
         return r->pulses != 0 && r->pulses >= -ARM_JOG_MAX_PULSES &&
@@ -51,7 +80,8 @@ const char *Arm_ErrorName(ArmError error)
     static const char *const name[] = {
         "ok","args","busy","offline","protocol","config","mode","response",
         "fault","limit","moving","range","speed","unreferenced","unmarked",
-        "changed","timeout","lease","reversed","stalled","tx","uart","canceled","ack","brake","collision","low_lift","overload"
+        "changed","timeout","lease","reversed","stalled","tx","uart","canceled","ack","brake","collision","low_lift",
+        "overload","overshoot"
     };
     return (unsigned)error < sizeof(name)/sizeof(name[0]) ? name[error] : "unknown";
 }
@@ -163,15 +193,16 @@ ArmError Arm_Prepare(const ArmRequest *r, const ArmSample *s,
         return ARM_OK;
     }
     if (t->valid && (s->options != t->options || s->microsteps != ARM_MICROSTEPS ||
-                     (!t->settle && distance(s->position, t->last) > DRIFT_COUNTS))) {
+                     unexpected_position(t, s->position))) {
         memset(t, 0, sizeof(*t));
         if (r->action != ARM_ZERO && r->action != ARM_READ) return ARM_CHANGED;
     }
     status = Arm_Health(s);
-    if (status != ARM_OK) t->valid = 0;
+    if (status != ARM_OK && status != ARM_LIMIT) t->valid = 0;
     if (t->valid && t->settle && s->rpm == 0) {
         t->last = s->position;
         t->settle = false;
+        t->settle_bounded = false;
     }
     if (r->action == ARM_READ) return ARM_OK;
     if (status != ARM_OK) return status;
@@ -223,7 +254,8 @@ ArmError Arm_Prepare(const ArmRequest *r, const ArmSample *s,
         int32_t half = (int32_t)(s->ppr / 2U);
         m->pulses = r->pulses;
         target = (int64_t)s->position + (num + (num < 0 ? -half : half)) / (int32_t)s->ppr;
-        if (target < INT32_MIN || target > INT32_MAX || !in_window(t, (int32_t)target))
+        if (target < INT32_MIN || target > INT32_MAX ||
+            (!road_request(r) && !in_window(t, (int32_t)target)))
             return ARM_RANGE;
         m->target = (int32_t)target;
     }
@@ -231,10 +263,11 @@ ArmError Arm_Prepare(const ArmRequest *r, const ArmSample *s,
         from_zero(m->origin, m->pulses, s->ppr) < m->lower ||
         from_zero(m->origin, m->pulses, s->ppr) > m->upper)) return ARM_LIMIT;
     count = distance(m->pulses, 0);
-    if (r->action != ARM_TARGET && count > ARM_MAX_RETURN_TURNS * s->ppr) return ARM_RANGE;
+    if (!road_request(r) && r->action != ARM_TARGET && count > ARM_MAX_RETURN_TURNS * s->ppr) return ARM_RANGE;
     duration = (uint32_t)((uint64_t)count * 60000U / (s->ppr * r->rpm));
-    /* 手动绝对目标允许长行程，沿用逐帧反馈、急停和 300 ms 续租。 */
-    if (duration > (r->manual && r->action == ARM_TARGET ? ARM_MAX_RUN_MS : ARM_MAX_TRAVEL_MS))
+    /* 路段模式按实际行程计算到位时间，仍逐帧检查进展与续租。 */
+    if (!road_request(r) && duration > ((r->manual || r->fold_target) && r->action == ARM_TARGET ?
+                    ARM_MAX_RUN_MS : ARM_MAX_TRAVEL_MS))
         return ARM_SPEED;
     m->commanded = (int32_t)from_zero(m->origin, m->pulses, s->ppr);
     if (!(s->options & 2U)) {
@@ -264,15 +297,17 @@ ArmError Arm_Observe(ArmMove *m, const ArmSample *s, uint32_t elapsed, bool *don
     uint32_t error = distance(s->position, goal);
     uint32_t travel = distance(goal, m->origin);
     uint32_t window = travel / 2U;
+    bool passed = m->pulses > 0 ? s->position > goal : s->position < goal;
     *done = false;
     if (status != ARM_OK) return status;
-    if (elapsed >= m->timeout_ms) return ARM_TIMEOUT;
     if (m->bounded && (s->position < m->lower || s->position > m->upper))
         return ARM_LIMIT;
     if (window > SETTLED_COUNTS) window = SETTLED_COUNTS;
     if (error > travel + SETTLED_COUNTS) return ARM_REVERSED;
-    if ((m->pulses > 0 ? s->position > goal : s->position < goal) &&
-        error > DRIFT_COUNTS) return ARM_RANGE;
+    if (!m->bounded && passed && error > DRIFT_COUNTS) return ARM_OVERSHOOT;
+    /* 有软限位的定位允许驱动器回到目标，但仍要在规定时间内确认到位。 */
+    if (elapsed >= m->timeout_ms)
+        return passed && error > window ? ARM_OVERSHOOT : ARM_TIMEOUT;
     if (error + 8U < m->best) {
         m->best = error;
         m->last_progress_ms = elapsed;
@@ -287,7 +322,7 @@ ArmError Arm_Observe(ArmMove *m, const ArmSample *s, uint32_t elapsed, bool *don
         bool settling = m->rotate && m->bounded && error<=2U*SETTLED_COUNTS &&
                         m->best< travel && (s->rpm || m->best<=SETTLED_COUNTS);
         if (!settling && elapsed - m->last_progress_ms >= 800U)
-            return ARM_STALLED;
+            return passed && error > window ? ARM_OVERSHOOT : ARM_STALLED;
     }
     return ARM_OK;
 }

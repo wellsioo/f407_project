@@ -75,14 +75,14 @@ static ArmError check(const MotorOutcome *out, const ArmRequest *req, ArmAxis ax
         return ARM_CONFIG;
     if (!(arm->valid & 1U)) return ARM_UNREFERENCED;
     if (!RaceConfig_InRange(fold.cfg, axis, arm->relative)) return ARM_RANGE;
-    if (req->action == ARM_TARGET && !(sample->flags & 2U)) return ARM_MOVING;
+    if (!req->preview && !(sample->flags & 2U)) return ARM_MOVING;
     return ARM_OK;
 }
 
 void ArmFold_Poll(uint32_t now)
 {
     ArmAxis axis;
-    ArmRequest req = {.action = ARM_READ};
+    ArmRequest req = {.action = ARM_TARGET, .fold_target = true};
     MotorOutcome out;
     ArmError error;
     const RaceConfig *cfg = fold.cfg;
@@ -90,7 +90,8 @@ void ArmFold_Poll(uint32_t now)
     if (now - fold.kept >= MANUAL_LEASE_MS) { end("fault", "lease"); return; }
 
     axis = order[fold.step];
-    req.action = fold.moving ? ARM_TARGET : ARM_READ;
+    if (cfg->road_mode) req.manual = cfg;
+    req.preview = !fold.moving;
     req.id = (uint8_t)motor_id();
     req.rpm = fold.rpm;
     req.expected_ppr = (uint32_t)cfg->axis[axis].ppr;

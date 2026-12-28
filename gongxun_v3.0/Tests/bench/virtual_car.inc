@@ -31,8 +31,11 @@ static uint32_t turntable_wait_ms;
 static unsigned raw_windows;
 static unsigned fold_moves[ARM_AXES + 1U], fold_move_count;
 static bool watch_fold_order;
+static int rotate_stop_offset;
+static bool process_recovery_speed;
 static bool watch_chassis_only;
 static bool watch_process_only, process_vision_offset, wrong_recheck;
+static unsigned rotate_residual_reads;
 
 static unsigned virtual_x;
 static void virtual_motor(void)
@@ -118,9 +121,11 @@ static void virtual_motor(void)
             reply[2] = speed < 0;
             reply[4] = (uint8_t)abs(speed);
         } else {
-            reply[2] = arm_rpm[id] < 0;
-            reply[3] = (uint8_t)(abs(arm_rpm[id]) >> 8);
-            reply[4] = (uint8_t)abs(arm_rpm[id]);
+            int rpm = arm_rpm[id];
+            if (id==5 && rotate_residual_reads) { --rotate_residual_reads; rpm = 1; }
+            reply[2] = rpm < 0;
+            reply[3] = (uint8_t)(abs(rpm) >> 8);
+            reply[4] = (uint8_t)abs(rpm);
         }
         break;
     case 0x36:
@@ -144,13 +149,27 @@ static void virtual_motor(void)
         for (i=at;i<at+4;i++) pos=pos*256+bytes[i];
         assert(!arm_rpm[id] && pos > 0);
         last_arm_speed = x ? (bytes[7]*256+bytes[8])/10 : bytes[3]*256+bytes[4];
+        if (watch_process_only) {
+            const unsigned requested[] = {90,10,25};
+            if (id==5 && process_recovery_speed && last_arm_speed==ARM_MIN_RPM) {
+                process_recovery_speed=false;
+                rotate_stop_offset=-266; /* 补位后仍差约 13 脉冲。 */
+            }
+            else assert(last_arm_speed == requested[id-5]);
+        }
         if (watch_fold_order) {
             assert(fold_move_count < sizeof(fold_moves)/sizeof(fold_moves[0]));
             fold_moves[fold_move_count++] = id;
         }
         arm_target[id] = encoder[id] + (bytes[2] ? -pos : pos) * 65536.0 / (x ? 3600 : 3200);
         if (full_timing) arm_rpm[id] = (bytes[2] ? -1 : 1) * (int)last_arm_speed;
-        else encoder[id] = arm_target[id];
+        else {
+            encoder[id] = arm_target[id];
+            if (id == 5 && rotate_stop_offset) {
+                encoder[id] += bytes[2] ? -rotate_stop_offset : rotate_stop_offset;
+                rotate_stop_offset = 0;
+            }
+        }
         ++motor_moves;
         n = 4;
         reply[2] = 2;
@@ -248,8 +267,7 @@ static void virtual_pi(void)
             int dx=0;
             if (wrong_recheck && !strcmp(kind,"slot")) color=2;
             if (watch_process_only) {
-                assert((!strcmp(where,"process") && slot==2) ||
-                       (!strcmp(where,"tray") && slot==1 && !strcmp(kind,"slot") && color==1));
+                assert(!strcmp(where,"process") && slot==2);
                 if (process_vision_offset && !strcmp(kind,"aim")) {
                     dx=8;
                     process_vision_offset=false;
@@ -1117,6 +1135,8 @@ static void check_fold(uint32_t original_hash)
     assert(strstr((char *)bytes, "FOLD state=fault id=5 reason=unreferenced"));
     refs[ARM_ROTATE].valid = 1;
     refs[ARM_ROTATE].options = 6;
+    /* 轴 5 从 2000 脉冲开始，10 RPM 预计约 12 秒，超过原 9 秒的比赛行程预算。 */
+    encoder[5] = refs[ARM_ROTATE].last = 40960;
     assert(MotorBus_References(refs));
     command("cfg hold 2 1800\n", "state=hold");
     command(start, "state=checking");
@@ -1133,7 +1153,59 @@ static void check_fold(uint32_t original_hash)
     assert(TIM3->CCR2 == 1800 && Servo_Busy());
     command("pwm off\n", "");
 
+    /* 回转越过目标但反馈健康，停车后应能用原参考点再次收车。 */
+    for (i = 0; i < ARM_AXES; ++i) refs[i].last = (int32_t)round(encoder[5+i]);
+    encoder[5] = refs[ARM_ROTATE].last = 40960;
+    assert(MotorBus_References(refs));
+    fold_move_count = 0;
+    stopped_axes = 0;
+    rotate_stop_offset = 600;
+    command(start, "state=checking");
+    for (i = 0; i < 3000 && ArmFold_Busy(); ++i) {
+        if (!(i % 80)) inject(PORT_DEBUG, "keep\n", 5);
+        vehicle_tick();
+    }
+    assert(!ArmFold_Busy() && !rotate_stop_offset && fold_move_count == 1);
+    assert(strstr((char *)bytes, "FOLD state=fault id=5 reason=overshoot"));
+    for (i = 0; i < 1000 && !MotorBus_Idle(); ++i) vehicle_tick();
+    assert(MotorBus_Idle() && (stopped_axes & (1U << 5)));
+    fold_move_count = 0;
+    command(start, "state=checking");
+    for (i = 0; i < 3000 && ArmFold_Busy(); ++i) {
+        if (!(i % 80)) inject(PORT_DEBUG, "keep\n", 5);
+        vehicle_tick();
+    }
+    assert(!ArmFold_Busy() && strstr((char *)bytes, "FOLD state=done"));
+    assert(fold_move_count == 1 && fold_moves[0] == 5);
+
+    /* 7 轴已确认定位、运动中人工停止。停稳回读后沿用上电参考点。 */
+    for (i = 0; i < ARM_AXES; ++i) refs[i].last = (int32_t)round(encoder[5+i]);
+    encoder[7] = refs[ARM_REACH].last = 20480;
+    assert(MotorBus_References(refs));
+    fold_move_count = 0;
+    full_timing = true;
+    command(start, "state=checking");
+    for (i = 0; i < 3000 && encoder[7] > 20300; ++i) {
+        if (!(i % 80)) inject(PORT_DEBUG, "keep\n", 5);
+        vehicle_tick();
+    }
+    assert(encoder[7] <= 20300 && arm_rpm[7] && fold_move_count == 1 && fold_moves[0] == 7);
+    command("stop\n", "FOLD state=canceled");
+    for (i = 0; i < 1000 && !MotorBus_Idle(); ++i) vehicle_tick();
+    assert(MotorBus_Idle() && !arm_rpm[7]);
+    full_timing = false;
+    fold_move_count = 0;
+    command(start, "state=checking");
+    for (i = 0; i < 3000 && ArmFold_Busy(); ++i) {
+        if (!(i % 80)) inject(PORT_DEBUG, "keep\n", 5);
+        vehicle_tick();
+    }
+    assert(!ArmFold_Busy() && strstr((char *)bytes, "FOLD state=done"));
+    assert(fold_move_count == 1 && fold_moves[0] == 7);
+
     for (i = 5; i <= 7; ++i) encoder[i] = 0;
+    refs[ARM_ROTATE].last = 0;
+    refs[ARM_REACH].last = 0;
     /* 给升降一段长行程，断开续期时第一轴仍在走。 */
     encoder[6] = refs[ARM_LIFT].last = -20480;
     assert(MotorBus_References(refs));
@@ -1239,6 +1311,8 @@ static void check_process_drop(uint32_t hash)
     arm_target[5]=encoder[5]=refs[ARM_ROTATE].last=1024;
     arm_target[6]=encoder[6]=refs[ARM_LIFT].last=0;
     assert(MotorBus_References(refs));
+    check_manual_arm_done("arm 5 jog +32 30\n",10);
+    check_manual_arm_done("arm 5 jog -32 30\n",10);
     arm_target[6] = encoder[6] = refs[ARM_LIFT].last = -20480;
     assert(MotorBus_References(refs));
     check_manual_arm_rejected("arm 5 target 5014 10\n", "ERR ARM id=5 reason=low_lift");
@@ -1258,7 +1332,7 @@ static void check_process_drop(uint32_t hash)
     command(cmd, "DROP state=refused reason=arm_collision");
     assert(!ProcessTest_Active() && MotorBus_Idle() && motor_moves == old_moves && !Servo_Busy());
     watch_process_only=process_vision_offset=true;
-    sprintf(cmd,"drop begin %lu 1 2 1 10 50 -1000 3662 5014 -11300 1140\n",
+    sprintf(cmd,"drop begin %lu 1 2 1 90 10 25 50 -1000 3662 5014 -11300 1140\n",
             (unsigned long)RaceConfig_Hash(&c));
     command(cmd,"DROP state=working");
     unsigned long id=strtoul(strstr((char *)bytes,"id=")+3,NULL,10);
@@ -1266,6 +1340,11 @@ static void check_process_drop(uint32_t hash)
     for (unsigned step=0;step<=6;++step) {
         const char *expected=step==6 ? "DROP state=done" : "DROP state=ready";
         if (step) {
+            if (step==1) {
+                rotate_stop_offset = -370; /* 约 18 脉冲不到位，模拟现场停滞。 */
+                process_recovery_speed = true;
+            }
+            if (step==5) rotate_residual_reads = 1;
             sprintf(cmd,"drop step %lu %u\n",id,step);
             command(cmd,"DROP state=working");
         }
@@ -1286,10 +1365,16 @@ static void check_process_drop(uint32_t hash)
             command(cmd,"reason=sequence");
             command("manual f 60\n","ERR DROP reason=busy");
         }
-        if (step==1) assert(fabs(encoder[5]*3200.0/65536.0-5014)<1);
+        if (step==1) {
+            assert(!rotate_stop_offset && !process_recovery_speed);
+            assert(strstr((char *)bytes,"e5=-13") && fabs(encoder[5]*3200.0/65536.0-5001)<1);
+        }
         if (step==2 || step==4 || step==5)
             assert(fabs(encoder[5]*3200.0/65536.0-5034)<1);
-        if (step==5) assert(motor_moves-old_moves==6); /* 10 RPM，升降往返各三次 */
+        if (step==5) {
+            assert(motor_moves-old_moves==6); /* 10 RPM，升降往返各三次 */
+            assert(strstr((char *)bytes,"s5=1 s6=0 s7=0"));
+        }
         if (step==3) assert(encoder[6]==0 && encoder[7]==0);
         if (step<6) {
             /* No implicit advancement even if subsequent keepalives continue. */

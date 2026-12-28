@@ -21,7 +21,7 @@ bool DebugArm_Parse(unsigned argc, char **v, ArmRequest *r)
         return true;
     }
     if (argc == 5U) {
-        if (!Console_Number(v[4], Axes_Road() && !strcmp(v[2],"target") ? 300U : ARM_MAX_RPM, &rpm)) return false;
+        if (!Console_Number(v[4], Axes_Road() ? 300U : ARM_MAX_RPM, &rpm)) return false;
         r->rpm = (uint16_t)rpm;
     }
     if (argc == 5U && !strcmp(v[2],"target")) {
@@ -58,6 +58,7 @@ bool DebugArm_Parse(unsigned argc, char **v, ArmRequest *r)
         else if (!strcmp(v[3],"b")) r->point = 2U;
         else if (strcmp(v[3],"0")) return false;
     }
+    if (Axes_Road() && Arm_IsMotion(r)) DebugRace_BoundArm(r);
     return Arm_Valid(r);
 }
 
@@ -68,7 +69,7 @@ void DebugArm_Command(unsigned argc, char **v, uint32_t now)
         Console_Print("ERR ARM id=%u reason=args\r\n", (unsigned)r.id);
         return;
     }
-    DebugRace_BoundArm(&r);
+    if (!r.manual) DebugRace_BoundArm(&r);
     if (r.manual && r.manual->road_mode && r.rpm > r.manual->axis[r.id-5].rpm) {
         Console_Print("ERR ARM id=%u reason=speed max=%ld\r\n",r.id,(long)r.manual->axis[r.id-5].rpm);
         return;
@@ -77,6 +78,9 @@ void DebugArm_Command(unsigned argc, char **v, uint32_t now)
         Console_Print("ERR ARM id=6 reason=profile\r\n");
         return;
     }
+    /* 底座短点动用于示教微调，大行程仍用操作者设定的速度。 */
+    if (!Axes_Road() && r.id == 5U && r.action == ARM_JOG && r.pulses >= -32 && r.pulses <= 32 && r.rpm > 10U)
+        r.rpm = 10U;
     if (Arm_IsMotion(&r) && !r.manual) {
         /* 首次装配还没有相对零点，不能保证连续行程。只允许低速找标记。 */
         if (r.action != ARM_JOG || r.pulses < -32 || r.pulses > 32) {

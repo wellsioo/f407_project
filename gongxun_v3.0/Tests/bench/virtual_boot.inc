@@ -121,6 +121,7 @@ static void check_road_boot(void)
     boot_as(true);
     RaceConfig_Default(&c);
     c.road_mode=1;
+    c.axis[ARM_REACH].rpm=75;
     c.boot_md=90000;
     c.boot_rpm=20;
     c.torque_mnm=600;
@@ -143,6 +144,19 @@ static void check_road_boot(void)
     assert(!Axes_Overload(5,600) && Axes_Overload(5,601));
     check_manual_arm_done("arm 6 target -2200 20\n",20);
     check_manual_arm_done("arm 5 target 80 20\n",20);
+    /* Old 10/30 RPM jog rules and the legacy DROP protocol must not reach RoadDesk. */
+    check_manual_arm_done("arm 5 jog +32 60\n",60);
+    check_manual_arm_done("arm 5 target 80 120\n",120);
+    command("drop fixed 0 1 2 1 90 10 25 1 2 3 4 5 6\n","ERR legacy");
+    sprintf(cmd,"fold %lu 76\n",(unsigned long)RaceConfig_Hash(&c));
+    command(cmd,"reason=speed");
+    sprintf(cmd,"fold %lu 75\n",(unsigned long)RaceConfig_Hash(&c));
+    command(cmd,"FOLD state=checking");
+    for(unsigned t=0;t<5000 && !strstr((char *)bytes,"FOLD state=done");++t) {
+        if (!(t%80)) inject(PORT_DEBUG,"keep\n",5);
+        vehicle_tick();
+    }
+    assert(strstr((char *)bytes,"FOLD state=done") && MotorBus_Idle() && last_arm_speed==75);
     sprintf(cmd,"cfg origin %lu\n",(unsigned long)RaceConfig_Hash(&c));
     command(cmd,"DATUM state=origin");
     /* In-flight stop must leave real shaft feedback and the original zero available. */
@@ -167,6 +181,11 @@ static void check_road_boot(void)
     sprintf(cmd,"cfg bench %lu\n",(unsigned long)RaceConfig_Hash(&c));
     command(cmd,"state=bench");
     check_manual_arm_rejected("arm 7 target 80 20\n","reason=overload");
+    command("arm 7 read\n","");
+    for(unsigned t=0;t<500 && !strstr((char *)bytes,"state=read");++t) vehicle_tick();
+    MotorOutcome after_load;
+    assert(MotorBus_Result(&after_load) && after_load.ok && (after_load.arm.valid&1U) &&
+           after_load.arm.relative==stopped.arm.relative);
     command("arm 7 target 80 121\n","reason=speed");
     command("arm 7 target 99500 20\n","reason=range");
     command("cfg hold 1 1500\n","ERR PARAM");

@@ -191,7 +191,7 @@ static const char *axis_result(const Action *a, const MotorOutcome *out)
         report->action != (reading ? ARM_READ : ARM_TARGET)) return "axis_fault";
     if (!out->ok || report->error != ARM_OK) {
         switch (report->error) {
-        case ARM_LIMIT: case ARM_RANGE: return "axis_range";
+        case ARM_LIMIT: case ARM_RANGE: case ARM_OVERSHOOT: return "axis_range";
         case ARM_UNREFERENCED: case ARM_CHANGED: return "need_zero";
         case ARM_STALLED: return "axis_stall";
         case ARM_ACK: return "axis_ack";

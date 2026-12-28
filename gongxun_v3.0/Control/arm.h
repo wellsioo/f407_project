@@ -17,6 +17,7 @@ typedef struct {
     uint16_t guard_ms; /* 仅手动连续运动使用 */
     uint8_t read_retries; /* 只读查询容错重试次数（不影响 FD/F6 运动命令） */
     bool station_jog; /* 手动空爪示教，单次仅 6 轴低速小步 */
+    bool fold_target, preview; /* 调试收车的长行程与三轴只读预检 */
     const struct RaceConfig *manual; /* debug 配置仅在总线空闲时能改写 */
 } ArmRequest;
 
@@ -25,7 +26,7 @@ typedef enum {
     ARM_MODE, ARM_RESPONSE, ARM_FAULT, ARM_LIMIT, ARM_MOVING, ARM_RANGE,
     ARM_SPEED, ARM_UNREFERENCED, ARM_UNMARKED, ARM_CHANGED, ARM_TIMEOUT,
     ARM_LEASE, ARM_REVERSED, ARM_STALLED, ARM_TX, ARM_UART, ARM_CANCELED, ARM_ACK,
-    ARM_BRAKE, ARM_COLLISION, ARM_LOW_LIFT, ARM_OVERLOAD
+    ARM_BRAKE, ARM_COLLISION, ARM_LOW_LIFT, ARM_OVERLOAD, ARM_OVERSHOOT
 } ArmError;
 
 typedef struct {
@@ -40,8 +41,10 @@ typedef struct {
 typedef struct {
     uint8_t valid;
     bool settle;
+    bool settle_bounded;
     uint16_t options;
     int32_t point[3], last;
+    int32_t settle_lo, settle_hi;
 } ArmTeaching;
 
 typedef struct {
@@ -77,6 +80,7 @@ ArmError Arm_Reference(const ArmSample *sample, uint32_t ppr, int32_t offset,
                        int32_t low, int32_t high, ArmTeaching *result);
 ArmError Arm_Prepare(const ArmRequest *request, const ArmSample *sample,
                      ArmTeaching *teach, ArmMove *move);
+void Arm_ExpectStoppedReference(ArmTeaching *teach, int32_t current, int32_t endpoint);
 ArmError Arm_CheckRun(const ArmRequest *request, const ArmMove *move, const ArmSample *sample);
 ArmError Arm_Observe(ArmMove *move, const ArmSample *sample, uint32_t elapsed, bool *done);
 void Arm_Describe(const ArmTeaching *teach, ArmReport *report);

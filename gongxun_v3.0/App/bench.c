@@ -30,7 +30,7 @@ static void status(uint32_t now)
 static void command(char *line, uint32_t now)
 {
     unsigned argc = 0U;
-    char *argv[14]; /* 放料调试准备最多 13 项，多余参数必须拒绝。 */
+    char *argv[15]; /* 放料调试准备最多 15 项，多余参数必须拒绝。 */
     if (!strncmp(line,"drop R ",7)) {
         ProcessTest_PcLine(line+5,now);
         return;

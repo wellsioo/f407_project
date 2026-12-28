@@ -17,8 +17,9 @@ static struct {
     int32_t pos[ARM_AXES];
     uint8_t probe_mask, query_id;
     ZdtBus reader;
-    uint32_t start, tx_ms, motion_ms, report_ms;
-    bool waiting, moving, confirming, retrying;
+    uint32_t start, tx_ms, motion_ms, report_ms, position_ms;
+    bool waiting, moving, acknowledged, confirming, retrying;
+    bool position_seen, keep_on_position_fault;
     bool approach;
     uint8_t raw[38], used, retries_left;
 } job;
@@ -75,9 +76,20 @@ void ArmLink_Fail(ArmError error)
     if (Axes_Road() && job.teach && job.teach->valid &&
         (error==ARM_CANCELED || error==ARM_OVERLOAD)) {
         job.teach->settle=true;
+        job.teach->settle_bounded=false;
         return;
     }
-    if (job.teach && error == ARM_BRAKE) {
+    if (job.teach && job.teach->valid && job.moving && job.acknowledged &&
+        (error == ARM_OVERSHOOT || error == ARM_CANCELED ||
+         (job.keep_on_position_fault && (error == ARM_STALLED || error == ARM_TIMEOUT))) &&
+        Arm_Health(&job.report.sample) == ARM_OK) {
+        int32_t pos = job.report.sample.position;
+        /* 已确认的定位可在最后回读与原目标之间制动。越目标后只容许正常漂移。 */
+        Arm_ExpectStoppedReference(job.teach, pos, error == ARM_CANCELED ? job.move.commanded : pos);
+        return;
+    }
+    if (job.teach && (error == ARM_BRAKE ||
+        (error == ARM_LIMIT && Arm_Health(&job.report.sample) == ARM_LIMIT))) {
         if (job.moving && job.teach->valid) job.teach->settle = true;
         return;
     }
@@ -98,6 +110,17 @@ static ArmLinkStep fail(ArmError error)
 {
     ArmLink_Fail(error);
     return LINK_FAILED;
+}
+
+static ArmLinkStep position_fault(ArmError error, uint32_t now)
+{
+    const ArmSample *s = &job.report.sample;
+    /* 到位失败不等于丢坐标。只信任近期完整、健康、在软限位内的运动位置。 */
+    job.keep_on_position_fault = job.position_seen && now-job.position_ms<=120U &&
+        job.move.bounded && s->position>=job.move.lower && s->position<=job.move.upper;
+    if (job.keep_on_position_fault && job.report.has_limits && Arm_Health(s)==ARM_OK)
+        Arm_Describe(job.teach,&job.report);
+    return fail(error);
 }
 
 void ArmLink_Feed(uint8_t byte, uint32_t now)
@@ -207,6 +230,7 @@ static ArmLinkStep evaluate(uint32_t now)
         }
         error = Arm_Prepare(&job.request, s, job.teach, &job.move);
         if (error != ARM_OK) return fail(error);
+        if (job.request.preview) return publish(false, now);
         /* 长行程先停在目标同侧，实读后重算末段。点动、连续和补位不分段。 */
         uint16_t slow=Axes_Road() ? 0 : Axes_FinishRpm(job.query_id);
         if (slow && slow<ARM_MIN_RPM) slow=ARM_MIN_RPM;
@@ -242,13 +266,16 @@ static ArmLinkStep evaluate(uint32_t now)
         job.phase = FLAGS;
         if (now - job.report_ms >= 100U) return publish(true, now);
     } else {
+        job.position_seen = true;
+        job.position_ms = now;
         error = Arm_Observe(&job.move, s, now - job.motion_ms, &done);
-        if (error != ARM_OK) return fail(error);
+        if (error != ARM_OK) return position_fault(error, now);
         if (done) {
             job.teach->last = s->position;
             job.moving = false;
             if (job.approach) {
                 job.approach=false;
+                job.acknowledged=job.position_seen=false;
                 job.request.rpm=Axes_FinishRpm(job.query_id);
                 if (job.request.rpm<ARM_MIN_RPM) job.request.rpm=ARM_MIN_RPM;
                 /* 两段之间重新检查，不把第一段到位当最终成功。 */
@@ -314,6 +341,7 @@ static ArmLinkStep receive(uint32_t now)
             job.raw[2] != 2U || job.raw[3] != 0x6BU) return fail(ARM_ACK);
         job.waiting = false;
         job.retries_left = job.request.read_retries;
+        job.acknowledged = true;
         job.phase = FLAGS;
         return publish(true, now);
     } else {
@@ -383,7 +411,7 @@ ArmLinkStep ArmLink_Poll(uint32_t now, bool writable, ZdtFrame *frame)
     }
     if (job.report.error != ARM_OK) return LINK_FAILED;
     if (job.moving ? now - job.motion_ms >= job.move.timeout_ms : now - job.start >= 650U)
-        return fail(ARM_TIMEOUT);
+        return position_fault(ARM_TIMEOUT, now);
     if (job.waiting) return receive(now);
     if (!writable) return LINK_WAIT;
 

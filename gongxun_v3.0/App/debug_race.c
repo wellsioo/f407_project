@@ -419,9 +419,12 @@ static const char *fold_command(unsigned argc, char **argv, uint32_t now)
     uint32_t rpm;
     if (ArmFold_Busy() || FixedStart_Busy() || PiDiag_Busy() ||
         screen_test || RaceApp_Locked() || !MotorBus_Idle() || Servo_TimedBusy()) return "busy";
-    if (argc != 3 || !Console_Number(argv[2], ARM_MAX_RPM, &rpm) || rpm < ARM_MIN_RPM)
+    if (argc != 3 || !Console_Number(argv[2], current.road_mode ? 300U : ARM_MAX_RPM, &rpm) || rpm < ARM_MIN_RPM)
         return "args";
     if ((!applied && !teaching) || editing || !hash_matches(&current, argv[1])) return "profile";
+    if (current.road_mode)
+        for (unsigned i=0; i<ARM_AXES; ++i)
+            if (rpm > (unsigned)current.axis[i].rpm) return "speed";
     ArmFold_Begin(&current, (uint16_t)rpm, now);
     return NULL;
 }
@@ -439,7 +442,7 @@ static const char *process_command(unsigned n, char **v, uint32_t now)
     if (n==4 && !strcmp(v[1],"step") && Console_Number(v[2],UINT32_MAX,&id) &&
         Console_Number(v[3],6,&step))
         return ProcessTest_Step(id,step,now) ? NULL : "sequence";
-    if (n!=13) return "args";
+    if (n!=13 && n!=15) return "args";
     if (!strcmp(v[1],"begin")) setup.kind=TEST_PROCESS;
     else if (!strcmp(v[1],"pc2")) setup.kind=TEST_PC2;
     else if (!strcmp(v[1],"fixed")) setup.kind=TEST_FIXED;
@@ -448,12 +451,17 @@ static const char *process_command(unsigned n, char **v, uint32_t now)
     else if (!strcmp(v[1],"store")) setup.kind=TEST_STORE;
     else if (!strcmp(v[1],"stack")) setup.kind=TEST_STACK;
     else return "args";
+    unsigned pose = n-6;
+    for (unsigned i=0;i<ARM_AXES;++i) {
+        if (!Console_Number(v[n==13 ? 6 : 6+i],ARM_PROCESS_MAX_RPM,&rpm)) return "args";
+        setup.rpm[i] = (uint16_t)rpm;
+    }
     if (
         !Console_Number(v[3],3,&slot) || !Console_Number(v[4],3,&station) ||
-        !Console_Number(v[5],6,&color) || !Console_Number(v[6],ARM_MAX_RPM,&rpm) ||
-        !signed_number(v[7],&setup.tray.rotate) || !signed_number(v[8],&setup.tray.lift) ||
-        !signed_number(v[9],&setup.tray.reach) || !signed_number(v[10],&setup.ring.rotate) ||
-        !signed_number(v[11],&setup.ring.lift) || !signed_number(v[12],&setup.ring.reach))
+        !Console_Number(v[5],6,&color) ||
+        !signed_number(v[pose],&setup.tray.rotate) || !signed_number(v[pose+1],&setup.tray.lift) ||
+        !signed_number(v[pose+2],&setup.tray.reach) || !signed_number(v[pose+3],&setup.ring.rotate) ||
+        !signed_number(v[pose+4],&setup.ring.lift) || !signed_number(v[pose+5],&setup.ring.reach))
         return "args";
     if (FixedStart_Busy() || PiDiag_Busy() || FpApp_Busy() ||
         ArmFold_Busy() || RaceApp_Locked() || editing || screen_test)
@@ -463,7 +471,6 @@ static const char *process_command(unsigned n, char **v, uint32_t now)
     setup.slot = (uint8_t)slot;
     setup.station = (uint8_t)station;
     setup.color = (uint8_t)color;
-    setup.rpm = (uint16_t)rpm;
     return ProcessTest_Begin(&current,&setup,now);
 }
 

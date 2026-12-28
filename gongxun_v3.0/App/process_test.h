@@ -11,7 +11,7 @@ typedef struct {
     TransferTest kind;
     ToolPose tray, ring;
     uint8_t slot, station, color;
-    uint16_t rpm;
+    uint16_t rpm[ARM_AXES];
 } ProcessTestSetup;
 
 bool ProcessTest_Active(void);

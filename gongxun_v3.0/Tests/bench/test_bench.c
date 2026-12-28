@@ -1667,6 +1667,41 @@ static void check_bounded_arm(void)
     req.action = ARM_ZERO;
     assert(Arm_Prepare(&req,&sample,&t,&m) == ARM_OK);
     req.action = ARM_RUN;
+    sample.pulse_mode = 4;
+    sample.flags = 0x0313; /* 一个硬限位输入有效，编码器与驱动器仍健康。 */
+    assert(Arm_Prepare(&req,&sample,&t,&m) == ARM_LIMIT);
+    assert(t.valid == 1U && t.point[0] == -500);
+    sample.flags = 0x0333;
+    {
+        RaceConfig road;
+        RaceConfig_Default(&road);
+        road.road_mode=1;
+        ArmRequest long_move=req;
+        long_move.action=ARM_TARGET;
+        long_move.manual=&road;
+        long_move.upper=long_move.target=32000;
+        long_move.rpm=5;
+        assert(Arm_Prepare(&long_move,&sample,&t,&m)==ARM_OK && m.timeout_ms>120000U);
+        long_move.rpm=(uint16_t)(road.axis[0].rpm+1);
+        assert(!Arm_Valid(&long_move));
+    }
+    assert(Arm_Prepare(&req,&sample,&t,&m) == ARM_OK);
+    sample.pulse_mode = 2;
+    sample.flags = 0x0303;
+    {
+        ArmTeaching after_stop = t;
+        ArmSample stopped = sample;
+        const ArmRequest read = {.action = ARM_READ};
+        Arm_ExpectStoppedReference(&after_stop, stopped.position, stopped.position);
+        stopped.position += 120;
+        assert(Arm_Prepare(&read,&stopped,&after_stop,&m) == ARM_OK);
+        assert(after_stop.valid == 1U && after_stop.point[0] == t.point[0]);
+        assert(after_stop.last == stopped.position && !after_stop.settle);
+        Arm_ExpectStoppedReference(&after_stop, stopped.position, stopped.position);
+        stopped.position += 600; /* 停车后读到异常坐标跳变。 */
+        assert(Arm_Prepare(&read,&stopped,&after_stop,&m) == ARM_OK);
+        assert(!after_stop.valid);
+    }
     req.expected_ppr = 6400;
     assert(Arm_Prepare(&req,&sample,&t,&m) == ARM_CONFIG);
     req.expected_ppr = 3200;
@@ -1691,6 +1726,22 @@ static void check_bounded_arm(void)
     assert(Arm_Prepare(&req,&sample,&t,&m) == ARM_OK);
     sample.position = m.upper + 1;
     assert(Arm_Observe(&m,&sample,10,&done) == ARM_LIMIT && !done);
+
+    /* 已设软限位时容许瞬时越过约 26 脉冲，连续到位前不可结束本步。 */
+    {
+        ArmMove move = {.origin=0, .target=80000, .commanded=80000, .pulses=3906,
+                        .timeout_ms=4000, .best=80000, .bounded=true, .lower=-1000, .upper=90000};
+        ArmSample feedback = sample;
+        feedback.position = 80533;
+        feedback.rpm = 2;
+        assert(Arm_Observe(&move,&feedback,1000,&done) == ARM_OK && !done);
+        ArmMove not_settled = move;
+        feedback.rpm = 0;
+        assert(Arm_Observe(&not_settled,&feedback,1800,&done) == ARM_OVERSHOOT && !done);
+        feedback.position = 80010;
+        assert(Arm_Observe(&move,&feedback,1060,&done) == ARM_OK && !done);
+        assert(Arm_Observe(&move,&feedback,1120,&done) == ARM_OK && done);
+    }
 
     /* 7 号轴现场复现：参考点与下限重合，直接四舍五入会多走一点。 */
     sample.position = -34975;

@@ -9,6 +9,7 @@
 #include <string.h>
 
 enum { STAGE_VIEW=1, STAGE_ALIGN, STAGE_PICK, STAGE_RETURN, STAGE_DROP, STAGE_VERIFY };
+enum { READ_SETTLE_MS=500, READ_SETTLE_PULSES=2, RECOVERY_PULSES=64, ROTATE_ACCEPT_PULSES=30 };
 typedef enum { WAIT_NONE, WAIT_WHEELS, WAIT_ARM, WAIT_PWM, WAIT_VISION } WaitKind;
 
 static struct {
@@ -21,6 +22,14 @@ static struct {
     unsigned count, index, step, next, verified_axes;
     uint32_t id, kept, started, vision_at, next_frame;
     int32_t target[ARM_AXES], actual[ARM_AXES];
+    unsigned settled_rechecks[ARM_AXES];
+    unsigned recovered_moves[ARM_AXES];
+    unsigned recovery_axis;
+    int32_t accepted_rotate_error;
+    uint32_t settle_started;
+    int32_t settle_position;
+    bool settling, settle_sample;
+    bool recovery_read, recovery_used, recovery_accept;
     bool active, working, pi_open, vision_requested, more_travel;
     WaitKind waiting;
     const char *state, *phase, *reason;
@@ -49,11 +58,14 @@ void ProcessTest_ArmProgress(const ArmReport *report)
 void ProcessTest_Report(void)
 {
     Console_Print("DROP state=%s id=%lu step=%u next=%u phase=%s reason=%s mask=%u "
-                  "t5=%ld t6=%ld t7=%ld p5=%ld p6=%ld p7=%ld\r\n",
+                  "t5=%ld t6=%ld t7=%ld p5=%ld p6=%ld p7=%ld s5=%u s6=%u s7=%u r5=%u r7=%u e5=%ld\r\n",
                   test.state ? test.state : "idle", (unsigned long)test.id, test.step, test.next,
                   test.phase ? test.phase : "-", test.reason ? test.reason : "-", test.verified_axes,
                   (long)test.target[ARM_ROTATE], (long)test.target[ARM_LIFT], (long)test.target[ARM_REACH],
-                  (long)test.actual[ARM_ROTATE], (long)test.actual[ARM_LIFT], (long)test.actual[ARM_REACH]);
+                  (long)test.actual[ARM_ROTATE], (long)test.actual[ARM_LIFT], (long)test.actual[ARM_REACH],
+                  test.settled_rechecks[ARM_ROTATE], test.settled_rechecks[ARM_LIFT],
+                  test.settled_rechecks[ARM_REACH], test.recovered_moves[ARM_ROTATE],
+                  test.recovered_moves[ARM_REACH], (long)test.accepted_rotate_error);
 }
 
 static void end(const char *state, const char *reason)
@@ -190,11 +202,6 @@ static void build_step(unsigned step)
         if (test.setup.kind!=TEST_PC2) servo(TRAY,c->tray_us[test.setup.slot-1]);
         motor(ARM_ROTATE,test.setup.tray.rotate);
         motor(ARM_REACH,test.setup.tray.reach);
-        if (test.setup.kind!=TEST_FIXED) {
-            Action source=watch_target(CHECK_SLOT);
-            source.where=(Location){ONBOARD,test.setup.slot};
-            add(source);
-        }
         motor(ARM_LIFT,test.setup.tray.lift);
         servo(CLAW,c->closed_us);
         motor(ARM_LIFT,c->safe_lift);
@@ -224,6 +231,7 @@ static bool start_step(unsigned step, uint32_t now)
     test.phase = "wheels";
     test.step = step;
     test.count = test.index = 0;
+    test.recovery_read = test.recovery_used = test.recovery_accept = false;
     test.kept = now;
     test.waiting = WAIT_WHEELS;
     build_step(step);
@@ -238,8 +246,10 @@ const char *ProcessTest_Begin(const RaceConfig *cfg, const ProcessTestSetup *set
     if (!Servo_RadarClear((uint16_t)cfg->scan_in_us,(uint32_t)cfg->servo[SCANNER].wait_ms))
         return "radar_extended";
     if ((unsigned)setup->kind>TEST_PC2 || setup->slot<1 || setup->slot>3 || setup->station<1 || setup->station>3 ||
-        setup->color<1 || setup->color>6 || setup->rpm<ARM_MIN_RPM || setup->rpm>ARM_MAX_RPM)
+        setup->color<1 || setup->color>6)
         return "args";
+    for (unsigned i=0;i<ARM_AXES;++i)
+        if (setup->rpm[i]<ARM_MIN_RPM || setup->rpm[i]>ARM_PROCESS_MAX_RPM) return "args";
     error = RaceConfig_CheckBench(cfg);
     if (error) return error;
     if (!cfg->servo[CLAW].port || !cfg->servo[TRAY].port) return "wiring";
@@ -302,7 +312,8 @@ static bool issue_arm(const Action *a, uint32_t now)
     const RaceConfig *c = &test.cfg;
     const unsigned i = a->channel;
     ArmRequest r = {.action=a->type == READ_AXIS ? ARM_READ : ARM_TARGET,
-                    .id=(uint8_t)(5+i),.rpm=test.setup.rpm,.target=a->value,
+                    .id=(uint8_t)(5+i),.rpm=test.recovery_used ? ARM_MIN_RPM : test.setup.rpm[i],
+                    .target=a->value,
                     .lower=c->axis[i].min,.upper=c->axis[i].max,
                     .expected_ppr=(uint32_t)c->axis[i].ppr};
     test.more_travel = false;
@@ -313,7 +324,7 @@ static bool issue_arm(const Action *a, uint32_t now)
             return false;
         }
         /* 保持用户设定的低速。长行程分成多次经编码器确认的位移。 */
-        int32_t limit = (int32_t)((ARM_MAX_TRAVEL_MS-500U)*r.expected_ppr*r.rpm/60000U);
+        int32_t limit = (int32_t)((uint64_t)(ARM_MAX_TRAVEL_MS-500U)*r.expected_ppr*r.rpm/60000U);
         int32_t delta = a->value-test.actual[i];
         if (labs(delta)>limit) {
             r.target = test.actual[i]+(delta<0 ? -limit : limit);
@@ -326,7 +337,8 @@ static bool issue_arm(const Action *a, uint32_t now)
     }
     if (a->type == MOVE_AXIS || !test.step) test.target[i] = a->value;
     test.waiting = WAIT_ARM;
-    test.phase = a->type == READ_AXIS ? "read" : "axis";
+    test.phase = test.recovery_used ? "recover" :
+                 a->type == READ_AXIS ? (test.settling ? "settle" : "read") : "axis";
     ProcessTest_Report();
     return true;
 }
@@ -339,15 +351,99 @@ static const char *check_arm(const MotorOutcome *out, const Action *a)
     if (r->error != ARM_OK) return Arm_ErrorName(r->error);
     if (!(r->valid & 1U)) return "need_zero";
     test.actual[i] = r->relative;
-    test.verified_axes |= 1U<<i;
-    if (!out->ok || r->sample.rpm) return "axis_moving";
+    if (!out->ok) return "drive_feedback";
     ArmError error = Arm_Health(&r->sample);
     if (error != ARM_OK) return Arm_ErrorName(error);
     if (r->sample.ppr != (uint32_t)test.cfg.axis[i].ppr) return "axis_config";
     if (!RaceConfig_InRange(&test.cfg,(ArmAxis)i,r->relative)) return "pose_range";
     if (a->type == READ_AXIS && labs(r->relative-a->value)>test.cfg.start_tolerance)
         return test.step ? "arm_changed" : "not_folded";
-    return NULL;
+    return r->sample.rpm ? "axis_moving" : NULL;
+}
+
+static bool issue_recovery_read(uint32_t now)
+{
+    Action read = {.type=READ_AXIS,.channel=(uint8_t)test.recovery_axis};
+    (void)issue_arm(&read,now);
+    return true;
+}
+
+/* 只在水平定位的最后一段尝试一次。先复读三轴，再做正常防撞检查。 */
+static bool recover_position(const MotorOutcome *out, const Action *a, uint32_t now)
+{
+    if (a->type!=MOVE_AXIS || a->channel==ARM_LIFT) return false;
+    if (test.recovery_read) {
+        unsigned i = test.recovery_axis;
+        Action read = {.type=i==a->channel ? MOVE_AXIS : READ_AXIS,
+                       .channel=(uint8_t)i,.value=test.actual[i]};
+        if (check_arm(out,&read)) {
+            end("fault","position_recovery");
+            return true;
+        }
+        if (test.recovery_accept && i==ARM_ROTATE &&
+            (labs(test.actual[i]-a->value)>ROTATE_ACCEPT_PULSES ||
+             (!test.recovery_used && labs(test.actual[i]-read.value)>READ_SETTLE_PULSES))) {
+            end("fault","position_recovery");
+            return true;
+        }
+        if (test.recovery_accept && !test.recovery_used) {
+            test.recovery_read = test.recovery_accept = false;
+            int32_t residual = test.actual[i]-a->value;
+            if (labs(residual)>labs(test.accepted_rotate_error))
+                test.accepted_rotate_error = residual;
+            return false;
+        }
+        if (++test.recovery_axis<ARM_AXES) return issue_recovery_read(now);
+        test.recovery_read = false;
+        if (labs(test.actual[a->channel]-a->value)>RECOVERY_PULSES ||
+            (test.actual[ARM_LIFT]-test.cfg.safe_lift)*test.cfg.lift_sign < -test.cfg.start_tolerance) {
+            end("fault","position_recovery");
+            return true;
+        }
+        if (test.recovery_accept) {
+            test.recovery_used = false;
+            test.recovery_read = true;
+            test.recovery_axis = ARM_ROTATE;
+            return issue_recovery_read(now);
+        }
+        (void)issue_arm(a,now);
+        return true;
+    }
+    if (test.more_travel || out->reason!=MOTOR_ARM ||
+        out->arm.id!=5U+a->channel ||
+        (out->arm.error!=ARM_TIMEOUT && out->arm.error!=ARM_STALLED)) return false;
+    if (test.recovery_used && a->channel!=ARM_ROTATE) return false;
+    test.recovery_accept = test.recovery_used;
+    test.recovery_used = test.recovery_read = true;
+    test.recovery_axis = 0;
+    return issue_recovery_read(now);
+}
+
+/* 只重读，不给电机发位移。原姿态、软限位和故障检查每次仍然执行。 */
+static bool await_arm_read(const MotorOutcome *out, const Action *a, const char *error, uint32_t now)
+{
+    bool moving = error && !strcmp(error,"axis_moving");
+    if (a->type != READ_AXIS || (error && !moving) || (!moving && !test.settling)) return false;
+    if (!test.settling) {
+        test.settling = true;
+        test.settle_started = now;
+        test.settle_sample = false;
+    }
+    int32_t position = out->arm.relative;
+    if (!moving && test.settle_sample && labs(position-test.settle_position)<=READ_SETTLE_PULSES &&
+        now-test.settle_started<=READ_SETTLE_MS) {
+        ++test.settled_rechecks[a->channel];
+        test.settling = false;
+        return false;
+    }
+    if (now-test.settle_started>=READ_SETTLE_MS) {
+        end("fault","axis_moving");
+        return true;
+    }
+    test.settle_sample = !moving;
+    test.settle_position = position;
+    (void)issue_arm(a,now);
+    return true;
 }
 
 static void begin_vision(const Action *a, uint32_t now)
@@ -448,11 +544,18 @@ void ProcessTest_Poll(uint32_t now)
         if (test.waiting == WAIT_ARM) {
             if (!MotorBus_Result(&out)) return;
             test.waiting = WAIT_NONE;
+            if (recover_position(&out,a,now)) return;
             const char *error = check_arm(&out,a);
+            if (await_arm_read(&out,a,error,now)) return;
             if (error) { end("fault",error); return; }
+            test.verified_axes |= 1U<<a->channel;
             if (test.more_travel) {
                 (void)issue_arm(a,now);
                 return;
+            }
+            if (test.recovery_used) {
+                ++test.recovered_moves[a->channel];
+                test.recovery_used = false;
             }
         } else if (test.waiting == WAIT_PWM) {
             if (now-test.started < (uint32_t)test.cfg.servo[a->channel].wait_ms) return;

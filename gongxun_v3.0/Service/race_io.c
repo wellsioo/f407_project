@@ -332,6 +332,7 @@ static const char *motor_fault(const MotorOutcome *out)
     if (out->reason != MOTOR_ARM) return "drive_feedback";
     switch (out->arm.error) {
     case ARM_LIMIT:
+    case ARM_OVERSHOOT:
     case ARM_RANGE: return "axis_range";
     case ARM_CHANGED:
     case ARM_UNREFERENCED: return "need_zero";
