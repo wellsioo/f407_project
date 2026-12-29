@@ -138,16 +138,25 @@ namespace Gongxun.Host
             list.Children.Add(Row(UI.Button("确认已上电，可以开始运动",ConfirmPowerReady,true),
                 UI.Button("返回上电初始姿态",()=>Run("返回上电姿态",async r=>{
                     await Exchange("cfg origin "+p.Hash,"DATUM state=origin");await r.Fold();}))));
-            list.Children.Add(UI.Label("确认上电检查三轴是否在初始姿态 ±80 脉冲内。回零依次抬升、收回、回转。"));
+            list.Children.Add(UI.Label("确认上电保留已有坐标，不回零、不写 Flash。未标定零点时，以当前位置作为本次收车位。"));
+            list.Children.Add(UI.Label("若需从永久零位恢复坐标，请先确认各电机距收车标记不足半圈。单圈编码器无法判断整圈差异。"));
             list.Children.Add(Row(UI.Button("读取主控状态",()=>Send("cfg info")),UI.Button("读取 IMU",()=>Send("imu")),UI.Button("读取上电轮位",()=>Send("wheelorigin"))));
             return Scroll(UI.Box(list));
         }
         private void ConfirmPowerReady()
         {
             Run("确认上电",async r=>{
-                var reply=await Exchange("cfg verify "+p.Hash,"DATUM state=ready");
-                Note(reply.Get("refs")=="7"?"三轴初始姿态已确认，可以开始调试":
-                    "三轴基准尚未建立，请检查已保存的零点和上电回零设置。");
+                Frame reply;
+                try {reply=await Exchange("cfg confirm "+p.Hash,"DATUM state=ready");}
+                catch(IOException e) {
+                    if(e.Message.Contains("reason=busy_or_value"))
+                        throw new IOException("主控忙或固件不支持 cfg confirm，请核对固件版本。"+e.Message);
+                    if(e.Message.Contains("reason=direction_unknown"))
+                        throw new IOException("请先在参数标定页核对回零方向位。"+e.Message);
+                    throw;
+                }
+                if(reply.Get("refs")!="7")throw new InvalidDataException("三轴相对坐标未全部建立，请查看日志");
+                Note("已确认上电，可以开始调试 · 未执行回零");
             });
         }
         private FrameworkElement LogPage()
@@ -280,7 +289,7 @@ namespace Gongxun.Host
             if(wait!=null)throw new InvalidOperationException("正在等上一条回包");
             bool target=cmd.StartsWith("arm ") && cmd.Contains(" target ");
             bool travel=cmd.StartsWith("move ") || cmd.StartsWith("turn ");
-            int timeout=travel?68000:cmd.StartsWith("cfg verify ",StringComparison.Ordinal)?18000:5500;
+            int timeout=travel?68000:5500;
             if(target) {
                 string[] args=cmd.Split(' ');
                 timeout=RoadRun.AxisWaitMs(p,int.Parse(args[1]),int.Parse(args[4]));

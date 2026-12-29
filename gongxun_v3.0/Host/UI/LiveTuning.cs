@@ -85,7 +85,7 @@ namespace Gongxun.Host
             };
 
             var motors = Section(panel,"机械臂与摄像头机构");
-            motors.Children.Add(UI.Row(UI.Label("读到相对位置后可调试。请在串口页确认初始姿态。"),
+            motors.Children.Add(UI.Row(UI.Label("在串口页确认上电，读到相对位置后可调试。"),
                 UI.Button("前往串口页确认上电",openConnections)));
             var names = new [] {"5 轴 · 回转", "6 轴 · 升降", "7 轴 · 摄像头伸缩"};
             for (int i=0; i<axes.Length; ++i) axes[i] = AddOutput(motors,names[i],true);

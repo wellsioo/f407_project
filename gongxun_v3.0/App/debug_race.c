@@ -71,7 +71,7 @@ void DebugRace_Boot(uint32_t now)
         return;
     }
     if (!FixedStart_Begin(&current, true, !current.road_mode && saved->mode == BOOT_MATCH,
-                          RaceConfig_HasDatum(&current), now))
+                          RaceConfig_HasDatum(&current) ? START_VERIFY : START_DATUM, now))
         Console_Print("ERR DATUM reason=busy\r\n");
 }
 
@@ -203,6 +203,9 @@ static bool config_command(unsigned n, char **v, uint32_t now)
         else header("saved");
         return true;
     }
+    if (n == 3 && current.road_mode && !strcmp(v[1], "confirm"))
+        return (applied || teaching) && !editing && hash_matches(&current,v[2]) &&
+               FixedStart_Begin(&current, false, false, START_CONFIRM, now);
     if (n == 3 && (!strcmp(v[1], "verify") || !strcmp(v[1], "datum"))) {
         bool verify=v[1][0]=='v';
         if (!verify && RaceConfig_HasDatum(&current) && !Profile_MatchesDatum(&current)) {
@@ -211,7 +214,7 @@ static bool config_command(unsigned n, char **v, uint32_t now)
         }
         return (applied || teaching) && !editing && hash_matches(&current,v[2]) &&
                FixedStart_Begin(&current, Board_PowerOn() && (verify || RaceConfig_HasDatum(&current)),
-                                false, verify, now);
+                                false, verify ? START_VERIFY : START_DATUM, now);
     }
     if (n == 2 && !strcmp(v[1], "begin")) {
         draft = current;

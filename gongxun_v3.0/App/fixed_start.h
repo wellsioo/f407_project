@@ -2,9 +2,10 @@
 #define GX_FIXED_START_H
 #include "profile_store.h"
 
-/* 采样期间不驱动电机。check_only 仅检查状态，保留现有参考。 */
+/* CONFIRM 是人工放行，只读，不触发回零。VERIFY 保留旧协议和冷启动的回零行为。 */
+typedef enum { START_DATUM, START_VERIFY, START_CONFIRM } StartMode;
 bool FixedStart_Restore(const RaceConfig *cfg);
-bool FixedStart_Begin(const RaceConfig *cfg, bool power, bool match, bool check_only, uint32_t now);
+bool FixedStart_Begin(const RaceConfig *cfg, bool power, bool match, StartMode mode, uint32_t now);
 void FixedStart_Init(void);
 void FixedStart_ReportWheels(void);
 bool FixedStart_Busy(void);

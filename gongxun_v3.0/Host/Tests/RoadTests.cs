@@ -164,9 +164,21 @@ namespace Gongxun.Host
             var confirm=Children<Button>(w).Single(b=>Convert.ToString(b.Content)=="确认已上电，可以开始运动");
             confirm.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Pump(()=>fake.Writes.Count>offset);
-            Check(fake.Writes[offset++]=="cfg verify "+profile.Hash+"\r\n","confirmation only checks readiness");
+            Check(fake.Writes[offset++]=="cfg confirm "+profile.Hash+"\r\n","manual confirmation never invokes legacy homing");
+            fake.Input.Enqueue("ERR PARAM reason=busy_or_value\r\n");
+            Pump(()=>Children<TextBlock>(w).Any(t=>t.Text.Contains("固件不支持 cfg confirm")));
+            Check(fake.Writes.Count==offset,"no fallback to verify, zero or motion on older firmware");
+            confirm.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump(()=>fake.Writes.Count>offset);
+            Check(fake.Writes[offset++]=="cfg confirm "+profile.Hash+"\r\n","retry confirmation");
+            fake.Input.Enqueue("DATUM state=ready refs=3\r\n");
+            Pump(()=>Children<TextBlock>(w).Any(t=>t.Text.Contains("三轴相对坐标未全部建立")));
+            confirm.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump(()=>fake.Writes.Count>offset);
+            Check(fake.Writes[offset++]=="cfg confirm "+profile.Hash+"\r\n","confirm after missing axis");
             fake.Input.Enqueue("DATUM state=ready refs=7\r\n");
-            Pump(()=>Children<TextBlock>(w).Any(t=>t.Text.Contains("三轴初始姿态已确认，可以开始调试")));
+            Pump(()=>Children<TextBlock>(w).Any(t=>t.Text.Contains("已确认上电，可以开始调试")));
+            Check(fake.Writes.Count==offset,"manual confirmation does not save or move");
 
             desk.Select(1);w.UpdateLayout();
             var axes=Children<Slider>(w).Skip(1).Take(3).ToArray();

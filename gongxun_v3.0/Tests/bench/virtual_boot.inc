@@ -222,6 +222,16 @@ static void check_road_boot(void)
     }
     assert(overloaded && MotorBus_Idle());
     for(unsigned wheel=1;wheel<=4;++wheel) assert(!wheel_rpm[wheel]);
+    /* No permanent datum and no volatile reference after a software reset. */
+    boot_as(false);
+    before=motor_moves;
+    sprintf(cmd,"cfg confirm %lu\n",(unsigned long)Profile_Saved()->hash);
+    command(cmd,"state=checking");
+    for(unsigned t=0;t<1000 && FixedStart_Busy();++t) vehicle_tick();
+    assert(strstr((char *)bytes,"state=ready") && strstr((char *)bytes,"refs=7") && motor_moves==before);
+    command("arm 6 read\n","");
+    for(unsigned t=0;t<500 && !strstr((char *)bytes,"state=read");++t) vehicle_tick();
+    assert(strstr((char *)bytes,"rel=0 "));
     MockFlash_Reset();
     boot_as(true);
     for (unsigned i=5;i<=7;++i) encoder[i]=arm_target[i]=0;
@@ -232,7 +242,7 @@ static void check_permanent_datum(void)
 {
     RaceConfig c;
     const int32_t counts[3]={65024,10240,20480};
-    char verify[48], read[24];
+    char verify[48], confirm[48], read[24];
     unsigned before=motor_moves;
     MockFlash_Reset();
     boot_as(true);
@@ -247,11 +257,22 @@ static void check_permanent_datum(void)
     }
     assert(!Profile_Save(&c,0,BOOT_TEACH_MARKS));
     sprintf(verify,"cfg verify %lu\n",(unsigned long)RaceConfig_Hash(&c));
+    sprintf(confirm,"cfg confirm %lu\n",(unsigned long)RaceConfig_Hash(&c));
     encoder[6]=arm_target[6]=counts[1]+1660; /* 81 pulses, rejects before any axis moves */
     boot_as(true);
     for(unsigned t=0;t<3000 && FixedStart_Busy();++t) vehicle_tick();
     assert(strstr((char *)bytes,"ERR DATUM id=6 reason=datum_range"));
     assert(motor_moves==before && MotorBus_Idle());
+    /* Manual acceptance after a failed cold start must not home or redefine the zero. */
+    unsigned generation=Profile_Saved()->generation;
+    command(confirm,"state=checking");
+    for(unsigned t=0;t<1000 && FixedStart_Busy();++t) vehicle_tick();
+    assert(strstr((char *)bytes,"state=ready") && strstr((char *)bytes,"refs=7"));
+    assert(motor_moves==before && !FixedStart_Failed() && MotorBus_Idle());
+    assert(Profile_Saved()->generation==generation && Profile_Saved()->hash==RaceConfig_Hash(&c));
+    command("arm 6 read\n","");
+    for(unsigned t=0;t<500 && !strstr((char *)bytes,"state=read");++t) vehicle_tick();
+    assert(strstr((char *)bytes,"rel=81 "));
     encoder[5]=arm_target[5]=counts[0]+1638; /* 80 pulses, crosses encoder wrap */
     encoder[6]=arm_target[6]=counts[1]-820;
     encoder[7]=arm_target[7]=counts[2]+410;
@@ -281,6 +302,37 @@ static void check_permanent_datum(void)
     command("arm 6 read\n","");
     for(unsigned t=0;t<500 && !strstr((char *)bytes,"state=read");++t) vehicle_tick();
     assert(strstr((char *)bytes,"rel=-300 "));
+    check_manual_arm_done("arm 6 target -3500 20\n",20);
+    before=motor_moves;
+    command(confirm,"state=checking");
+    for(unsigned t=0;t<1000 && FixedStart_Busy();++t) vehicle_tick();
+    assert(strstr((char *)bytes,"state=ready") && strstr((char *)bytes,"refs=7") && motor_moves==before);
+    command("arm 6 read\n","");
+    for(unsigned t=0;t<500 && !strstr((char *)bytes,"state=read");++t) vehicle_tick();
+    assert(strstr((char *)bytes,"rel=-3500 "));
+    /* After reset use the saved direction, even if automatic homing is off. */
+    c.boot_rpm=0;
+    c.boot_signs=2;
+    assert(!Profile_Save(&c,0,BOOT_TEACH_MARKS));
+    sprintf(confirm,"cfg confirm %lu\n",(unsigned long)RaceConfig_Hash(&c));
+    encoder[6]=arm_target[6]=counts[1]+6144;
+    boot_as(false);
+    command(confirm,"state=checking");
+    for(unsigned t=0;t<1000 && FixedStart_Busy();++t) vehicle_tick();
+    assert(strstr((char *)bytes,"refs=7") && motor_moves==before);
+    command("arm 6 read\n","");
+    for(unsigned t=0;t<500 && !strstr((char *)bytes,"state=read");++t) vehicle_tick();
+    assert(strstr((char *)bytes,"rel=-300 "));
+    /* Actual global range still applies. Failure cannot publish partial coordinates. */
+    encoder[6]=arm_target[6]=counts[1]-6144;
+    boot_as(false);
+    command(confirm,"state=checking");
+    for(unsigned t=0;t<1000 && FixedStart_Busy();++t) vehicle_tick();
+    assert(strstr((char *)bytes,"ERR DATUM id=6 reason=range") && motor_moves==before);
+    command("arm 5 read\n","");
+    for(unsigned t=0;t<500 && !strstr((char *)bytes,"state=read");++t) vehicle_tick();
+    assert(strstr((char *)bytes,"rel=NA "));
+    puts("PASS manual confirm: +81 pulses accepted, -3500 retained, no homing or Flash write");
     MockFlash_Reset();
     boot_as(true);
     for(unsigned i=5;i<=7;++i) encoder[i]=arm_target[i]=0;
