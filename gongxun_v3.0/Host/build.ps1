@@ -33,7 +33,7 @@ if ($IfNeeded -and !$Test -and !$Snapshots -and (Test-Path -LiteralPath $manifes
     }
 }
 $options = @('/nologo','/codepage:65001','/optimize+','/warnaserror+','/langversion:5',
-    '/r:System.dll','/r:System.Core.dll',"/r:$fx\System.Xaml.dll","/r:$fx\WPF\WindowsBase.dll",
+    '/r:System.dll','/r:System.Core.dll','/r:System.IO.Compression.dll',"/r:$fx\System.Xaml.dll","/r:$fx\WPF\WindowsBase.dll",
     "/r:$fx\WPF\PresentationFramework.dll","/r:$fx\WPF\PresentationCore.dll",
     "/resource:$PSScriptRoot\Shell.xaml,Shell.xaml",
     "/resource:$root\Config\race_fields.def,race_fields.def")

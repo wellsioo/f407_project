@@ -323,6 +323,11 @@ namespace Gongxun.Host
 
         public void Save(string path)
         {
+            File.WriteAllLines(path, ExportLines(), Encoding.UTF8);
+        }
+
+        internal List<string> ExportLines()
+        {
             if (Invalid.Count != 0) throw new InvalidDataException(InvalidMessage());
             var lines = new List<string> { "# gongxun_v2", "# hash=" + Hash };
             foreach (string group in Groups)
@@ -333,7 +338,7 @@ namespace Gongxun.Host
                 foreach (var f in Fields.Where(x => x.Group == group))
                     lines.Add(f.Key + "=" + f.Value.ToString(CultureInfo.InvariantCulture));
             }
-            File.WriteAllLines(path, lines, Encoding.UTF8);
+            return lines;
         }
 
         public void Load(string path)

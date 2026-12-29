@@ -94,7 +94,7 @@ namespace Gongxun.Host
                 }
                 p.Save(file);
                 File.AppendAllLines(file,extra.Select(pair=>"# road."+pair.Key+"="+pair.Value.Text));
-                SaveSettings();Note("已保存 "+file);
+                Snapshot(export?"导出":"保存本机");SaveSettings();Note("已保存 "+file);
             } catch(Exception e){Note(e.Message);}
         }
         private void Import()
@@ -114,7 +114,7 @@ namespace Gongxun.Host
                     string[] kv=line.Substring(7).Split('=');
                     if(kv.Length==2 && extra.ContainsKey(kv[0]))extra[kv[0]].Text=kv[1];
                 }
-                tuning.RefreshLimits();InvalidatePlan();Note("已导入 "+dlg.FileName);
+                Snapshot("导入");tuning.RefreshLimits();InvalidatePlan();Note("已导入 "+dlg.FileName);
             } catch(Exception e){Note(e.Message);}
         }
         private static UIElement Field(string name,string unit,TextBox edit)

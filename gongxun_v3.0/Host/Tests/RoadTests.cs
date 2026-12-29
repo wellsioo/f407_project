@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
@@ -33,6 +34,45 @@ namespace Gongxun.Host
             if(element is T)yield return element as T;
             for(int i=0;i<VisualTreeHelper.GetChildrenCount(element);i++)
                 foreach(var child in Children<T>(VisualTreeHelper.GetChild(element,i)))yield return child;
+        }
+        private static string EntryText(ZipArchive zip,string file)
+        {
+            using(var reader=new StreamReader(zip.GetEntry(file).Open(),Encoding.UTF8))
+                return reader.ReadToEnd();
+        }
+        private static void CheckSessionLog(string root,RaceProfile profile)
+        {
+            var log=new RoadSessionLog(root);
+            using(log) {
+                log.Snapshot("first",profile,new[]{"# road.pick_tol=60"});
+                log.Snapshot("same",profile,new[]{"# road.pick_tol=60"});
+                log.Snapshot("camera",profile,new[]{"# road.pick_tol=61"});
+                log.Line("TX  keep");
+                for(int i=0;i<5000;i++)log.Line("RX  ARM id=7 state=moving flags=769 rpm=70 rel="+i);
+                log.Line("PI  TRAY 000");
+            }
+            Check(log.Failure==null && !Directory.Exists(log.Folder),"verified archive replaces own staging files");
+            using(var file=File.OpenRead(log.Archive))
+            using(var zip=new ZipArchive(file,ZipArchiveMode.Read)) {
+                var raw=EntryText(zip,"session.log");
+                Check(raw.Length>240000 && raw.Contains("TX  keep") && raw.Contains("rel=4999") &&
+                      raw.Contains("PI  TRAY 000"),"journal exceeds display capacity");
+                var packs=zip.Entries.Where(e=>e.Name.EndsWith(".gx2")).ToArray();
+                Check(packs.Length==2 && EntryText(zip,packs[1].Name).Contains("# road.pick_tol=61"),
+                      "deduplicate repeated snapshots, keep camera-only changes");
+                foreach(var entry in packs) {
+                    string tmp=Path.Combine(root,"archive-test.gx2");
+                    File.WriteAllText(tmp,EntryText(zip,entry.Name),Encoding.UTF8);
+                    var loaded=new RaceProfile();
+                    loaded.Load(tmp);
+                    Check(loaded.Hash==profile.Hash,"snapshot hash imports");
+                }
+            }
+            using(var blocked=new RoadSessionLog(log.Archive)) {
+                blocked.Line("failed output path");
+                blocked.Dispose();
+                Check(blocked.Failure!=null && File.Exists(log.Archive),"storage failure preserves older archive");
+            }
         }
         private static void Render(Window w,string file)
         {
@@ -85,6 +125,7 @@ namespace Gongxun.Host
             }
             Check(profile["servo[0].low"].Min==500 && profile["servo[2].low"].Min==500,"other servos unchanged");
             profile.Save(Path.Combine(testProfileFolder,"current.gx2"));
+            CheckSessionLog(testProfileFolder,profile);
             var fake=new LinkTests.Fake();
             var desk=new RoadDesk(root,()=>new SerialLink((port,rate)=>fake));
             Window w=desk.Window;
@@ -127,6 +168,9 @@ namespace Gongxun.Host
             Pump(()=>fake.Writes.Contains("stop\r\n") && fake.Writes.Contains("pwm off\r\n"));
             Check(!fake.Writes.Any(s=>s.StartsWith("arm 6")),"cancel discards next axis");
             Pump(()=>log.Text.Contains("已取消 模拟急停"));
+            Children<Button>(w).Single(b=>Convert.ToString(b.Content)=="清空显示")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(log.Text=="","clear affects visible log only");
 
             desk.Select(2);w.UpdateLayout();
             foreach(string key in new[]{"emm_accel[6]","trim_accel[2]","axis_tol[2]","trim_span[2]","reach_settle_ms"}) {
@@ -268,6 +312,19 @@ namespace Gongxun.Host
             Check(quick.Any(t=>t.Text=="2430") && quick.Any(t=>t.Text=="1600") &&
                   !fake.Writes.Skip(teachFrom).Any(s=>s.Contains(" target ")),"teach view reads axes without movement");
             w.Close();
+            using(var file=File.OpenRead(desk.LogArchive))
+            using(var zip=new ZipArchive(file,ZipArchiveMode.Read)) {
+                var trace=EntryText(zip,"session.log");
+                Check(trace.Contains("TX  cfg info") && trace.Contains("RX  ALIVE 84") &&
+                      trace.Contains("已取消 模拟急停") && trace.Contains("TX  stop") &&
+                      trace.Contains("TX  cfg bench "+profile.Hash) && trace.Contains("SESSION  关闭"),
+                      "archive includes prior display, real TX/RX, stop and action");
+                Check(trace.Split(new[]{"RX  ALIVE 84"},StringSplitOptions.None).Length==2,"no duplicate RX");
+                var packs=zip.Entries.Where(e=>e.Name.EndsWith(".gx2")).ToArray();
+                Check(packs.Any(e=>EntryText(zip,e.Name).Contains("# hash="+profile.Hash)) &&
+                    packs.Any(e=>EntryText(zip,e.Name).Contains("pose[0].rotate=2430")),"upload and teach snapshots");
+            }
+            Console.WriteLine("PASS log archive: raw serial, cancel, independent viewer, capture and teach snapshots");
 
             var p=new RaceProfile();
             p.Load(Directory.GetFiles(Path.Combine(root,"Calibration","process2-20261227"),"*.gx2").Single());

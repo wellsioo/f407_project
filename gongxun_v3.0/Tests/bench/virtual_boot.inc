@@ -255,9 +255,10 @@ static void check_road_boot(void)
     sprintf(cmd,"cfg origin %lu\n",(unsigned long)RaceConfig_Hash(&c));
     command(cmd,"DATUM state=origin");
     /* Simulate a two-pulse overrun with a healthy encoder after an accepted move. */
-    assert(c.axis[ARM_LIFT].max==200);
-    check_manual_arm_done("arm 6 target 180 20\n",20);
-    command("arm 6 target 200 20\n","");
+    assert(c.axis[ARM_LIFT].max==160);
+    check_manual_arm_rejected("arm 6 target 161 20\n","reason=range");
+    check_manual_arm_done("arm 6 target 140 20\n",20);
+    command("arm 6 target 160 20\n","");
     for(unsigned t=0;t<350 && !arm_rpm[6];++t) vehicle_tick();
     assert(arm_rpm[6]>0);
     encoder[6]=arm_target[6]+2.0*65536/3200;
@@ -266,12 +267,12 @@ static void check_road_boot(void)
         if (!(t%80)) inject(PORT_DEBUG,"keep\n",5);
         vehicle_tick();
     }
-    assert(strstr((char *)bytes,"reason=limit rel=202"));
+    assert(strstr((char *)bytes,"reason=limit rel=162"));
     for(unsigned t=0;t<500 && !MotorBus_Idle();++t) vehicle_tick();
     assert(MotorBus_Idle() && !arm_rpm[6]);
     command("arm 6 read\n","");
     for(unsigned t=0;t<500 && !strstr((char *)bytes,"state=read");++t) vehicle_tick();
-    assert(strstr((char *)bytes,"rel=202"));
+    assert(strstr((char *)bytes,"rel=162"));
     check_manual_arm_rejected("arm 6 target 150 20\n","reason=range");
     puts("PASS road soft limit: stop, retain healthy reference, refuse motion outside bounds");
     encoder[6]=arm_target[6]=encoder[6]-22.0*65536/3200;

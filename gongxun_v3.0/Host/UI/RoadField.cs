@@ -72,7 +72,9 @@ namespace Gongxun.Host
             connectingPi=true;
             try {
                 string host=address.Text.Trim();
+                journal.Line("PI-TX  /status");
                 var reply=await Task.Run(()=>ProbeRoad(host));
+                journal.Line("PI  "+reply.Item2);
                 if(endpoint!=reply.Item1)InvalidatePlan();
                 endpoint=reply.Item1;online=true;
                 trayStatus.Text="树莓派车槽 · 请点读取记录";
@@ -86,6 +88,7 @@ namespace Gongxun.Host
             if(!online)throw new IOException("请连接树莓派");
             var ct=owner.Token;ct.ThrowIfCancellationRequested();
             string url=endpoint+path;
+            journal.Line("PI-TX  "+path);
             bool update=path.StartsWith("/tray?");
             if(update)trayStatus.Text="车槽变更待确认 · 如通信中断请读回并核对实物";
             string reply;
@@ -95,8 +98,9 @@ namespace Gongxun.Host
                     throw new IOException("树莓派服务缺少车槽记录接口，请先更新派端程序");
                 throw;
             }
+            journal.Line("PI  "+reply);
             if(update || path=="/tray")ShowTray(RoadRun.TrayDigits(reply));
-            ct.ThrowIfCancellationRequested();Log("PI  "+reply);return reply;
+            ct.ThrowIfCancellationRequested();Log("PI  "+reply,false);return reply;
         }
         private async void Preview()
         {

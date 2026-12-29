@@ -12,6 +12,8 @@ namespace Gongxun.Host
     {
         public event Action<string> Received;
         public event Action<string> Sent;
+        // Includes the final stop written during disposal, after UI notifications cease.
+        internal event Action<string> Transmitted;
         public event Action<string> Failed;
 
         internal const int MaxQueued = 16;
@@ -126,6 +128,8 @@ namespace Gongxun.Host
                     if (command != null && (!stopping || command == "stop" || command == "fp stop"))
                     {
                         device.Write(command + "\r\n");
+                        var trace = Transmitted;
+                        if (trace != null) trace(command);
                         var notify = Sent;
                         if (!stopping && notify != null) notify(command);
                     }

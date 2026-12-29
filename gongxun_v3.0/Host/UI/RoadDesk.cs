@@ -39,6 +39,13 @@ namespace Gongxun.Host
         private uint? applied;
         private readonly string root;
         private readonly bool testing;
+        private readonly RoadSessionLog journal;
+        private readonly TextBlock logState=UI.Label("本次记录自动保存，退出后压缩");
+        internal string LogArchive { get { return journal.Archive; } }
+        private void Snapshot(string reason)
+        {
+            journal.Snapshot(reason,p,extra.Select(x=>"# road."+x.Key+"="+x.Value.Text));
+        }
         private int selected;
         private readonly FrameworkElement[] pages;
         private string local { get { return Path.Combine(root,"Build",testing?"RoadDeskTest":"RoadDesk"); } }
@@ -74,6 +81,7 @@ namespace Gongxun.Host
             logs.VerticalScrollBarVisibility=logs.HorizontalScrollBarVisibility=ScrollBarVisibility.Auto;
             logs.FontSize=13;
             Directory.CreateDirectory(local);
+            journal=new RoadSessionLog(local);
             string pack=Path.Combine(root,"Calibration","process2-20261227","实车标定-20261227-1545.gx2");
             string file=File.Exists(localProfile)?localProfile:pack;
             try { p.Load(file); Note("载入 "+file); }
@@ -83,6 +91,7 @@ namespace Gongxun.Host
             ReadSettings();
             if(!testing)RefreshPorts();
             pages=new FrameworkElement[]{Connections(),tuning.View,Calibration(),Dashboard(),LogPage()};
+            Snapshot("启动");
             string[] titles={"串口与网络","独立调试","参数标定","数据与比赛","日志"};
             for(int i=0;i<titles.Length;i++) {
                 int n=i; var b=UI.Button(titles[n],()=>Select(n)); b.MinWidth=112;
@@ -91,7 +100,13 @@ namespace Gongxun.Host
             Select(0);
             Window.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Escape) {e.Handled=true;Stop();}};
             Window.Closing+=delegate {timer.Stop();Disconnect();};
+            Window.Closed+=delegate {journal.Dispose();};
             timer.Tick+=delegate {
+                if(journal.Failure!=null && logState.ToolTip==null) {
+                    logState.Text="自动记录失败 · "+journal.Failure;
+                    logState.ToolTip=logState.Text;
+                    Note(logState.Text);
+                }
                 if(keeping && DateTime.UtcNow>=nextKeep) {
                     nextKeep=DateTime.UtcNow.AddMilliseconds(95);
                     Send("keep");
@@ -162,14 +177,20 @@ namespace Gongxun.Host
         private FrameworkElement LogPage()
         {
             var d=new DockPanel();
-            Top(d,Row(UI.Button("清空显示",()=>logs.Clear()),UI.Button("导出日志",()=>{
+            Top(d,Row(UI.Button("打开日志目录",()=>{
+                try {
+                    var day=Path.GetDirectoryName(journal.Folder);
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(day) {UseShellExecute=true});
+                } catch(Exception e) {Note(e.Message);}
+            },true),UI.Button("清空显示",()=>logs.Clear()),UI.Button("导出日志",()=>{
                 var file=new Microsoft.Win32.SaveFileDialog {Filter="日志|*.log",FileName="GX-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+".log"};
                 if(file.ShowDialog()==true) try {File.WriteAllText(file.FileName,logs.Text);}catch(Exception e){Note(e.Message);}
-            })));
+            }),logState));
             d.Children.Add(logs);return d;
         }
-        private void Log(string text)
+        private void Log(string text,bool record=true)
         {
+            if(record)journal.Line(text);
             bool visible=selected==4;
             double offset=logs.VerticalOffset;
             double horizontal=logs.HorizontalOffset;
@@ -213,13 +234,15 @@ namespace Gongxun.Host
             ports.IsEnabled=false;
             var session=create();
             Action<Action> ui=a=>Window.Dispatcher.BeginInvoke(new Action(()=>{if(link==session)a();}));
-            session.Received+=s=>ui(()=>Receive(s));
-            session.Sent+=s=>{if(s!="keep")ui(()=>Log("TX  "+s));};
-            session.Failed+=s=>ui(()=>{Disconnect();Note("串口断开 · "+s);});
+            session.Transmitted+=s=>journal.Line("TX  "+s);
+            session.Received+=s=>{journal.Line("RX  "+s);ui(()=>Receive(s));};
+            session.Sent+=s=>{if(s!="keep")ui(()=>Log("TX  "+s,false));};
+            session.Failed+=s=>{journal.Line("LINK  "+s);ui(()=>{Disconnect();Note("串口断开 · "+s);});};
             try {
                 await Task.Run(()=>session.Open(port,115200));
                 if(!opening || !timer.IsEnabled) {session.Dispose();return;}
                 link=session; ports.Text=port; status.Text=port+" 已打开";SaveSettings();
+                journal.Line("LINK  已打开 "+port+" 115200");
                 Send("cfg info");
             } catch(Exception e) {session.Dispose(); Note("串口 · "+e.Message);}
             finally {opening=false;ports.IsEnabled=link==null;}
@@ -228,7 +251,7 @@ namespace Gongxun.Host
         {
             opening=false;
             if(link!=null || owner!=null) Stop();
-            if(link!=null) link.Dispose();
+            if(link!=null) {link.Dispose();journal.Line("LINK  已断开");}
             link=null;applied=null;online=false;rawPreview.Source=null;network.Text="树莓派离线";
             ports.IsEnabled=true;
             status.Text="串口未连接";InvalidatePlan();
@@ -262,7 +285,7 @@ namespace Gongxun.Host
         }
         private void Receive(string s)
         {
-            Log("RX  "+s);
+            Log("RX  "+s,false);
             var f=new Frame(s);
             if(selected==1)tuning.Receive(s);
             if(s.StartsWith("PARAM state=info ")) {
@@ -292,6 +315,7 @@ namespace Gongxun.Host
         {
             var ct=owner.Token;ct.ThrowIfCancellationRequested();
             if(wait!=null)throw new InvalidOperationException("正在等上一条回包");
+            if(cmd=="cfg begin")Snapshot("下发前");
             bool target=cmd.StartsWith("arm ") && cmd.Contains(" target ");
             bool travel=prefix=="MOVE done" || prefix=="TURN done";
             int timeout=travel?68000:5500;
@@ -321,12 +345,15 @@ namespace Gongxun.Host
             var scope=new CancellationTokenSource();owner=scope;
             activity.Text=label;pages[2].IsEnabled=false;pages[1].IsEnabled=false;zone.IsEnabled=false;code.IsReadOnly=true;
             try {
+                journal.Line("BEGIN  "+label);
+                Snapshot("动作 "+label);
                 var run=activeRun=new RoadRun(p,Values(),Exchange,Request,Note,Pose,scope.Token);
                 if(sync && applied!=p.Hash) {await run.Upload(false);Synced();}
                 await work(run);scope.Token.ThrowIfCancellationRequested();
-                activity.Text=label+" · 完成";
+                Snapshot("完成 "+label);
+                activity.Text=label+" · 完成";journal.Line("DONE  "+label);
             } catch(OperationCanceledException) {Log("已取消 "+label);}
-            catch(Exception e) {activity.Text=label+" · 未完成";Note(e.GetBaseException().Message);}
+            catch(Exception e) {activity.Text=label+" · 未完成";journal.Line("FAILED  "+label);Note(e.GetBaseException().Message);}
             finally {activeRun=null;owner=null;scope.Dispose();pages[1].IsEnabled=pages[2].IsEnabled=true;zone.IsEnabled=true;code.IsReadOnly=false;}
         }
         private void Synced()
