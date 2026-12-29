@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -180,6 +181,16 @@ namespace Gongxun.Host
             Pump(()=>Children<TextBlock>(w).Any(t=>t.Text.Contains("已确认上电，可以开始调试")));
             Check(fake.Writes.Count==offset,"manual confirmation does not save or move");
 
+            bool moved=false;
+            desk.Run("底盘复测",async r=>{ moved=await r.Travel("l",3,20)==3; },false);
+            Pump(()=>fake.Writes.Skip(offset).Contains("keep\r\n") && fake.Writes.Skip(offset).Contains("nav\r\n"));
+            Check(fake.Writes[offset]=="locmove l 3 20 kf 0\r\n","fine movement uses the travel lease");
+            fake.Input.Enqueue("MOVE done goal=3 delta=3 loc=kf line=1\r\n");
+            Pump(()=>fake.Writes.Skip(offset).Count(s=>s=="keep\r\n")>=2);
+            Check(!moved,"wait for stop after MOVE done");
+            fake.Input.Enqueue("STOP frames sent; verify wheel speed\r\n");
+            Pump(()=>moved);
+
             desk.Select(1);w.UpdateLayout();
             var axes=Children<Slider>(w).Skip(1).Take(3).ToArray();
             Check(axes.Length==3 && axes.All(s=>!s.IsEnabled),"axis sliders wait for reference");
@@ -198,6 +209,20 @@ namespace Gongxun.Host
             Pump(()=>!axes[0].IsEnabled);
             Check(Children<TextBlock>(w).Any(t=>t.Text.Contains("超出软限位")),"out-of-range axis remains disabled");
             Check(!fake.Writes.Skip(sentBefore).Any(s=>s.Contains(" target ")),"axis readback never launches motion");
+            var speed=Children<Slider>(w).First();
+            int startDrive=fake.Writes.Count;
+            speed.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(w),0,Key.Space)
+                {RoutedEvent=Keyboard.PreviewKeyDownEvent});
+            Pump(()=>fake.Writes.Skip(startDrive).Contains("nav\r\n"));
+            Check(fake.Writes.Skip(startDrive).Contains("locmanual f 20 kf 0\r\n") &&
+                  fake.Writes.Skip(startDrive).Contains("keep\r\n"),"held key starts KF travel and renews lease");
+            fake.Input.Enqueue("NAV lock loc=kf line=1 err=-1500 cross=9 trim=-1750\r\n");
+            Pump(()=>Children<TextBlock>(w).Any(t=>t.Text.Contains("航向误差 -1.5°") &&
+                t.Text.Contains("横偏 9 mm") && t.Text.Contains("横向修正 -1.75 RPM")));
+            speed.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(w),0,Key.Space)
+                {RoutedEvent=Keyboard.PreviewKeyUpEvent});
+            Pump(()=>fake.Writes.Skip(startDrive).Contains("stop\r\n"));
+            fake.Input.Enqueue("STOP frames sent; verify wheel speed\r\n");
             w.Close();
 
             var p=new RaceProfile();
@@ -215,14 +240,19 @@ namespace Gongxun.Host
                 {"view_reach",1364},{"align_rpm",20},{"pick_tol",10},{"line_per_arm_deg",1},{"line_per_turn_deg",-1},
                 {"dx_per_forward",1},{"dy_per_forward",0},{"dx_per_left",0},{"dy_per_left",1},
                 {"target_x",320},{"target_y",240},{"pixel_tol",2},{"yaw_tol_deg",1},{"arm_tol_deg",0.5}};
+            foreach(string dir in new[]{"f","b","l","r"})
+                Check(RoadRun.DriveCommand(dir,20)=="locmanual "+dir+" 20 kf 0","manual translation "+dir);
+            foreach(string dir in new[]{"cw","ccw"})
+                Check(RoadRun.DriveCommand(dir,20)=="manual "+dir+" 20 live","manual rotation "+dir);
             int views=0,colors=0;
+            var shifts=new Queue<string>();
             var run=new RoadRun(p,options,(cmd,prefix)=>{
                 requests.Add(cmd);
                 string[] a=cmd.Split(' ');
                 string reply=prefix;
                 if(cmd=="arm 5 read")reply+=" rel=1600 abs_md=180000";
                 if(cmd.Contains(" target "))reply+=" rel="+a[3];
-                if(cmd.StartsWith("move "))reply+=" delta="+a[2];
+                if(cmd.StartsWith("locmove "))reply+=" delta="+a[2]+" loc=kf line=1";
                 if(cmd.StartsWith("turn "))reply+=" delta="+(a[1]=="cw"?-1:1)*1000*int.Parse(a[2]);
                 if(cmd.StartsWith("cfg bench"))reply+=" hash="+p.Hash+" teach=1";
                 return Task.FromResult(new Frame(reply));
@@ -231,6 +261,7 @@ namespace Gongxun.Host
                     ++colors;return Task.FromResult("READY "+path.Split('=')[1][0]);
                 }
                 Check(path.StartsWith("/align?angle=180&"),"physical arm angle");
+                if(shifts.Count>0)return Task.FromResult(shifts.Dequeue());
                 views++;return Task.FromResult(views==1?"TURN -3":views==2?"SHIFT 12 -6":"ALIGNED");
             },s=>{},(x,y,yaw)=>{},CancellationToken.None,(n,t)=>Task.FromResult(0));
             run.Upload(false).GetAwaiter().GetResult();
@@ -246,9 +277,23 @@ namespace Gongxun.Host
             }
             run.Execute(lines.ToArray()).GetAwaiter().GetResult();
             Check(views==6 && colors==6 && requests.Count(s=>s=="cfg hold 2 1980")==24,"two rounds");
-            Check(requests.Contains("turn cw 3 20") && requests.Contains("move f 12 20 lock"),"vision sequence");
+            Check(requests.Contains("turn cw 3 20") && requests.Contains("locmove f 12 20 kf 0"),"vision sequence");
+            Check(requests.Count(s=>s.StartsWith("locmove "))>8 &&
+                  requests.Where(s=>s.StartsWith("locmove ")).All(s=>s.EndsWith(" kf 0")) &&
+                  !requests.Any(s=>s.StartsWith("move ")),"all route translations use KF");
             Check(!requests.Any(s=>s.StartsWith("cfg hold 1 ") || s.StartsWith("race ") ||
                 s.StartsWith("drop ") || s.StartsWith("fp ")),"no radar or legacy transfer");
+            foreach(var shift in new[]{"1 0 f 1","-2 0 b 2","0 5 l 5","0 -9 r 9"}) {
+                var parts=shift.Split(' ');
+                shifts.Enqueue("SHIFT "+parts[0]+" "+parts[1]);
+                shifts.Enqueue("ALIGNED");
+                requests.Clear();
+                run.Align().GetAwaiter().GetResult();
+                Check(shifts.Count==0 && requests.Count(s=>s=="arm 5 read")==2 &&
+                      requests.Single(s=>s.StartsWith("locmove "))=="locmove "+parts[2]+" "+parts[3]+" 20 kf 0",
+                      "short correction must reobserve "+shift);
+            }
+            Console.WriteLine("PASS Kalman WPF: manual, travel lease, 4 short visual corrections and rechecks");
             Console.WriteLine("PASS road WPF: five pages, COM cancellation, calibration, two batches, 24 transfers, 4 alignments");
         }
     }

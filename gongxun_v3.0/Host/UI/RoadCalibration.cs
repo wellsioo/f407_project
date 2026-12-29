@@ -167,7 +167,7 @@ namespace Gongxun.Host
                     int n=int.Parse(distance.Text);
                     if(n<=0)throw new InvalidDataException("请输入正距离或角度");
                     double delta=await r.Travel(new[]{"f","b","l","r","ccw","cw"}[direction.SelectedIndex],n,p["travel_rpm"].Value);
-                    Note("实测增量 "+delta+(direction.SelectedIndex<4?" mm":"°"));
+                    Note(direction.SelectedIndex<4?"卡尔曼估计位移 "+delta+" mm":"IMU 转角 "+delta+"°");
                 })),UI.Button("转到 180° 观察位",()=>Run("观察位",r=>r.ObservePose())),
                 UI.Button("测三环中心和线角",()=>Run("看环",async r=>Note(await Request("/measure")),false)),
                 UI.Button("180° 视觉校正",()=>Run("视觉校正",r=>r.Align()))));

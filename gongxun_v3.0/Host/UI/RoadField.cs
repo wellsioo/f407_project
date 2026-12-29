@@ -160,7 +160,7 @@ namespace Gongxun.Host
         private void Pose(double x,double y,double yaw)
         {
             location=new Point(x,y);
-            poseLabel.Text=String.Format("轮算 / 工位校正    X {0:F0}   Y {1:F0} mm   航向 {2:F1}°",x,y,yaw);
+            poseLabel.Text=String.Format("卡尔曼估计 / 工位校正    X {0:F0}   Y {1:F0} mm   航向 {2:F1}°",x,y,yaw);
             Draw();
         }
         private async Task<string[]> Plan(string task)

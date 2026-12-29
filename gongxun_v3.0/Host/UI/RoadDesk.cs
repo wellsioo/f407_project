@@ -249,10 +249,11 @@ namespace Gongxun.Host
         {
             if(s=="stop")return Send(s);
             if(owner!=null)return false;
-            if(s!="keep" && !s.EndsWith(" read") && applied!=p.Hash) {
+            bool control=s!="keep" && s!="nav" && !s.EndsWith(" read");
+            if(control && applied!=p.Hash) {
                 Note("请在参数标定页一键下发，或在通信页确认归零");return false;
             }
-            if(s!="keep" && !s.EndsWith(" read"))InvalidatePlan();
+            if(control)InvalidatePlan();
             return Send(s);
         }
         private void Receive(string s)
@@ -288,7 +289,7 @@ namespace Gongxun.Host
             var ct=owner.Token;ct.ThrowIfCancellationRequested();
             if(wait!=null)throw new InvalidOperationException("正在等上一条回包");
             bool target=cmd.StartsWith("arm ") && cmd.Contains(" target ");
-            bool travel=cmd.StartsWith("move ") || cmd.StartsWith("turn ");
+            bool travel=prefix=="MOVE done" || prefix=="TURN done";
             int timeout=travel?68000:5500;
             if(target) {
                 string[] args=cmd.Split(' ');

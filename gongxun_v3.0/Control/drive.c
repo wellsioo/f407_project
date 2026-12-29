@@ -352,7 +352,9 @@ static void feedback(const DriveCycle *cycle, DriveOutput *out)
             out->status = DRIVE_FAULT;
             return;
         }
-        bool arrived = rem <= (r->fine && r->distance_mm<10U ? 0.4f : 3.0f);
+        /* Keep the fine endpoint across the 9 / 10 mm calibration boundary. */
+        bool fine_stop = r->fine && (uses_filter(r) || r->distance_mm<10U);
+        bool arrived = rem <= (fine_stop ? 0.4f : 3.0f);
         if (r->travel.pose_control && !move_settling) {
             float lateral = r->travel.cross_target_mm-cross;
             float quality = hypotf(rem,lateral) + 2.0f*fabsf(control.error);
@@ -398,6 +400,10 @@ static float move_speed(const DriveRequest *r, float rem)
     brake = sqrtf(delay_rpm*delay_rpm + 2.0f*decel*rem/mm_per_rpm) - delay_rpm;
     short_limit = r->distance_mm <= 250U ? sqrtf(0.36f*decel*r->distance_mm/mm_per_rpm) : speed;
     tail = fmaxf(6.0f, rem * 1.35f);
+    /* RoadDesk KF: leave two wheel polls to approach the endpoint. At 76 mm
+     * diameter, 2 RPM advances about 0.8 mm during a 100 ms scan. */
+    if (r->fine && uses_filter(r))
+        tail = fmaxf(2.0f, rem / (0.25f * mm_per_rpm));
     brake = fmaxf(5.0f,brake);
     if (short_limit < speed) speed = short_limit;
     if (brake < speed) speed = brake;

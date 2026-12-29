@@ -1025,6 +1025,39 @@ static void check_position_modes(void)
     puts("PASS XY encoder / IMU / yaw Kalman: four mountings, cross trim, stop, timeout, drift and missing samples");
 }
 
+static void check_road_disturbance(void)
+{
+    DriveSettings settings={.polarity={1,-1,1,-1},.lock=ROBOT_LOCK_GAINS,.strafe_scale=1.10f,.fine=true};
+    DriveGoal g={.rpm=60,.lock=true,.line_xy=true,.source={LOC_KALMAN,0}};
+    for (int manual=0;manual<=1;++manual) for (int dir=FORWARD;dir<=RIGHT;++dir)
+    for (int sign=-1;sign<=1;sign+=2) {
+        DriveCycle c={.emit=true};
+        DriveOutput out;
+        g.direction=(DriveDirection)dir;
+        g.mode=manual ? DRIVE_LOCK : DRIVE_MOVE;
+        g.distance_mm=manual ? 0 : 300;
+        assert(Drive_Prepare(&g,&settings,&c.request));
+        assert(c.request.lock_heading && c.request.line_xy);
+        c.sample.has_angle=c.sample.has_gyro=c.aligned.heading_valid=true;
+        for (unsigned k=0;k<=10;++k) {
+            c.start=!k;
+            c.sample.angle_ms=c.sample.gyro_ms=c.aligned.angle_ms=c.now=k*25;
+            c.complete_frame=k==2;
+            /* Wheel drift perpendicular to travel, followed by a separate IMU yaw error. */
+            for (unsigned w=0;w<4;++w) {
+                int axis=dir>=LEFT ? 1 : (w==0 || w==3 ? -1 : 1);
+                c.encoder_delta[w]=k==1 ? sign*axis*settings.polarity[w]*6000 : 0;
+            }
+            if (k>=3) c.sample.phase=c.sample.yaw=sign*2.0f;
+            Drive_Update(&c,&out);
+            assert(out.status==DRIVE_OK);
+        }
+        assert(out.report.kf_frames==1 && out.report.sampled_cross_mm*sign>3);
+        assert(out.report.trim_mrpm*sign<0 && out.report.output_mrpm*sign<0);
+    }
+    puts("PASS Kalman disturbance: manual and distance, four directions, signed yaw and cross corrections");
+}
+
 static void check_line_xy(void)
 {
     DriveSettings settings = {.polarity={1,-1,1,-1},.lock=ROBOT_LOCK_GAINS,.strafe_scale=1.10f};
@@ -1846,6 +1879,7 @@ int main(void)
     check_move(STUCK_RPM);
     check_move(LOST_FINAL_POSITION);
     check_line_xy();
+    check_road_disturbance();
     check_position_modes();
     check_manual_xy();
     check_spin();

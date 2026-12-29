@@ -300,7 +300,9 @@ static bool parse_drive(unsigned argc, char **v, DriveGoal *goal)
         goal->mode=loc_move ? DRIVE_MOVE : DRIVE_LOCK;
         goal->lock=goal->telemetry=goal->line_xy=true;
         if (loc_move) {
-            if (!Console_Number(v[2],BENCH_MOVE_MAX_MM,&amount) || amount<10U || rpm<5U) return false;
+            /* RoadDesk visual corrections use the same fine stop as move, down to 1 mm. */
+            uint32_t minimum = Axes_Road() && goal->source.mode == LOC_KALMAN ? 1U : 10U;
+            if (!Console_Number(v[2],BENCH_MOVE_MAX_MM,&amount) || amount<minimum || rpm<5U) return false;
             goal->distance_mm=(uint16_t)amount;
         }
     } else if (!strcmp(v[0],"turn")) {

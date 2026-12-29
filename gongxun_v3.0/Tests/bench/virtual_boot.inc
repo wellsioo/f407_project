@@ -113,6 +113,71 @@ static void check_old_display_profile(void)
     puts("PASS legacy U10 screen: read back only, no auto start or display traffic on Pi port");
 }
 
+/* Simulate RoadDesk via the debug UART, including wheel polling and 100 Hz IMU. */
+static int road_translation(char direction, unsigned mm)
+{
+    char cmd[64];
+    bool running=false, done=false, stopped=false;
+    unsigned frames=0;
+    int delta=0;
+    if (mm) sprintf(cmd,"locmove %c %u %u kf 0\n",direction,mm,mm<=12?20U:100U);
+    else sprintf(cmd,"locmanual %c 20 kf 0\n",direction);
+    inject(PORT_DEBUG,cmd,strlen(cmd));
+    for (unsigned t=0;t<5000 && !stopped;++t) {
+        if (!mm && t==700) inject(PORT_DEBUG,"stop\n",5);
+        else if (t && t%100==0 && (mm || t<700)) inject(PORT_DEBUG,"keep\n",5);
+        vehicle_tick();
+        MotorNavigation nav=MotorBus_Navigation();
+        if (nav.mode==(mm?NAV_MOVE:NAV_LOCK)) {
+            assert(nav.source.mode==LOC_KALMAN && nav.line_xy);
+            if (nav.report.kf_frames>frames) frames=nav.report.kf_frames;
+        }
+        if (wheel_rpm[1]) running=true;
+        char *line=(char *)bytes;
+        if (strstr(line,"ERR ")) fprintf(stderr,"%s%s",cmd,line);
+        assert(!strstr(line,"ERR "));
+        char *move=strstr(line,"MOVE done ");
+        if (move) {
+            /* The final aligned scan is published together with MOVE done. */
+            frames=nav.report.kf_frames;
+            assert(mm && strstr(move," loc=kf ") && strstr(move," line=1 "));
+            assert(sscanf(move,"MOVE done goal=%*u delta=%d",&delta)==1);
+            done=true;
+        }
+        if (strstr(line,"STOP frames")) stopped=true;
+    }
+    if (!running || !frames || !stopped || done!=(mm!=0) || abs(delta-(int)mm)>(mm<=12?1:3))
+        fprintf(stderr,"%s running=%d frames=%u done=%d stopped=%d delta=%d\n",cmd,running,frames,done,stopped,delta);
+    assert(running && frames && stopped && done==(mm!=0) && MotorBus_Idle());
+    for (unsigned i=1;i<=4;++i) assert(!wheel_rpm[i]);
+    return abs(delta-(int)mm);
+}
+
+static void check_road_translation(void)
+{
+    race_host_ticket=fp_host_ticket=0; /* No legacy race/fp heartbeats from earlier scenarios. */
+    wire_delay=watch_chassis_only=true;
+    idle_for(300);
+    command("locmove f 0 20 kf 0\n","ERR");
+    command("locmove f 1 20 enc 0\n","ERR");
+    int travel_error=0, fine_error=0;
+    for (const char *d="fblr";*d;++d) {
+        assert(!road_translation(*d,0));
+        for (unsigned mm=300;mm<=1000;mm+=700) {
+            int error=road_translation(*d,mm);
+            if (error>travel_error) travel_error=error;
+        }
+        for (unsigned mm=1;mm<=12;++mm) {
+            int error=road_translation(*d,mm);
+            if (error>fine_error) fine_error=error;
+        }
+    }
+    printf("Simulated maximum travel error %d mm, visual error %d mm\n",travel_error,fine_error);
+    assert(travel_error<=3 && fine_error<=1);
+    wire_delay=watch_chassis_only=false;
+    puts("PASS Kalman road: 4 manual, 8 distance, 48 visual shifts 1..12 mm, IMU and wheel feedback");
+}
+
 static void check_road_boot(void)
 {
     RaceConfig c;
@@ -121,6 +186,7 @@ static void check_road_boot(void)
     boot_as(true);
     RaceConfig_Default(&c);
     c.road_mode=1;
+    c.strafe_pct=110; /* RoadDesk field calibration */
     c.axis[ARM_REACH].rpm=75;
     c.boot_md=90000;
     c.boot_rpm=20;
@@ -142,6 +208,7 @@ static void check_road_boot(void)
     command("wheelorigin\n","DATUM wheel=4 initial=");
     assert(!strstr((char *)bytes,"initial=NA"));
     assert(!Axes_Overload(5,600) && Axes_Overload(5,601));
+    check_road_translation();
     check_manual_arm_done("arm 6 target -2200 20\n",20);
     check_manual_arm_done("arm 5 target 80 20\n",20);
     /* Old 10/30 RPM jog rules and the legacy DROP protocol must not reach RoadDesk. */

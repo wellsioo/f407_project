@@ -112,14 +112,24 @@ namespace Gongxun.Host
             await Above(dest);
             await Grip(dest,false);
         }
+        // All RoadDesk translations use wheel/IMU fusion, heading lock and line tracking.
+        // The mount parameter is only used for pure inertial positioning.
+        internal static string DriveCommand(string dir,int rpm,int? amount=null)
+        {
+            bool turn=dir=="cw" || dir=="ccw";
+            if(!amount.HasValue)
+                return turn ? "manual "+dir+" "+rpm+" live" : "locmanual "+dir+" "+rpm+" kf 0";
+            return (turn?"turn ":"locmove ")+dir+" "+amount.Value+" "+rpm+(turn?"":" kf 0");
+        }
         public async Task<double> Travel(string dir,int amount,int rpm)
         {
             if(amount==0) return 0;
             bool turn=dir=="cw" || dir=="ccw";
-            string text=(turn?"turn ":"move ")+dir+" "+amount+" "+rpm+(turn?"":" lock");
-            Frame result=await command(text,turn?"TURN done":"MOVE done");
+            Frame result=await command(DriveCommand(dir,rpm,amount),turn?"TURN done":"MOVE done");
+            if(!turn && (result.Get("loc")!="kf" || result.Get("line")!="1"))
+                throw new InvalidDataException("平移回包未确认卡尔曼定位和横向纠偏，请核对固件");
             double delta=Number(result.Get("delta"))/(turn?1000:1);
-            if(Math.Abs(delta-amount)>0.01 && !turn) note("定距 "+amount+" mm，轮算 "+delta+" mm");
+            if(Math.Abs(delta-amount)>0.01 && !turn) note("定距 "+amount+" mm，卡尔曼估计 "+delta+" mm");
             return delta;
         }
         private async Task<double> Relative(double amount,string plus,string minus,int rpm)

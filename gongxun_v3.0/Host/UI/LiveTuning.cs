@@ -34,7 +34,7 @@ namespace Gongxun.Host
         private readonly Button drive = new Button {Content="按住运行", MinHeight=32, Padding=new Thickness(12,0,12,0)};
         private bool updating, driveRequested, driveActive, driveStopping, armMoving;
         private int armId, nextAxis, nextServo, sentRpm;
-        private long deadline, nextKeep, nextRead, driveDeadline, speedChanged;
+        private long deadline, nextKeep, nextRead, nextNav, driveDeadline, speedChanged;
 
         public FrameworkElement View { get; private set; }
 
@@ -45,7 +45,7 @@ namespace Gongxun.Host
             this.log = log;
             var panel = new StackPanel {Margin=new Thickness(0,2,5,0)};
             View = new ScrollViewer {Content=panel, VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
-            var chassis = Section(panel,"底盘四轮联动");
+            var chassis = Section(panel,"底盘四轮联动 · 平移启用卡尔曼定位、IMU 保向和横向纠偏");
             chassis.Children.Add(new WrapPanel {Children={direction,driveValue,drive}});
             chassis.Children.Add(driveRpm);
             chassis.Children.Add(driveSent);
@@ -183,13 +183,14 @@ namespace Gongxun.Host
             if (!driveRequested || driveActive || driveStopping || armId != 0 || now-speedChanged < 100) return;
             int rpm = (int)driveRpm.Value;
             int index = direction.SelectedIndex;
-            if (index < 0 || !send("manual " + Directions[index] + " " + Number(rpm) + " live")) {
+            if (index < 0 || !send(RoadRun.DriveCommand(Directions[index],rpm))) {
                 ReleaseDrive();
                 return;
             }
             driveActive = true;
             sentRpm = rpm;
             nextKeep = now;
+            nextNav = now + 250;
             direction.IsEnabled = false;
             driveSent.Text = "已发送 · " + direction.SelectedItem + "  " + Number(rpm) + " RPM";
             driveFeedback.Text = "等待运行反馈";
@@ -238,6 +239,10 @@ namespace Gongxun.Host
             if ((driveActive || armMoving) && now >= nextKeep) {
                 send("keep");
                 nextKeep = now + 100;
+            }
+            if (driveActive && direction.SelectedIndex < 4 && now >= nextNav) {
+                send("nav");
+                nextNav = now + 250;
             }
             if (driveRequested || driveActive || driveStopping || armId != 0) return;
             for (int i=0; i<axes.Length; ++i) {
@@ -292,10 +297,15 @@ namespace Gongxun.Host
         {
             var frame = new Frame(line);
             if (frame.Type == "STOP" && frame.Word(1) == "frames") driveStopping = false;
-            if (frame.Type == "MANUAL" || frame.Type == "DRIVE" ||
+            if (frame.Type == "MANUAL" || frame.Type == "DRIVE" || frame.Type == "TRAVEL" ||
                     (frame.Type == "STOP" && frame.Word(1) == "frames"))
                 driveFeedback.Text = line;
-            if (frame.Type == "ERR" && (frame.Word(1) == "DRIVE" || frame.Word(1) == "MANUAL"))
+            if (driveActive && frame.Type == "NAV" && frame.Word(1) == "lock")
+                driveFeedback.Text = (frame.Get("loc")=="kf" && frame.Get("line")=="1" ? "卡尔曼" : "模式待核对") +
+                    " · 航向误差 " + frame.Scaled("err",1000,"°") + " · 横偏 " + frame.Get("cross") +
+                    " mm · 横向修正 " + frame.Scaled("trim",1000," RPM");
+            if (frame.Type == "ERR" && (frame.Word(1) == "DRIVE" || frame.Word(1) == "MANUAL" ||
+                    frame.Word(1) == "NAV" || frame.Word(1) == "LOC" || frame.Word(1) == "ZDT"))
             {
                 ReleaseDrive();
                 driveFeedback.Text = line;
