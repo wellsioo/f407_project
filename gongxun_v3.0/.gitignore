@@ -23,6 +23,7 @@ __pycache__/
 !/Tools/build.ps1
 !/Tools/start_field.ps1
 !/Tools/install_road.ps1
+!/Tools/update_road_tray.ps1
 !/Tools/gongxun-road.service
 !/Tools/test.ps1
 !/Tools/test_fp.ps1

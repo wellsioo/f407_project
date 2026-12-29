@@ -31,9 +31,10 @@ namespace Gongxun.Host
         private int revision;
         private static readonly int[] xs={350,1200,2125},ys={2100,1200,350};
 
-        private static byte[] Download(string url)
+        private static byte[] Download(string url,bool post=false)
         {
             var req=(HttpWebRequest)WebRequest.Create(url);
+            if(post){req.Method="POST";req.ContentLength=0;}
             req.Proxy=null; req.AllowAutoRedirect=false;
             req.Timeout=url.EndsWith("/qr")?7500:3000;
             req.ReadWriteTimeout=3000;
@@ -74,6 +75,7 @@ namespace Gongxun.Host
                 var reply=await Task.Run(()=>ProbeRoad(host));
                 if(endpoint!=reply.Item1)InvalidatePlan();
                 endpoint=reply.Item1;online=true;
+                trayStatus.Text="树莓派车槽 · 请点读取记录";
                 network.Text=reply.Item2=="ROAD 1 cameras=1"?"树莓派 · 双摄在线":"树莓派 · 相机待就绪";
                 SaveSettings();Note("已连接 "+host+" · "+endpoint);
             } catch(Exception e){online=false;network.Text="树莓派离线";Note(e.Message);}
@@ -84,7 +86,16 @@ namespace Gongxun.Host
             if(!online)throw new IOException("请连接树莓派");
             var ct=owner.Token;ct.ThrowIfCancellationRequested();
             string url=endpoint+path;
-            string reply=await Task.Run(()=>Encoding.UTF8.GetString(Download(url)).Trim());
+            bool update=path.StartsWith("/tray?");
+            if(update)trayStatus.Text="车槽变更待确认 · 如通信中断请读回并核对实物";
+            string reply;
+            try {reply=await Task.Run(()=>Encoding.UTF8.GetString(Download(url,update)).Trim());}
+            catch(IOException e) {
+                if(path=="/tray" && e.Message.Contains("未知请求"))
+                    throw new IOException("树莓派服务缺少车槽记录接口，请先更新派端程序");
+                throw;
+            }
+            if(update || path=="/tray")ShowTray(RoadRun.TrayDigits(reply));
             ct.ThrowIfCancellationRequested();Log("PI  "+reply);return reply;
         }
         private async void Preview()
@@ -202,6 +213,7 @@ namespace Gongxun.Host
             if(!online)throw new IOException("请先连接树莓派");
             run.CheckAlignment();
             run.CheckFixed();
+            await run.CheckEmptyTray();
             string[] steps=plan;plan=null;
             planLabel.Text="运行中 · "+code.Text;
             await run.Execute(steps);

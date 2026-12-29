@@ -179,7 +179,8 @@ def plan(zone, blocked, code, docks, *, to_raw=False, body_mm=300, margin_mm=15,
     """Prepare travel to the QR or raw dock, or both rounds from the QR dock.
 
     MOVE x y yaw is an axis-aligned translation or a turn in place. PICK,
-    PLACE and TAKE use one-based tray/ring IDs. PLACE layer 0 is processing,
+    PLACE and TAKE identify each item by its one-based QR index. The host
+    resolves this to the physical slot from /tray. PLACE layer 0 is processing,
     layer 1 is the result base and layer 2 stacks on the same color.
     """
     start = home(zone)

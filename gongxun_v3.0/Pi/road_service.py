@@ -13,12 +13,14 @@ from dock_align import correct, measure
 from process_rings import ProcessVision
 from protocol import valid_code
 from road_plan import home, plan, roads
+from road_tray import Tray
 from settings import DEFAULT, load
 from vision import Detection, Stability, Target
 
 
 class RoadService:
-    def __init__(self, cameras, config, template):
+    def __init__(self, cameras, config, template, tray_path=None):
+        self.tray = Tray(tray_path)
         self.cameras = cameras
         self.vision = ProcessVision(config, template) if template.is_file() else cameras.vision
         self.config = config
@@ -179,6 +181,8 @@ class RoadService:
         return correct(self.vision, p.image, float(args["angle"]), args)
 
     def request(self, path, args):
+        if path == "/tray" and not args:
+            return self.tray.request()
         if path == "/status":
             return "ROAD 1 cameras=%d" % self.cameras.healthy()
         if path == "/roads":
@@ -214,11 +218,24 @@ class RoadService:
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
+        self.handle_request(False)
+
+    def do_POST(self):
+        self.handle_request(True)
+
+    def handle_request(self, write):
         try:
             url = urlsplit(self.path)
             args = {k: v[0] for k, v in parse_qs(url.query, max_num_fields=40).items()}
-            result = self.server.road.request(url.path, args)
+            if write:
+                if url.path != "/tray":
+                    raise ValueError("只允许更新车槽记录")
+                result = self.server.road.tray.request(args)
+            else:
+                result = self.server.road.request(url.path, args)
             status = 200
+        except OSError as e:
+            result, status = "保存车槽记录失败 "+str(e), 500
         except (KeyError, IndexError, TypeError, ValueError, cv2.error, RuntimeError) as e:
             result, status = str(e), 422
         jpeg = isinstance(result, bytes)
@@ -243,7 +260,8 @@ def main():
     with ThreadingHTTPServer((args.bind, args.port), Handler) as server:
         cameras = Cameras(config)
         try:
-            server.road = RoadService(cameras, config, args.template)
+            server.road = RoadService(cameras, config, args.template,
+                                      Path.home()/".local/state/gongxun-road/tray.txt")
             server.serve_forever()
         finally:
             cameras.close()

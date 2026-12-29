@@ -69,6 +69,8 @@ namespace Gongxun.Host
         }
         private async Task<int> MoveAxis(int id,int target)
         {
+            token.ThrowIfCancellationRequested();
+            lifted=null;
             CheckAxis(id,target);
             string a="axis["+(id-5)+"].";
             Frame f=await command("arm "+id+" target "+target+" "+P(a+"rpm"),"ARM id="+id+" state=done");
@@ -88,40 +90,49 @@ namespace Gongxun.Host
             else await Task.WhenAll(settled,duringSettle());
             token.ThrowIfCancellationRequested();
         }
+        // Reuse only this run's most recent lift terminal, not a stored command.
+        private int? lifted;
+        private async Task<int> Raise()
+        {
+            int target=P("safe_lift");
+            int actual=lifted??await MoveAxis(6,target);
+            if(!AtTarget(6,actual,target))actual=await MoveAxis(6,target);
+            if(!AtTarget(6,actual,target))throw new IOException("抬升未到位，实测 "+actual);
+            return actual;
+        }
         public async Task Fold()
         {
-            await Axis(6,P("safe_lift"));
+            await Raise();
             await Axis(7,P("folded_reach"));
             await Axis(5,P("folded_rotate"));
         }
-        private async Task Above(int pose)
-        {
-            await Axis(6,P("safe_lift"));
-            await Axis(7,P("folded_reach"));
-            await ApproachFromRetracted(pose);
-        }
-        private async Task ApproachFromRetracted(int pose)
+        private async Task<int> Above(int pose,int trayIndex=-1)
         {
             string key="pose["+pose+"].";
-            await Axis(5,P(key+"rotate"));
-            await Axis(7,P(key+"reach"));
+            int rotate=P(key+"rotate"),reach=P(key+"reach");
+            CheckAxis(5,rotate);CheckAxis(7,reach);
+            int height=await Raise();
+            if(trayIndex>=0)
+                await Servo(1,P("tray_us["+trayIndex+"]"),()=>Axis(5,rotate));
+            else await Axis(5,rotate);
+            await Axis(7,reach);
+            return height;
         }
-        private async Task<int> Grip(int pose,bool close)
+        private async Task Grip(int pose,bool close)
         {
             await Axis(6,P("pose["+pose+"].lift"));
             await Servo(0,P(close?"closed_us":"open_us"));
-            return await MoveAxis(6,P("safe_lift"));
+            lifted=await Raise();
         }
         // Pose 0 raw, 1..3 tray, 4..6 process, 7..9 result, 10..12 upper layer.
         public async Task Transfer(int slot,int station,bool fromTray)
         {
             if(slot<1 || slot>3 || station<0 || station>12 || (station>0 && station<4))
                 throw new InvalidDataException("槽号或工位无效");
-            await Axis(6,P("safe_lift"));
-            await Servo(1,P("tray_us["+(slot-1)+"]"));
-            await Servo(0,P("open_us"));
             int source=fromTray?slot:station, dest=fromTray?station:slot;
-            await Above(source);
+            bool alreadyOpen=lifted.HasValue;
+            await Above(source,slot-1);
+            if(!alreadyOpen)await Servo(0,P("open_us"));
             await Grip(source,true);
             await Above(dest);
             await Grip(dest,false);
@@ -171,8 +182,8 @@ namespace Gongxun.Host
             double ppr=P("axis[0].ppr");
             int zero=P("folded_rotate");
             int obs=checked(zero+Round((180-v["arm_zero_deg"])*ratio*ppr/360));
-            await Axis(6,P("safe_lift"));
-            await Axis(7,P("folded_reach"));
+            CheckAxis(5,obs);CheckAxis(7,Round(v["view_reach"]));
+            await Raise();
             await Axis(5,obs);
             await Axis(7,Round(v["view_reach"]));
         }
@@ -220,6 +231,7 @@ namespace Gongxun.Host
             double ex=x, ey=y, heading=yaw;
             position(ex,ey,heading);
             bool extended=true;
+            int[] logicalColors=new int[3],physicalSlots=new int[3];
             for(int i=1;i<lines.Length;i++) {
                 string line=lines[i];
                 token.ThrowIfCancellationRequested();
@@ -268,27 +280,37 @@ namespace Gongxun.Host
                         continue;
                     }
                     if(f.Type=="PICK") {
-                        // Consecutive PICK records describe the tray, not the arrival order.
+                        // The plan refers to QR item indices. Resolve the actual tray
+                        // once per batch from what the Pi recorded after placement.
                         var slots=new int[3];
                         while(true) {
-                            int dest,color;
+                            int dest,requestedColor;
                             if(f.Words.Length!=3 || !int.TryParse(f.Word(1),out dest) || dest<1 || dest>3 ||
-                               !int.TryParse(f.Word(2),out color) || color<1 || color>6 || slots[dest-1]!=0)
-                                throw new InvalidDataException("取料槽号或颜色无效");
-                            slots[dest-1]=color;
+                               !int.TryParse(f.Word(2),out requestedColor) || requestedColor<1 || requestedColor>6 || slots[dest-1]!=0)
+                                throw new InvalidDataException("二维码物料序号或颜色无效");
+                            slots[dest-1]=requestedColor;
                             if(i+1==lines.Length || new Frame(lines[i+1]).Type!="PICK")break;
                             f=new Frame(lines[++i]);note(lines[i]);
                         }
-                        await PickByColor(slots);
+                        logicalColors=slots;
+                        await PickByColor(slots,false,true);
+                        physicalSlots=slots.Select(c=>c==0?0:tray.IndexOf((char)('0'+c))+1).ToArray();
                         continue;
                     }
-                    int slot=int.Parse(f.Word(1)), n=int.Parse(f.Word(2));
+                    int item=int.Parse(f.Word(1))-1, n=int.Parse(f.Word(2));
+                    if(item<0 || item>=3 || physicalSlots[item]==0)
+                        throw new InvalidDataException("任务没有对应的入槽记录");
+                    int slot=physicalSlots[item],color=logicalColors[item];
+                    note("任务第 "+(item+1)+" 件 · "+Colors[color-1]+"色 · 实槽 "+slot);
+                    if(tray[slot-1]!=(f.Type=="TAKE"?'0':(char)('0'+color)))
+                        throw new InvalidDataException("实槽记录与任务不符，请核对车槽");
                     if(n>=1 && n<=3 && f.Type=="PLACE") {
                         int layer=int.Parse(f.Word(3));
                         if(layer<0 || layer>2) throw new InvalidDataException("放置层无效");
                         await Transfer(slot,3+3*layer+n,true);
                     } else if(n>=1 && n<=3 && f.Type=="TAKE") await Transfer(slot,3+n,false);
                     else throw new InvalidDataException(line);
+                    await ChangeTray(f.Type=="TAKE"?"take":"place",slot,color);
                 }
             }
             if(extended) await Fold();

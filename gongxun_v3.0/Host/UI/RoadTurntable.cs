@@ -78,7 +78,15 @@ namespace Gongxun.Host
             inputs["pose[0].lift"].Text=lift.ToString();
             Note("已记录 6 轴抓取高度 "+lift+" 脉冲，观察高度保持不变");
         }
-        private int[] SlotColors() { return rawOrder.Select(b=>b.SelectedIndex+1).ToArray(); }
+        private readonly TextBlock trayStatus=UI.Text("树莓派车槽 · 尚未读取",14,UI.Mint);
+        private void ShowTray(string slots)
+        {
+            trayStatus.Text="树莓派记录   "+string.Join("     ",new[]{3,2,1}.Select(i=>{
+                int id=slots[i-1]-'0';
+                return "槽 "+i+" · "+(id==0?"空":id+" 号"+RoadRun.Colors[id-1]);
+            }));
+        }
+        private int[] PickColors() { return rawOrder.Select(b=>b.SelectedIndex+1).ToArray(); }
         private async Task InspectFixed(RoadRun r,bool measure)
         {
             NeedCamera();
@@ -93,32 +101,32 @@ namespace Gongxun.Host
                 RawValue("raw_fixed_min",hit.Radius*3/4); RawValue("raw_fixed_max",(hit.Radius*5+3)/4);
                 Note(summary+" · 已填固定窗口，核对后点保存本机");
             } else {
-                var slots=SlotColors();
-                int slot=Array.IndexOf(slots,hit.Color)+1;
-                Note(summary+(slots.Distinct().Count()!=3?" · 车槽颜色重复":slot==0?" · 未分配槽位":" → 槽 "+slot));
+                Note(summary+(PickColors().Contains(hit.Color)?" · 在待抓颜色中":" · 非本轮颜色"));
             }
         }
         private FrameworkElement TurntablePanel()
         {
             int[] order={5,4,1};
             var row=new WrapPanel();
+            row.Children.Add(UI.Label("待抓颜色"));
             for(int i=0;i<3;i++) {
-                row.Children.Add(UI.Label("槽 "+(i+1)));
                 rawOrder[i].SelectedIndex=order[i]-1;
                 row.Children.Add(rawOrder[i]);
             }
             row.Children.Add(UI.Button("只测停稳与颜色",()=>Run("检测停稳",r=>InspectFixed(r,false),false)));
-            row.Children.Add(UI.Button("任抓一件 · 按色入槽",()=>Run("单件分槽",async r=>{
-                NeedCamera();await r.PickByColor(SlotColors(),true);await r.Fold();
+            row.Children.Add(UI.Button("抓一件入下一槽",()=>Run("单件入槽",async r=>{
+                NeedCamera();await r.PickByColor(PickColors(),true);
             })));
-            row.Children.Add(UI.Button("连抓三件 · 按色入槽",()=>Run("三件分槽",async r=>{
-                NeedCamera();await r.PickByColor(SlotColors());await r.Fold();
+            row.Children.Add(UI.Button("连续抓满 3 → 2 → 1",()=>Run("连续入槽",async r=>{
+                NeedCamera();await r.PickByColor(PickColors());
             }),true));
             var panel=new StackPanel();
-            panel.Children.Add(Row(UI.Text("转盘抓取",16,UI.Mint),UI.Label("   先到先抓 · 下拉框指定各槽颜色 · 观察 6 轴为上电零位 0")));
+            panel.Children.Add(Row(UI.Text("转盘抓取",16,UI.Mint),UI.Label("   先到先抓 · 依次放槽 3、2、1 · 观察 6 轴为上电零位 0")));
             panel.Children.Add(Row(UI.Button("起点 → 转盘区",()=>Run("转盘直达",ToRaw),true),
                 rawStart,UI.Label("从起点出发 · 自动收臂 · 到站停车，不扫码、不抓取")));
             panel.Children.Add(row);
+            panel.Children.Add(Row(UI.Button("读取记录",()=>Run("读取车槽",r=>r.ReadTray(),false)),
+                UI.Button("实物已清空，清记录",()=>Run("清空车槽记录",r=>r.ClearTray(),false)),trayStatus));
             panel.Children.Add(Row(UI.Button("到转盘观察位",()=>Run("转盘观察",r=>r.RawView())),
                 UI.Button("用当前物料标定窗口",()=>Run("标定窗口",r=>InspectFixed(r,true),false)),
                 UI.Button("记录当前观察位",()=>Run("记录观察位",TeachView,false)),
@@ -149,7 +157,7 @@ namespace Gongxun.Host
             }
             var right=new StackPanel();
             right.Children.Add(fields);
-            var hint=UI.Label("固定等停，按到达顺序取料。先下降夹紧，抬起后按停稳帧的颜色转槽、放料。调试用上方配色，比赛用当轮二维码。标定窗口只读画面，不动底盘。");
+            var hint=UI.Label("调试选三种颜色，比赛读取二维码。夹紧抬升后直达车槽，放完由树莓派记色。单件可接着抓，抓满前先核对实物。调试完成停在槽上方，行车前请收臂。");
             hint.TextWrapping=TextWrapping.Wrap;right.Children.Add(hint);
             body.Children.Add(right);panel.Children.Add(body);
             return UI.Box(panel);

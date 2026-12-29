@@ -130,10 +130,10 @@ namespace Gongxun.Host
 
             desk.Select(2);w.UpdateLayout();
             var pickColors=Children<ComboBox>(w).Where(c=>c.Items.Count==6 && Convert.ToString(c.Items[0])=="红").ToArray();
-            Check(pickColors.Select(c=>c.SelectedIndex).SequenceEqual(new[]{4,3,0}),"black green red default tray order");
+            Check(pickColors.Select(c=>c.SelectedIndex).SequenceEqual(new[]{4,3,0}),"black green red default allowed colours");
             Check(!Children<CheckBox>(w).Any(c=>Convert.ToString(c.Content)=="比赛也跟踪"),"no tracking switch");
             var actions=Children<Button>(w).Select(b=>Convert.ToString(b.Content)).ToArray();
-            foreach(string label in new[]{"任抓一件 · 按色入槽","连抓三件 · 按色入槽","只测停稳与颜色","用当前物料标定窗口","起点 → 转盘区"})
+            foreach(string label in new[]{"抓一件入下一槽","连续抓满 3 → 2 → 1","读取记录","实物已清空，清记录","只测停稳与颜色","用当前物料标定窗口","起点 → 转盘区"})
                 Check(actions.Contains(label),"fixed turntable action "+label);
             foreach(string label in new[]{"只跟踪不下爪","抓第一件 → 槽 1","按顺序抓取入槽","识别第一色","静盘标定中心与响应"})
                 Check(!actions.Contains(label),"old tracking action "+label);
@@ -281,6 +281,7 @@ namespace Gongxun.Host
             foreach(string dir in new[]{"cw","ccw"})
                 Check(RoadRun.DriveCommand(dir,20)=="manual "+dir+" 20 live","manual rotation "+dir);
             int views=0,colors=0;
+            var raceTray=new TestTray();
             var shifts=new Queue<string>();
             var run=new RoadRun(p,options,(cmd,prefix)=>{
                 requests.Add(cmd);
@@ -293,6 +294,7 @@ namespace Gongxun.Host
                 if(cmd.StartsWith("cfg bench"))reply+=" hash="+p.Hash+" teach=1";
                 return Task.FromResult(new Frame(reply));
             },path=>{
+                if(path.StartsWith("/tray"))return raceTray.Request(path);
                 if(path.StartsWith("/fixed?")) {
                     int color=new[]{6,1,5,5,6,1}[colors++];
                     Check(path.Contains("&tol=60&"),"race uses same wide fixed window");
@@ -315,8 +317,10 @@ namespace Gongxun.Host
             }
             run.Execute(lines.ToArray()).GetAwaiter().GetResult();
             Check(views==6 && colors==6 && requests.Count(s=>s=="cfg hold 2 1980")==24,"two rounds");
-            Check(requests.Where(s=>s.StartsWith("cfg hold 3 ")).Take(3).SequenceEqual(
-                  new[]{2,0,1}.Select(i=>"cfg hold 3 "+p["tray_us["+i+"]"].Value)),"first round uses actual arrival colours");
+            Check(requests.Where(s=>s.StartsWith("cfg hold 3 ")).SequenceEqual(
+                  new[]{3,2,1, 2,1,3, 2,1,3, 2,1,3, 3,2,1, 1,3,2, 1,3,2, 1,3,2}
+                  .Select(i=>"cfg hold 3 "+p["tray_us["+(i-1)+"]"].Value)) &&
+                  raceTray.Slots=="000","resolve both QR orders through the recorded slots for process, return and result");
             Check(requests.Contains("turn cw 3 20") && requests.Contains("locmove f 12 20 kf 0"),"vision sequence");
             Check(requests.Count(s=>s.StartsWith("locmove "))>8 &&
                   requests.Where(s=>s.StartsWith("locmove ")).All(s=>s.EndsWith(" kf 0")) &&
@@ -337,12 +341,35 @@ namespace Gongxun.Host
             Console.WriteLine("PASS Kalman WPF: manual, travel lease, 4 short visual corrections and rechecks");
             Console.WriteLine("PASS road WPF: five pages, COM cancellation, calibration, two batches, 24 transfers, 4 alignments");
         }
+        private sealed class TestTray
+        {
+            public string Slots="000";
+            public Task<string> Request(string path)
+            {
+                if(path!="/tray") {
+                    var q=path.Split('?')[1].Split('&').Select(s=>s.Split('=')).ToDictionary(a=>a[0],a=>a[1]);
+                    Check(q["before"]==Slots,"tray change based on confirmed record");
+                    int i=int.Parse(q["slot"])-1;
+                    if(q["op"]=="clear")Slots="000";
+                    else {
+                        bool place=q["op"]=="place";
+                        Check(Slots[i]==(place?q["color"][0]:'0'),"occupied slot or wrong colour");
+                        if(q["op"]=="load")Check(i==Slots.LastIndexOf('0'),"load 3 then 2 then 1");
+                        Slots=Slots.Remove(i,1).Insert(i,place?"0":q["color"]);
+                    }
+                }
+                return Task.FromResult("TRAY "+Slots);
+            }
+        }
         private static void CheckTurntable(RaceProfile p)
         {
             var v=new Dictionary<string,double>{{"raw_fixed_x",320},{"raw_fixed_y",275},{"raw_fixed_min",45},
                 {"raw_fixed_max",85},{"raw_fixed_ms",60},{"pick_tol",60}};
             p["pose[0].rotate"].Value=4993;p["pose[0].lift"].Value=-3443;p["pose[0].reach"].Value=4064;
             p["tray_us[0]"].Value=1800;p["tray_us[1]"].Value=1180;p["tray_us[2]"].Value=480;
+            for(int i=1;i<=3;i++)p["pose["+i+"].reach"].Value=3600;
+            var tray=new TestTray();
+            bool wrongHeight=false;
             int[] pos={4993,0,4064};
             var commands=new List<string>();
             var replies=new Queue<string>();
@@ -355,11 +382,13 @@ namespace Gongxun.Host
                 if(a[0]=="arm") {
                     int i=int.Parse(a[1])-5;
                     if(a[2]=="target")pos[i]=int.Parse(a[3]);
+                    if(wrongHeight && i==1 && pos[1]==0)pos[1]=-200;
                     prefix+=" rpm=0 rel="+pos[i];
                 }
                 if(a[0]=="locmove")prefix+=" loc=kf line=1 delta="+a[2];
                 return Task.FromResult(new Frame(prefix));
             },path=>{
+                if(path.StartsWith("/tray"))return tray.Request(path);
                 Check(path.StartsWith("/fixed?") && path.Contains("&tol=60&") && path.EndsWith("&still_ms=60") &&
                       !path.Contains("color=") && pos.SequenceEqual(new[]{4993,0,4064}),
                       "wait at fixed pose with no colour priority");
@@ -427,34 +456,53 @@ namespace Gongxun.Host
             Check(!commands.TakeWhile(s=>!s.StartsWith("camera ")).Any(s=>s.StartsWith("arm 5 target ") ||
                 s.StartsWith("arm 7 target ")),"already observing does not cycle the arm");
             Check(commands.Where(s=>s.StartsWith("cfg hold 3 ")).SequenceEqual(new[]{
-                "cfg hold 3 480","cfg hold 3 1800","cfg hold 3 1180"}),"red black green -> slots 3 1 2");
+                "cfg hold 3 480","cfg hold 3 1180","cfg hold 3 1800"}) && tray.Slots=="451","red black green -> slots 3 2 1");
+            Check(!commands.Any(s=>s.StartsWith("arm 7 target 0 ")),"no folded reach during station transfers");
             Check(!commands.Any(s=>s.StartsWith("locmove ") || s.StartsWith("turn ")),"no chassis motion");
             int[] arrivals={1,5,4};int count=0;
             for(int i=0;i<commands.Count;i++)if(commands[i].StartsWith("arm 6 target -3443 ")) {
                 Check(commands[i-1]=="camera STOPPED "+arrivals[count]+" 319 279 65 98" &&
                       commands[i+1]=="cfg hold 2 1980" && commands[i+2].StartsWith("arm 6 target 0 ") &&
-                      commands[i+3].StartsWith("cfg hold 3 ") && commands[i+4].StartsWith("arm 7 target 0 ") &&
-                      commands[i+5].StartsWith("arm 5 target "),"close, raise once, index tray and retract, then swing");
+                      commands[i+3].StartsWith("cfg hold 3 ") && commands[i+4].StartsWith("arm 5 target ") &&
+                      commands[i+5].StartsWith("arm 7 target 3600 "),"close, raise once, swing directly, adjust reach");
                 count++;
             }
             Check(count==3 && replies.Count==0 && slots.SequenceEqual(new[]{5,4,1}),"three unique placements");
             Check(commands.Count(s=>s=="cfg hold 2 "+p["open_us"].Value)==4 &&
-                  commands.Count(s=>s.StartsWith("arm 6 target 0 "))==9,
+                  commands.Count(s=>s.StartsWith("arm 6 target 0 "))==7,
                   "one initial open, three releases and no duplicate lift before returning to observe");
             commands.Clear();
+            try {run.PickByColor(slots,true).GetAwaiter().GetResult();throw new Exception("full");}
+            catch(InvalidDataException){Check(commands.Count==0,"full tray rejects before movement");}
+            run.ClearTray().GetAwaiter().GetResult();
             replies.Enqueue("STOPPED 4 320 275 65 98");
             trayWait=new TaskCompletionSource<int>();
             var pickup=run.PickByColor(slots,true);
-            Check(!pickup.IsCompleted && commands.Last().StartsWith("arm 7 target 0 "),
-                  "retract during tray settling but do not swing early");
+            Check(!pickup.IsCompleted && commands.Last().StartsWith("arm 5 target ") && tray.Slots=="000",
+                  "swing after lift while the tray indexes, do not mark loaded yet");
             trayWait.SetResult(0);
             pickup.GetAwaiter().GetResult();
             trayWait=null;
-            Check(commands.Single(s=>s.StartsWith("cfg hold 3 "))=="cfg hold 3 1180","single green can go to slot 2");
+            Check(commands.Single(s=>s.StartsWith("cfg hold 3 "))=="cfg hold 3 480" && tray.Slots=="004","single green -> slot 3");
+            replies.Enqueue("STOPPED 5 320 275 65 98");
+            run.PickByColor(slots,true).GetAwaiter().GetResult();
+            Check(tray.Slots=="054","next single continues from the Pi record");
+            run.ClearTray().GetAwaiter().GetResult();
             commands.Clear();
             replies.Enqueue("STOPPED 4 320 275 65 98");
             run.Execute(new[]{"START 1200 2100 0","PICK 2 4"}).GetAwaiter().GetResult();
-            Check(commands.Contains("cfg hold 3 1180") && replies.Count==0,"race respects actual slot ID");
+            Check(commands.Contains("cfg hold 3 480") && tray.Slots=="004" && replies.Count==0,"QR index 2 is not physical slot 2");
+            run.ClearTray().GetAwaiter().GetResult();
+            commands.Clear();
+            wrongHeight=true;
+            try {run.Transfer(1,4,true).GetAwaiter().GetResult();throw new Exception("invalid lift");}
+            catch(IOException){Check(commands.All(s=>s.StartsWith("arm 6 target ")) && tray.Slots=="000",
+                "a failed lift prevents tray indexing, swing and extension");}
+            wrongHeight=false;
+            foreach(string invalid in new[]{"TRAY 44","TRAY 044","TRAY 078","TRAY 42a","OK 000"}) {
+                try {RoadRun.TrayDigits(invalid);throw new Exception("invalid tray state");}
+                catch(InvalidDataException){}
+            }
             commands.Clear();
             try {run.PickByColor(new[]{5,5,1}).GetAwaiter().GetResult();throw new Exception("duplicate");}
             catch(InvalidDataException) {Check(commands.Count==0,"reject duplicates before motion");}

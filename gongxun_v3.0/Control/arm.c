@@ -239,6 +239,12 @@ ArmError Arm_Prepare(const ArmRequest *r, const ArmSample *s,
     if (r->action == ARM_TARGET) {
         m->target = (int32_t)from_zero(t->point[0], r->target, s->ppr);
         position_pulses(s, m);
+        /* 已抬起的 6 轴可能随回转漂移一个脉冲。沿用无位移路径再读一次，
+         * 不给已停稳的驱动下发一个无法稳定观测进展的微小 FD。 */
+        if (road_request(r) && !r->fold_target && r->id==6U &&
+            r->target==r->manual->safe_lift && (s->flags & 2U) &&
+            distance(s->position,m->target)* (uint64_t)s->ppr <= COUNTS_PER_TURN)
+            m->pulses=0;
         if (!m->pulses) return (s->flags & 2U) ? ARM_OK : ARM_MOVING;
     } else if (r->action == ARM_GOTO) {
         if (!(t->valid & (1U << r->point))) return ARM_UNMARKED;
@@ -286,7 +292,7 @@ ArmError Arm_Prepare(const ArmRequest *r, const ArmSample *s,
     }
     m->emm_accel = ARM_ACCEL;
     if ((s->options & 2U) && road_request(r) && r->action == ARM_TARGET && !r->fold_target) {
-        if (r->id == 6U || r->id == 7U) m->emm_accel = ARM_ROAD_LINEAR_ACCEL;
+        m->emm_accel = r->id==5U ? ARM_ROAD_ROTATE_ACCEL : ARM_ROAD_LINEAR_ACCEL;
         /* Emm V5 每增减 1 RPM 需 (256-acc)*50 us。相对匀速行程，
          * 对称加减速最多多用一次升速时间。只补超时预算，到位即结束。 */
         duration += ((uint32_t)r->rpm * (256U - m->emm_accel) + 19U) / 20U;

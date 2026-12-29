@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.error import HTTPError
 from urllib.parse import urlencode
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -32,6 +32,38 @@ class RoadHTTP(unittest.TestCase):
         url = "http://127.0.0.1:%d/%s?" % (self.server.server_port, path)
         with urlopen(url + urlencode(args), timeout=3) as result:
             return result.read().decode()
+
+    def test_tray_reverse_order_recovery_and_processing(self):
+        from tempfile import TemporaryDirectory
+        from road_tray import Tray
+
+        def write(op, before, slot=0, color=0):
+            url = "http://127.0.0.1:%d/tray?" % self.server.server_port
+            url += urlencode(dict(op=op, before=before, slot=slot, color=color))
+            with urlopen(Request(url, data=b""), timeout=3) as result:
+                return result.read().decode()
+
+        with TemporaryDirectory() as d:
+            path = Path(d)/"tray.txt"
+            self.road.tray = Tray(path)
+            self.assertEqual(self.get("tray"), "TRAY 000")
+            with self.assertRaises(HTTPError):
+                write("load","000",1,5)
+            self.assertEqual(write("load","000",3,4),"TRAY 004")
+            self.road.tray = Tray(path)
+            for args in (("load","000",2,1),("load","004",1,5),("load","004",2,4),
+                         ("place","004",3,1),("take","004",3,5),("load","004",2,7)):
+                with self.assertRaises(HTTPError):
+                    write(*args)
+            self.assertEqual(write("load","004",2,1),"TRAY 014")
+            self.assertEqual(write("load","014",1,5),"TRAY 514")
+            self.assertEqual(write("place","514",2,1),"TRAY 504")
+            self.assertEqual(write("take","504",2,1),"TRAY 514")
+            with self.assertRaises(HTTPError):
+                self.get("tray",op="clear",before="514")
+            self.assertEqual(self.get("tray"),"TRAY 514")
+            self.assertEqual(write("clear","514"),"TRAY 000")
+            self.assertEqual(Tray(path).request(),"TRAY 000")
 
     def test_preparation_and_real_run_are_separate(self):
         self.assertEqual(self.get("status"), "ROAD 1 cameras=1")
