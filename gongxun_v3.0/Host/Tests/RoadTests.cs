@@ -74,7 +74,17 @@ namespace Gongxun.Host
             string testProfileFolder=Path.Combine(root,"Build","RoadDeskTest");
             Directory.CreateDirectory(testProfileFolder);
             string calibration=Directory.GetFiles(Path.Combine(root,"Calibration","process2-20261227"),"*.gx2").Single();
-            File.Copy(calibration,Path.Combine(testProfileFolder,"current.gx2"),true);
+            var profile=new RaceProfile();
+            profile.Load(calibration);
+            Check(profile["servo[1].low"].Value==500,"legacy tray floor preserved on import");
+            Check(!profile.Edit(profile["servo[1].low"],"199") &&
+                  profile.Edit(profile["servo[1].low"],"200"),"tray low bound");
+            for(int slot=0;slot<3;++slot) {
+                var field=profile["tray_us["+slot+"]"];
+                Check(field.Min==200 && field.Max==3500,"tray position range");
+            }
+            Check(profile["servo[0].low"].Min==500 && profile["servo[2].low"].Min==500,"other servos unchanged");
+            profile.Save(Path.Combine(testProfileFolder,"current.gx2"));
             var fake=new LinkTests.Fake();
             var desk=new RoadDesk(root,()=>new SerialLink((port,rate)=>fake));
             Window w=desk.Window;
@@ -119,8 +129,6 @@ namespace Gongxun.Host
             Pump(()=>log.Text.Contains("已取消 模拟急停"));
 
             desk.Select(2);w.UpdateLayout();
-            var profile=new RaceProfile();
-            profile.Load(calibration);
             profile["road_mode"].Value=1;
             fake.Input.Enqueue("PARAM state=info hash="+profile.Hash+" teach=1\r\n");
             Pump(()=>Children<TextBlock>(w).Any(t=>t.Text.Contains("主控已应答")));
@@ -192,6 +200,8 @@ namespace Gongxun.Host
             Pump(()=>moved);
 
             desk.Select(1);w.UpdateLayout();
+            var tray=Children<Slider>(w).Last();
+            Check(tray.Minimum==200 && tray.Maximum==profile["servo[1].high"].Value,"tray slider follows saved profile");
             var axes=Children<Slider>(w).Skip(1).Take(3).ToArray();
             Check(axes.Length==3 && axes.All(s=>!s.IsEnabled),"axis sliders wait for reference");
             fake.Input.Enqueue(sample);
@@ -223,6 +233,10 @@ namespace Gongxun.Host
                 {RoutedEvent=Keyboard.PreviewKeyUpEvent});
             Pump(()=>fake.Writes.Skip(startDrive).Contains("stop\r\n"));
             fake.Input.Enqueue("STOP frames sent; verify wheel speed\r\n");
+            tray.Value=499;
+            tray.Value=200;
+            Pump(()=>fake.Writes.Skip(startDrive).Contains("cfg hold 3 200\r\n"));
+            Console.WriteLine("PASS tray WPF: saved 200 us floor, independent slider and mock COM output");
             w.Close();
 
             var p=new RaceProfile();

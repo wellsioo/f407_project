@@ -660,7 +660,7 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
           <div class="pwm-dot" style="left:50%;background:#1c568c" title="槽2 1500"></div>
           <div class="pwm-dot" style="left:75%;background:#1c568c" title="槽3 2000"></div>
         </div>
-        <div class="pwm-scale"><span>500</span><span>槽1 1000?</span><span>槽2 1500?</span><span>槽3 2000?</span><span>3500</span></div>
+        <div class="pwm-scale"><span>200</span><span>槽1 1000?</span><span>槽2 1500?</span><span>槽3 2000?</span><span>3500 µs</span></div>
       </div>
       <div class="pwm-row">
         <div class="pwm-top"><b>1 · 雷达伸缩 <span class="sub mono">CN2 · servo[2].port=1</span></b><span class="sub">等 <code>350 ms</code></span></div>
@@ -676,7 +676,7 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
   </div>
   <ol class="steps">
     <li>若旧档案的插座与现车接法不符，先点 <kbd>参数与示教 → 恢复实车插座</kbd> 改为 <b>雷达 1、夹爪 2、料盘 3</b>。</li>
-    <li>新档默认允许 500–3500 µs，旧档沿用已保存的范围。实测前核对舵机规格，从已知位置小步试。<br>卸连杆或留安全空间，填保守范围后点 <kbd>下发示教范围</kbd>。在 <kbd>舵机测试</kbd> 用 <code>±10 / ±50</code> 点 <kbd>单路测试 1 s</kbd> 试位置（可勾 <kbd>本目标微调 45 秒</kbd> 省弹窗）。</li>
+    <li>新档料盘允许 200–3500 µs，夹爪和雷达允许 500–3500 µs。导入旧档时沿用已保存的范围。实测前核对舵机规格，从已知位置小步试。<br>卸连杆或留安全空间，填保守范围后点 <kbd>下发示教范围</kbd>。在 <kbd>舵机测试</kbd> 用 <code>±10 / ±50</code> 点 <kbd>单路测试 1 s</kbd> 试位置（可勾 <kbd>本目标微调 45 秒</kbd> 省弹窗）。</li>
     <li>不顶死、不震颤后点 <kbd>记录已测试值</kbd>；带载实测最慢到位时间再加余量作等待时间 <code>wait_ms</code>。</li>
   </ol>
   <details><summary>可选复核：持续保持与释放</summary>
@@ -1199,12 +1199,12 @@ FIELD(closed_us, 1800, 500, 3500)                 /* 夹爪舵机 | 夹紧 | µs
 
 /* 料盘舵机 */
 FIELD(servo[1].port, 3, 0, 4)                     /* 料盘舵机 | 物理插座 | 1–4，0 固定 */
-FIELD(servo[1].low, 500, 500, 3500)               /* 料盘舵机 | 最小脉宽 | µs */
-FIELD(servo[1].high, 3500, 500, 3500)             /* 料盘舵机 | 最大脉宽 | µs */
+FIELD(servo[1].low, 200, 200, 3500)               /* 料盘舵机 | 最小脉宽 | µs */
+FIELD(servo[1].high, 3500, 200, 3500)             /* 料盘舵机 | 最大脉宽 | µs */
 FIELD(servo[1].wait_ms, 250, 40, 2500)            /* 料盘舵机 | 动作等待 | ms */
-FIELD(tray_us[0], 1000, 500, 3500)                /* 料盘舵机 | 车槽 1 | µs */
-FIELD(tray_us[1], 1500, 500, 3500)                /* 料盘舵机 | 车槽 2 | µs */
-FIELD(tray_us[2], 2000, 500, 3500)                /* 料盘舵机 | 车槽 3 | µs */
+FIELD(tray_us[0], 1000, 200, 3500)                /* 料盘舵机 | 车槽 1 | µs */
+FIELD(tray_us[1], 1500, 200, 3500)                /* 料盘舵机 | 车槽 2 | µs */
+FIELD(tray_us[2], 2000, 200, 3500)                /* 料盘舵机 | 车槽 3 | µs */
 
 /* 雷达舵机 */
 FIELD(servo[2].port, 1, 0, 4)                     /* 雷达舵机 | 物理插座 | 1–4，0 固定 */

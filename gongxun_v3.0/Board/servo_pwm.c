@@ -29,7 +29,8 @@ bool Servo_RadarClear(uint16_t width, uint32_t wait_ms)
 
 void Servo_Configure(PwmPort port, uint16_t low, uint16_t high)
 {
-    if ((unsigned)port >= PWM_COUNT || low < SERVO_MIN_US || high > SERVO_MAX_US || low >= high)
+    uint16_t minimum = port == PWM_TRAY ? SERVO_TRAY_MIN_US : SERVO_MIN_US;
+    if ((unsigned)port >= PWM_COUNT || low < minimum || high > SERVO_MAX_US || low >= high)
         return;
     Runtime_Lock();
     sockets[port].lower_us = low;

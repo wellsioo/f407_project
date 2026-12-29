@@ -209,6 +209,15 @@ static void check_road_boot(void)
     assert(!strstr((char *)bytes,"initial=NA"));
     assert(!Axes_Overload(5,600) && Axes_Overload(5,601));
     check_road_translation();
+    command("cfg hold 3 200\n","state=hold port=3 us=200");
+    assert(TIM4->CCR1==200 && (TIM4->CCER & TIM_CCER_CC1E));
+    command("cfg hold 3 199\n","ERR PARAM");
+    command("cfg hold 2 200\n","ERR PARAM");
+    assert(TIM4->CCR1==200);
+    command("cfg hold 3 499\n","state=hold port=3 us=499");
+    assert(TIM4->CCR1==499);
+    command("pwm off\n","PWM off");
+    puts("PASS tray PWM: CN3 200 and 499 us, reject 199 us and claw 200 us");
     check_manual_arm_done("arm 6 target -2200 20\n",20);
     check_manual_arm_done("arm 5 target 80 20\n",20);
     /* Old 10/30 RPM jog rules and the legacy DROP protocol must not reach RoadDesk. */

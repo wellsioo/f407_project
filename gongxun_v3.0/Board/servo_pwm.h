@@ -9,6 +9,7 @@ typedef enum { PWM_CN2, PWM_CN13, PWM_CN3, PWM_U17, PWM_COUNT } PwmPort;
 #define PWM_CLAW  PWM_CN13
 #define PWM_TRAY  PWM_CN3
 #define SERVO_MIN_US 500U
+#define SERVO_TRAY_MIN_US 200U
 #define SERVO_MAX_US 3500U
 void Servo_Configure(PwmPort port, uint16_t low, uint16_t high);
 void Servo_LockAll(void);

@@ -50,6 +50,18 @@ static void configuration(void)
     c.screen_port = 1;
     assert(!strcmp(RaceConfig_Check(&c), "screen_port"));
     c = cfg;
+    c.servo[TRAY].low = 200;
+    for (unsigned slot=0; slot<3; ++slot) {
+        c.tray_us[slot] = 200;
+        assert(!RaceConfig_Check(&c));
+        c.tray_us[slot] = 199;
+        assert(RaceConfig_Check(&c));
+        c.tray_us[slot] = cfg.tray_us[slot];
+    }
+    c.servo[TRAY].low = 500;
+    c.tray_us[0] = 200;
+    assert(!strcmp(RaceConfig_Check(&c),"tray"));
+    c = cfg;
     c.tray_us[1] = c.tray_us[0];
     assert(!strcmp(RaceConfig_Check(&c), "tray_duplicate"));
     c = cfg;
