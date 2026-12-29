@@ -70,7 +70,8 @@ void DebugRace_Boot(uint32_t now)
         Console_Print("DATUM state=skipped reason=reset\r\n");
         return;
     }
-    if (!FixedStart_Begin(&current, true, !current.road_mode && saved->mode == BOOT_MATCH, now))
+    if (!FixedStart_Begin(&current, true, !current.road_mode && saved->mode == BOOT_MATCH,
+                          RaceConfig_HasDatum(&current), now))
         Console_Print("ERR DATUM reason=busy\r\n");
 }
 
@@ -128,7 +129,8 @@ static bool apply_draft(const char *hash, bool bench)
     if (error) Console_Print("ERR PARAM reason=%s\r\n", error);
     else if (!hash_matches(&draft, hash)) Console_Print("ERR PARAM reason=hash\r\n");
     else {
-        if (memcmp(current.drive_x+4,draft.drive_x+4,3*sizeof(int32_t)) != 0 &&
+        if ((memcmp(current.drive_x+4,draft.drive_x+4,3*sizeof(int32_t)) ||
+             memcmp(current.datum_md,draft.datum_md,sizeof(current.datum_md))) &&
             !MotorBus_References(NULL)) { Console_Print("ERR PARAM reason=busy\r\n"); return true; }
         if (draft.road_mode && (!current.road_mode || current.imu_baud!=draft.imu_baud ||
             Serial_Stats(PORT_IMU).baud!=(uint32_t)draft.imu_baud))
@@ -201,9 +203,16 @@ static bool config_command(unsigned n, char **v, uint32_t now)
         else header("saved");
         return true;
     }
-    if (n == 3 && !strcmp(v[1], "datum"))
-        return (applied || teaching) && !editing && hash_matches(&current, v[2]) &&
-               FixedStart_Begin(&current, false, false, now);
+    if (n == 3 && (!strcmp(v[1], "verify") || !strcmp(v[1], "datum"))) {
+        bool verify=v[1][0]=='v';
+        if (!verify && RaceConfig_HasDatum(&current) && !Profile_MatchesDatum(&current)) {
+            Console_Print("ERR DATUM reason=not_saved\r\n");
+            return true;
+        }
+        return (applied || teaching) && !editing && hash_matches(&current,v[2]) &&
+               FixedStart_Begin(&current, Board_PowerOn() && (verify || RaceConfig_HasDatum(&current)),
+                                false, verify, now);
+    }
     if (n == 2 && !strcmp(v[1], "begin")) {
         draft = current;
         editing = true;
@@ -425,7 +434,7 @@ static const char *fold_command(unsigned argc, char **argv, uint32_t now)
     if (current.road_mode)
         for (unsigned i=0; i<ARM_AXES; ++i)
             if (rpm > (unsigned)current.axis[i].rpm) return "speed";
-    ArmFold_Begin(&current, (uint16_t)rpm, now);
+    ArmFold_Begin(&current, (uint16_t)rpm, false, now);
     return NULL;
 }
 

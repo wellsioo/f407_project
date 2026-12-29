@@ -9,6 +9,7 @@ namespace Gongxun.Host
 {
     internal sealed class LiveTuning
     {
+        private const int EndpointMarginPulses=32;
         private sealed class Output
         {
             public Slider Slider;
@@ -16,6 +17,7 @@ namespace Gongxun.Host
             public TextBox Rpm;
             public int? Pending;
             public int Port;
+            public bool Referenced;
         }
 
         private static readonly string[] Directions = {"f", "b", "l", "r", "ccw", "cw"};
@@ -36,7 +38,7 @@ namespace Gongxun.Host
 
         public FrameworkElement View { get; private set; }
 
-        public LiveTuning(RaceProfile profile, Func<string,bool> send, Action<string> log)
+        public LiveTuning(RaceProfile profile, Func<string,bool> send, Action<string> log, Action openConnections)
         {
             this.profile = profile;
             this.send = send;
@@ -83,6 +85,8 @@ namespace Gongxun.Host
             };
 
             var motors = Section(panel,"机械臂与摄像头机构");
+            motors.Children.Add(UI.Row(UI.Label("读到相对位置后可调试。请在串口页确认初始姿态。"),
+                UI.Button("前往串口页确认上电",openConnections)));
             var names = new [] {"5 轴 · 回转", "6 轴 · 升降", "7 轴 · 摄像头伸缩"};
             for (int i=0; i<axes.Length; ++i) axes[i] = AddOutput(motors,names[i],true);
             var pwm = Section(panel,"舵机输出");
@@ -139,14 +143,18 @@ namespace Gongxun.Host
         {
             int min = profile[key+low].Value, max = profile[key+high].Value;
             output.Pending = null;
-            output.Slider.IsEnabled = min < max && output.Port > 0;
+            output.Slider.IsEnabled = min < max && output.Port > 0 && (output.Rpm==null || output.Referenced);
             if (min >= max) {
                 output.Range.Text = "上下限无效";
                 return;
             }
-            output.Slider.Minimum = min;
-            output.Slider.Maximum = max;
-            output.Range.Text = Number((int)output.Slider.Value) + unit + "  [" + Number(min) + ", " + Number(max) + "]";
+            int margin=output.Rpm==null?0:Math.Min(EndpointMarginPulses,(max-min-1)/2);
+            output.Slider.Minimum = min+margin;
+            output.Slider.Maximum = max-margin;
+            output.Range.Text = Number((int)output.Slider.Value) + unit + "  [" +
+                Number(min+margin) + ", " + Number(max-margin) + "]";
+            if(output.Rpm!=null)output.Slider.ToolTip="固件软限位 ["+Number(min)+", "+Number(max)+
+                "] 脉冲，两端各留 "+Number(margin)+" 脉冲";
         }
 
         public void RefreshLimits()
@@ -261,7 +269,7 @@ namespace Gongxun.Host
 
         private bool TryAxis(Output axis, long now)
         {
-            if (!axis.Pending.HasValue) return false;
+            if (!axis.Referenced || !axis.Pending.HasValue) return false;
             int target = axis.Pending.Value;
             axis.Pending = null;
             int rpm;
@@ -304,18 +312,54 @@ namespace Gongxun.Host
                 return;
             }
             var axis = axes[id-5];
-            if (error) axis.Feedback.Text = line;
+            string state=frame.Get("state");
+            if (error) {
+                string reason=frame.Get("reason");
+                if(reason=="limit") {
+                    foreach(var output in axes)output.Pending=null;
+                    foreach(var output in servos)output.Pending=null;
+                    SetAxisReference(axis,false,0);
+                    axis.Feedback.Text="触发限位，已中止 · "+line;
+                } else if(reason=="unreferenced" || reason=="changed") {
+                    SetAxisReference(axis,false,0);
+                    axis.Feedback.Text="相对基准失效 · 请对齐收车标记后确认上电";
+                } else axis.Feedback.Text=line;
+            }
             else {
+                int relative;
+                bool referenced=int.TryParse(frame.Get("rel"),out relative);
+                string key="axis["+(id-5)+"].";
+                bool outside=referenced && (relative<profile[key+"min"].Value || relative>profile[key+"max"].Value);
+                if(state=="read" || state=="done") SetAxisReference(axis,referenced && !outside,relative);
                 string angle = id == 5 ? "   电机单圈绝对角 " + frame.Scaled("abs_md",1000,"°") : "";
-                axis.Feedback.Text = "相对编码 " + frame.Get("rel") + angle + "   实测 " +
-                    frame.Get("rpm") + " RPM   " + frame.Get("state") + "   状态字 " + frame.Get("flags") + (frame.Get("ma")=="NA" ? "" : "   "+frame.Get("ma")+" mA");
+                if(id==5 && referenced) {
+                    double relativeAngle=(relative-(double)profile["folded_rotate"].Value)*360/profile["axis[0].ppr"].Value;
+                    angle="   电机相对收车位 "+relativeAngle.ToString("0.###",CultureInfo.InvariantCulture)+"°"+angle;
+                }
+                string position=referenced?"相对编码 "+relative+" 脉冲":"未建立相对基准";
+                if(outside)position+=" · 超出软限位";
+                axis.Feedback.Text = position + angle + "   实测 " + frame.Get("rpm") +
+                    " RPM   " + state + "   状态字 " + frame.Get("flags") + (frame.Get("ma")=="NA" ? "" : "   "+frame.Get("ma")+" mA");
             }
             if (id != armId) return;
-            string state = frame.Get("state");
             if (error || (armMoving ? state == "done" : state == "read")) {
                 armId = 0;
                 armMoving = false;
             }
+        }
+
+        private void SetAxisReference(Output axis, bool referenced, int relative)
+        {
+            if(!referenced)axis.Pending=null;
+            else if(!axis.Referenced) {
+                // Seed a newly enabled slider from readback without sending a target.
+                updating=true;
+                try {axis.Slider.Value=relative;}
+                finally {updating=false;}
+            }
+            axis.Referenced=referenced;
+            string key="axis["+(axis.Port-5)+"].";
+            axis.Slider.IsEnabled=referenced && profile[key+"min"].Value<profile[key+"max"].Value;
         }
 
         public void Reset()
@@ -323,7 +367,10 @@ namespace Gongxun.Host
             ReleaseDrive();
             driveStopping = false;
             if (armMoving) send("stop");
-            foreach (var axis in axes) axis.Pending = null;
+            foreach (var axis in axes) {
+                SetAxisReference(axis,false,0);
+                axis.Feedback.Text="等待读取相对基准";
+            }
             foreach (var servo in servos) servo.Pending = null;
             armId = 0;
             armMoving = false;

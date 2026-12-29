@@ -58,6 +58,8 @@ typedef struct RaceConfig {
     int32_t x_ramp[7]; /* RPM/s */
     int32_t finish_rpm[3]; /* 0 保持原速，否则长行程末段限速 */
     int32_t road_mode, boot_md, boot_rpm, encoder_sign, torque_mnm, kt[7];
+    int32_t datum_md[ARM_AXES]; /* 持久化的 5、6、7 轴单圈基准，-1 为未采集 */
+    int32_t boot_signs; /* -1 未核对，bit 0..2 表示对应轴的编码与脉冲反向 */
 } RaceConfig;
 
 typedef struct {
@@ -79,6 +81,7 @@ const char *RaceConfig_CheckBench(const RaceConfig *cfg);
 const char *RaceConfig_CheckRoute(const RaceConfig *cfg);
 const char *RaceConfig_Check(const RaceConfig *cfg);
 bool RaceConfig_InRange(const RaceConfig *cfg, ArmAxis axis, int32_t pulses);
+bool RaceConfig_HasDatum(const RaceConfig *cfg);
 /* 基于三轴当前真实脉冲 pos[ARM_AXES] 检查本次单轴目标是否满足防砸车/防低位横扫约束。 */
 int32_t RaceConfig_TrayFloor(const RaceConfig *cfg);
 bool RaceConfig_StationJog(const RaceConfig *cfg, int32_t rotate, int32_t reach);

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
@@ -15,7 +16,7 @@ namespace Gongxun.Host
 {
     internal sealed partial class RoadDesk
     {
-        private bool online,fetching;
+        private bool online,fetching,connectingPi;
         private DateTime nextImage;
         private string endpoint;
         private readonly Image preview=new Image {Stretch=Stretch.Uniform,MaxHeight=390};
@@ -47,19 +48,36 @@ namespace Gongxun.Host
                 using(var reader=new StreamReader(e.Response.GetResponseStream()))throw new IOException(reader.ReadToEnd());
             }
         }
+        internal static Tuple<string,string> ProbeRoad(string host, int port=8766)
+        {
+            if(Uri.CheckHostName(host)==UriHostNameType.Unknown)throw new IOException("请填写主机名或 IP");
+            IPAddress literal;
+            var addresses=IPAddress.TryParse(host,out literal)?new[]{literal}:Dns.GetHostAddresses(host);
+            WebException failure=null;
+            // The Pi service listens on IPv4. A .local name can also advertise IPv6 addresses.
+            foreach(var ip in addresses.Distinct().OrderBy(ip=>ip.AddressFamily!=AddressFamily.InterNetwork)) {
+                string url=new UriBuilder(Uri.UriSchemeHttp,ip.ToString(),port).Uri.GetLeftPart(UriPartial.Authority);
+                try {
+                    string info=Encoding.UTF8.GetString(Download(url+"/status")).Trim();
+                    if(!info.StartsWith("ROAD 1 ",StringComparison.Ordinal))throw new IOException("未找到无雷达服务");
+                    return Tuple.Create(url,info);
+                } catch(WebException e) {failure=e;}
+            }
+            throw new IOException("树莓派 "+host+" 的 "+port+" 端口未响应"+(failure==null?"":" · "+failure.Message),failure);
+        }
         private async Task ConnectPi()
         {
-            if(owner!=null)return;
+            if(owner!=null || connectingPi)return;
+            connectingPi=true;
             try {
                 string host=address.Text.Trim();
-                if(Uri.CheckHostName(host)==UriHostNameType.Unknown)throw new IOException("请填写主机名或 IP");
-                string url="http://"+host+":8766";
-                string info=await Task.Run(()=>Encoding.UTF8.GetString(Download(url+"/status")));
-                if(!info.StartsWith("ROAD 1 "))throw new IOException("未找到无雷达服务");
-                if(endpoint!=url)InvalidatePlan();
-                endpoint=url;online=true;network.Text=info.EndsWith("=1")?"树莓派 · 双摄在线":"树莓派 · 相机待就绪";
-                SaveSettings();Note("已连接 "+host);
+                var reply=await Task.Run(()=>ProbeRoad(host));
+                if(endpoint!=reply.Item1)InvalidatePlan();
+                endpoint=reply.Item1;online=true;
+                network.Text=reply.Item2=="ROAD 1 cameras=1"?"树莓派 · 双摄在线":"树莓派 · 相机待就绪";
+                SaveSettings();Note("已连接 "+host+" · "+endpoint);
             } catch(Exception e){online=false;network.Text="树莓派离线";Note(e.Message);}
+            finally {connectingPi=false;}
         }
         private async Task<string> Request(string path)
         {

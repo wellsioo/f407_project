@@ -81,7 +81,8 @@ void ArmLink_Fail(ArmError error)
     }
     if (job.teach && job.teach->valid && job.moving && job.acknowledged &&
         (error == ARM_OVERSHOOT || error == ARM_CANCELED ||
-         (job.keep_on_position_fault && (error == ARM_STALLED || error == ARM_TIMEOUT))) &&
+         (job.keep_on_position_fault && (error == ARM_STALLED || error == ARM_TIMEOUT ||
+                                         error == ARM_LIMIT))) &&
         Arm_Health(&job.report.sample) == ARM_OK) {
         int32_t pos = job.report.sample.position;
         /* 已确认的定位可在最后回读与原目标之间制动。越目标后只容许正常漂移。 */
@@ -115,9 +116,14 @@ static ArmLinkStep fail(ArmError error)
 static ArmLinkStep position_fault(ArmError error, uint32_t now)
 {
     const ArmSample *s = &job.report.sample;
-    /* 到位失败不等于丢坐标。只信任近期完整、健康、在软限位内的运动位置。 */
+    int64_t position = s->position;
+    bool in_range = position>=job.move.lower && position<=job.move.upper;
+    /* 软件限位仍立即停车。仅在边界附近的完整健康回读上保留坐标。 */
+    bool near_limit = Axes_Road() && error==ARM_LIMIT && !in_range &&
+        position>=(int64_t)job.move.lower-ARM_REFERENCE_DRIFT_COUNTS &&
+        position<=(int64_t)job.move.upper+ARM_REFERENCE_DRIFT_COUNTS;
     job.keep_on_position_fault = job.position_seen && now-job.position_ms<=120U &&
-        job.move.bounded && s->position>=job.move.lower && s->position<=job.move.upper;
+        job.move.bounded && (in_range || near_limit);
     if (job.keep_on_position_fault && job.report.has_limits && Arm_Health(s)==ARM_OK)
         Arm_Describe(job.teach,&job.report);
     return fail(error);
@@ -376,13 +382,13 @@ static ArmLinkStep receive(uint32_t now)
             if (r->magnitude > 5000U) return fail(ARM_PROTOCOL);
             s->rpm = (int16_t)(r->negative ? -(int32_t)r->magnitude : (int32_t)r->magnitude);
             job.phase = Axes_Monitor() ? CURRENT_MA :
-                (Axes_Road() && job.query_id==5 ? ABSOLUTE : POSITION);
+                ((Axes_Road() && job.query_id==5) || job.request.read_absolute ? ABSOLUTE : POSITION);
             break;
         case CURRENT_MA:
             job.report.phase_ma=(uint16_t)r->magnitude;
             if (Arm_IsMotion(&job.request) && Axes_Overload(job.query_id,r->magnitude))
                 return fail(ARM_OVERLOAD);
-            job.phase=job.query_id==5 ? ABSOLUTE : POSITION;
+            job.phase=(job.query_id==5 || job.request.read_absolute) ? ABSOLUTE : POSITION;
             break;
         case ABSOLUTE:
             job.report.absolute=(uint16_t)r->magnitude;

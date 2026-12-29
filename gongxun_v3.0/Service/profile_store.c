@@ -17,6 +17,11 @@ static unsigned active_sector, next_slot;
 static uint32_t data[SLOT_WORDS]; /* 静态工作区，避免压入 debug 任务栈 */
 
 const SavedProfile *Profile_Saved(void) { return &saved; }
+bool Profile_MatchesDatum(const RaceConfig *cfg)
+{
+    return saved.generation && !saved.recovered && RaceConfig_HasDatum(cfg) &&
+           !memcmp(cfg->datum_md,saved.datum_md,sizeof(saved.datum_md));
+}
 
 static uint32_t checksum(const uint32_t *p, unsigned n)
 {
@@ -44,7 +49,8 @@ static bool decode(const volatile uint32_t *src, RaceConfig *candidate, bool *re
     unsigned i, count = src[COUNT], tail = PAYLOAD + count;
     /* 兼容未带 PID 或车槽独立限深的旧版，先按原来的长度校验，再用默认值补齐。 */
     if (src[COMMIT] != RECORD_TAG || src[FORMAT] != FORMAT_VERSION ||
-        (count != race_field_count && count != 151U && count != 134U && count != 133U && count != 129U) || tail >= SLOT_WORDS) return false;
+        (count != race_field_count && count != 166U && count != 163U && count != 151U && count != 134U &&
+         count != 133U && count != 129U) || tail >= SLOT_WORDS) return false;
     for (i = SEQUENCE; i <= tail; ++i) data[i] = src[i];
     if (data[MODE] > BOOT_TEACH_MARKS || checksum(data+SEQUENCE, tail-SEQUENCE) != data[tail])
         return false;
@@ -75,7 +81,7 @@ static bool decode(const volatile uint32_t *src, RaceConfig *candidate, bool *re
     return !issue;
 }
 
-static void remember(unsigned sector, unsigned index)
+static void remember(unsigned sector, unsigned index, const RaceConfig *cfg)
 {
     active_sector = sector;
     next_slot = index + 1U;
@@ -84,6 +90,7 @@ static void remember(unsigned sector, unsigned index)
     saved.measured = data[MASK];
     saved.mode = (BootMode)data[MODE];
     saved.recovered = false;
+    memcpy(saved.datum_md,cfg->datum_md,sizeof(saved.datum_md));
 }
 
 bool Profile_Load(RaceConfig *cfg)
@@ -108,7 +115,7 @@ bool Profile_Load(RaceConfig *cfg)
             valid[sector-PROFILE_SECTOR_A] = slot;
             if (n > saved.generation) {
                 *cfg = candidate;
-                remember(sector, slot-1U);
+                remember(sector, slot-1U, &candidate);
                 legacy_review = review;
             }
             break;
@@ -159,6 +166,6 @@ const char *Profile_Save(const RaceConfig *cfg, unsigned measured, BootMode mode
         saved.recovered = true;
         return "profile_write";
     }
-    remember(sector, slot);
+    remember(sector, slot, cfg);
     return NULL;
 }

@@ -5,7 +5,6 @@
 
 #define COUNTS_PER_TURN 65536L
 #define SETTLED_COUNTS 146U  /* 0.8 degrees at the motor */
-#define DRIFT_COUNTS 512U    /* invalidate an unexplained change between commands */
 
 static uint32_t distance(int32_t a, int32_t b)
 {
@@ -21,10 +20,10 @@ void Arm_ExpectStoppedReference(ArmTeaching *t, int32_t current, int32_t endpoin
 
 static bool unexpected_position(const ArmTeaching *t, int32_t pos)
 {
-    if (!t->settle) return distance(pos, t->last) > DRIFT_COUNTS;
+    if (!t->settle) return distance(pos, t->last) > ARM_REFERENCE_DRIFT_COUNTS;
     if (!t->settle_bounded) return false;
-    return (pos < t->settle_lo && distance(pos, t->settle_lo) > DRIFT_COUNTS) ||
-           (pos > t->settle_hi && distance(pos, t->settle_hi) > DRIFT_COUNTS);
+    return (pos < t->settle_lo && distance(pos, t->settle_lo) > ARM_REFERENCE_DRIFT_COUNTS) ||
+           (pos > t->settle_hi && distance(pos, t->settle_hi) > ARM_REFERENCE_DRIFT_COUNTS);
 }
 
 /* Round symmetrically without overflowing near a signed multi-turn boundary. */
@@ -304,7 +303,7 @@ ArmError Arm_Observe(ArmMove *m, const ArmSample *s, uint32_t elapsed, bool *don
         return ARM_LIMIT;
     if (window > SETTLED_COUNTS) window = SETTLED_COUNTS;
     if (error > travel + SETTLED_COUNTS) return ARM_REVERSED;
-    if (!m->bounded && passed && error > DRIFT_COUNTS) return ARM_OVERSHOOT;
+    if (!m->bounded && passed && error > ARM_REFERENCE_DRIFT_COUNTS) return ARM_OVERSHOOT;
     /* 有软限位的定位允许驱动器回到目标，但仍要在规定时间内确认到位。 */
     if (elapsed >= m->timeout_ms)
         return passed && error > window ? ARM_OVERSHOOT : ARM_TIMEOUT;
@@ -335,4 +334,10 @@ void Arm_Describe(const ArmTeaching *t, ArmReport *r)
         if (t->valid & 2U) r->a = as_pulses(t->point[1], t->point[0], r->sample.ppr);
         if (t->valid & 4U) r->b = as_pulses(t->point[2], t->point[0], r->sample.ppr);
     }
+}
+
+int32_t Arm_PhaseDelta(uint16_t absolute, int32_t zero_md)
+{
+    int32_t md=(int32_t)(((uint32_t)absolute*5625U+512U)/1024U);
+    return (md-zero_md+540000)%360000-180000;
 }

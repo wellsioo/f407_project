@@ -2,6 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -40,9 +43,37 @@ namespace Gongxun.Host
             var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bitmap));
             using(var s=File.Create(file))png.Save(s);
         }
+        private static void RoadConnection()
+        {
+            var listener=new TcpListener(IPAddress.Loopback,0);
+            listener.Start();
+            try {
+                int port=((IPEndPoint)listener.LocalEndpoint).Port;
+                var response=Task.Run(()=>{
+                    using(var client=listener.AcceptTcpClient())
+                    using(var stream=client.GetStream())
+                    using(var reader=new StreamReader(stream,Encoding.ASCII)) {
+                        stream.ReadTimeout=3000;
+                        Check(reader.ReadLine()=="GET /status HTTP/1.1","status request");
+                        string line;
+                        do {line=reader.ReadLine();} while(!String.IsNullOrEmpty(line));
+                        byte[] bytes=Encoding.ASCII.GetBytes("HTTP/1.0 200 OK\r\nContent-Length: 16\r\n\r\nROAD 1 cameras=1");
+                        stream.Write(bytes,0,bytes.Length);
+                    }
+                });
+                var result=RoadDesk.ProbeRoad("localhost",port);
+                response.GetAwaiter().GetResult();
+                Check(result.Item1=="http://127.0.0.1:"+port && result.Item2=="ROAD 1 cameras=1","IPv4 road service");
+            } finally {listener.Stop();}
+        }
         public static void Run(string folder)
         {
+            RoadConnection();
             string root=Path.GetFullPath(Path.Combine(folder,"..",".."));
+            string testProfileFolder=Path.Combine(root,"Build","RoadDeskTest");
+            Directory.CreateDirectory(testProfileFolder);
+            string calibration=Directory.GetFiles(Path.Combine(root,"Calibration","process2-20261227"),"*.gx2").Single();
+            File.Copy(calibration,Path.Combine(testProfileFolder,"current.gx2"),true);
             var fake=new LinkTests.Fake();
             var desk=new RoadDesk(root,()=>new SerialLink((port,rate)=>fake));
             Window w=desk.Window;
@@ -56,9 +87,27 @@ namespace Gongxun.Host
                     Char.IsDigit(Convert.ToString(b.Content)[0]))==12,"12 roads");
             }
             desk.Select(0);w.UpdateLayout();
-            Children<ComboBox>(w).First().Text="COM42";
+            var ports=Children<ComboBox>(w).First();
+            ports.Text="COM42";
             var opening=desk.Open();Pump(()=>opening.IsCompleted && fake.Writes.Count>0);
             Check(fake.Writes.First()=="cfg info\r\n","no unsolicited motion");
+            var portText=ports.Template.FindName("PART_EditableTextBox",ports) as TextBox;
+            Check(portText!=null && portText.IsVisible && portText.Text=="COM42" && !ports.IsEnabled,"connected COM is visible");
+
+            desk.Select(4);w.UpdateLayout();
+            var log=Children<TextBox>(w).Single(t=>t.IsReadOnly);
+            fake.Input.Enqueue(String.Concat(Enumerable.Range(0,85).Select(i=>"ALIVE "+i+"\r\n")));
+            Pump(()=>log.Text.Contains("ALIVE 84"));
+            w.UpdateLayout();
+            Check(log.ExtentHeight-log.ViewportHeight-log.VerticalOffset<=1,"log follows newest at bottom");
+            log.ScrollToVerticalOffset(log.VerticalOffset/2);
+            w.UpdateLayout();
+            double reading=log.VerticalOffset;
+            Check(reading>0 && reading<log.ExtentHeight-log.ViewportHeight,"scrolled back");
+            fake.Input.Enqueue("ALIVE 85\r\n");
+            Pump(()=>log.Text.Contains("ALIVE 85"));
+            w.UpdateLayout();
+            Check(Math.Abs(reading-log.VerticalOffset)<=1,"new log keeps reading position");
             desk.Run("模拟急停",async r=>{await r.Axis(5,5);await r.Axis(6,-50);},false);
             Pump(()=>fake.Writes.Any(s=>s.StartsWith("arm 5 target")));
             fake.Input.Enqueue("ARM id=5 state=moving rel=3\r\n");
@@ -66,6 +115,77 @@ namespace Gongxun.Host
             fake.Input.Enqueue("ARM id=5 state=done rel=5\r\n");
             Pump(()=>fake.Writes.Contains("stop\r\n") && fake.Writes.Contains("pwm off\r\n"));
             Check(!fake.Writes.Any(s=>s.StartsWith("arm 6")),"cancel discards next axis");
+            Pump(()=>log.Text.Contains("已取消 模拟急停"));
+
+            desk.Select(2);w.UpdateLayout();
+            var profile=new RaceProfile();
+            profile.Load(calibration);
+            profile["road_mode"].Value=1;
+            fake.Input.Enqueue("PARAM state=info hash="+profile.Hash+" teach=1\r\n");
+            Pump(()=>Children<TextBlock>(w).Any(t=>t.Text.Contains("主控已应答")));
+            var capture=Children<Button>(w).Single(b=>Convert.ToString(b.Content)=="重置并保存三轴零点");
+            int sentBefore=fake.Writes.Count;
+            capture.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            const string sample="ARM id=5 state=read pos=3 rpm=0 flags=771 micro=16 ppr=3200 rel=NA abs_md=144668\r\n";
+            for(int i=1;i<=2;i++) {
+                for(int id=5;id<=7;id++) {
+                    int reads=i;
+                    string request="arm "+id+" datum\r\n";
+                    Pump(()=>fake.Writes.Skip(sentBefore).Count(s=>s==request)==reads);
+                    fake.Input.Enqueue(sample.Replace("id=5","id="+id).Replace("144668",(144668+id-5).ToString()));
+                }
+            }
+            int offset=sentBefore+6;
+            Pump(()=>fake.Writes.Count>offset);
+            Check(fake.Writes[offset++]=="cfg begin\r\n","capture reads all axes before writing");
+            fake.Input.Enqueue("PARAM state=begin\r\n");
+            foreach(var field in profile.Fields) {
+                int index=offset++;
+                Pump(()=>fake.Writes.Count>index);
+                var command=fake.Writes[index].Trim().Split(' ');
+                Check(command[0]=="cfg" && command[1]=="set" && command[2]==field.Key,"upload field order");
+                field.Value=int.Parse(command[3]);
+                fake.Input.Enqueue("PARAM state=set key="+field.Key+" value="+field.Value+"\r\n");
+            }
+            Pump(()=>fake.Writes.Count>offset);
+            Check(fake.Writes[offset++]=="cfg bench "+profile.Hash+"\r\n","captured profile hash");
+            fake.Input.Enqueue("PARAM state=bench hash="+profile.Hash+" teach=1\r\n");
+            Pump(()=>fake.Writes.Count>offset);
+            Check(fake.Writes[offset++]=="cfg save "+profile.Hash+" "+profile.MeasuredMask+" 3\r\n","one flash save");
+            fake.Input.Enqueue("PARAM state=saved saved="+profile.Hash+"\r\n");
+            Pump(()=>fake.Writes.Count>offset);
+            Check(fake.Writes[offset++]=="cfg datum "+profile.Hash+"\r\n","explicit reset also establishes coordinates");
+            fake.Input.Enqueue("DATUM state=ready refs=7\r\n");
+            Pump(()=>Children<TextBlock>(w).Any(t=>t.Text.Contains("三轴零点已保存到主控 Flash")));
+            Check(profile["datum_md[0]"].Value==144668 && profile["datum_md[1]"].Value==144669 &&
+                profile["datum_md[2]"].Value==144670 && profile["boot_rpm"].Value==0,"save all three references without automatic motion");
+
+            desk.Select(0);w.UpdateLayout();
+            var confirm=Children<Button>(w).Single(b=>Convert.ToString(b.Content)=="确认已上电，可以开始运动");
+            confirm.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump(()=>fake.Writes.Count>offset);
+            Check(fake.Writes[offset++]=="cfg verify "+profile.Hash+"\r\n","confirmation only checks readiness");
+            fake.Input.Enqueue("DATUM state=ready refs=7\r\n");
+            Pump(()=>Children<TextBlock>(w).Any(t=>t.Text.Contains("三轴初始姿态已确认，可以开始调试")));
+
+            desk.Select(1);w.UpdateLayout();
+            var axes=Children<Slider>(w).Skip(1).Take(3).ToArray();
+            Check(axes.Length==3 && axes.All(s=>!s.IsEnabled),"axis sliders wait for reference");
+            fake.Input.Enqueue(sample);
+            Pump(()=>Children<TextBlock>(w).Any(t=>t.Text.Contains("未建立相对基准")));
+            Check(axes.All(s=>!s.IsEnabled),"NA is readable but does not enable movement");
+            fake.Input.Enqueue(sample.Replace("rel=NA","rel=123")+
+                sample.Replace("id=5","id=6").Replace("rel=NA","rel=-456")+
+                sample.Replace("id=5","id=7").Replace("rel=NA","rel=789"));
+            Pump(()=>axes.All(s=>s.IsEnabled));
+            Check(axes[0].Value==123 && axes[1].Value==-456 && axes[2].Value==789,"axis sliders reflect readback");
+            Check(axes[0].Minimum==-432 && axes[0].Maximum==7368,"manual endpoints stay inside soft limits");
+            fake.Input.Enqueue(sample.Replace("rel=NA","rel=0"));
+            Pump(()=>Children<TextBlock>(w).Any(t=>t.Text.Contains("电机相对收车位 0°")));
+            fake.Input.Enqueue(sample.Replace("rel=NA","rel=7401"));
+            Pump(()=>!axes[0].IsEnabled);
+            Check(Children<TextBlock>(w).Any(t=>t.Text.Contains("超出软限位")),"out-of-range axis remains disabled");
+            Check(!fake.Writes.Skip(sentBefore).Any(s=>s.Contains(" target ")),"axis readback never launches motion");
             w.Close();
 
             var p=new RaceProfile();

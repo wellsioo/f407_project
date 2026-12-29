@@ -2,9 +2,9 @@
 #define GX_FIXED_START_H
 #include "profile_store.h"
 
-/* 冷启动读取三轴，只有显式保存的非零 boot_rpm 可触发 5 轴旋转。 */
+/* 采样期间不驱动电机。check_only 仅检查状态，保留现有参考。 */
 bool FixedStart_Restore(const RaceConfig *cfg);
-bool FixedStart_Begin(const RaceConfig *cfg, bool power, bool match, uint32_t now);
+bool FixedStart_Begin(const RaceConfig *cfg, bool power, bool match, bool check_only, uint32_t now);
 void FixedStart_Init(void);
 void FixedStart_ReportWheels(void);
 bool FixedStart_Busy(void);

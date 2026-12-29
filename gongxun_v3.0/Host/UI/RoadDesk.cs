@@ -79,7 +79,7 @@ namespace Gongxun.Host
             try { p.Load(file); Note("载入 "+file); }
             catch(Exception e) { p.Load(pack); Note("本地档案无效，已载入实车原档 · "+e.Message); }
             p["road_mode"].Value=1;
-            tuning=new LiveTuning(p,Manual,Note);
+            tuning=new LiveTuning(p,Manual,Note,()=>Select(0));
             ReadSettings();
             if(!testing)RefreshPorts();
             pages=new FrameworkElement[]{Connections(),tuning.View,Calibration(),Dashboard(),LogPage()};
@@ -135,13 +135,20 @@ namespace Gongxun.Host
             list.Children.Add(UI.Label("手机热点 · luffy · 现场服务 8766 端口。开机后点击连接即可，不需要输入密码。"));
             list.Children.Add(new Separator {Margin=new Thickness(0,18,0,18)});
             list.Children.Add(UI.Text("机械臂",19));
-            list.Children.Add(Row(UI.Button("确认当前位置已归零",()=>Run("认当前零点",async r=>{
-                await Exchange("cfg datum "+p.Hash,"DATUM state=ready");}),true),
+            list.Children.Add(Row(UI.Button("确认已上电，可以开始运动",ConfirmPowerReady,true),
                 UI.Button("返回上电初始姿态",()=>Run("返回上电姿态",async r=>{
                     await Exchange("cfg origin "+p.Hash,"DATUM state=origin");await r.Fold();}))));
-            list.Children.Add(UI.Label("认零只建立坐标。返回初始姿态依次抬升、收回、旋转，底盘不移动。"));
+            list.Children.Add(UI.Label("确认上电检查三轴是否在初始姿态 ±80 脉冲内。回零依次抬升、收回、回转。"));
             list.Children.Add(Row(UI.Button("读取主控状态",()=>Send("cfg info")),UI.Button("读取 IMU",()=>Send("imu")),UI.Button("读取上电轮位",()=>Send("wheelorigin"))));
             return Scroll(UI.Box(list));
+        }
+        private void ConfirmPowerReady()
+        {
+            Run("确认上电",async r=>{
+                var reply=await Exchange("cfg verify "+p.Hash,"DATUM state=ready");
+                Note(reply.Get("refs")=="7"?"三轴初始姿态已确认，可以开始调试":
+                    "三轴基准尚未建立，请检查已保存的零点和上电回零设置。");
+            });
         }
         private FrameworkElement LogPage()
         {
@@ -154,9 +161,28 @@ namespace Gongxun.Host
         }
         private void Log(string text)
         {
-            if(logs.Text.Length>240000) logs.Text=logs.Text.Substring(60000);
+            bool visible=selected==4;
+            double offset=logs.VerticalOffset;
+            double horizontal=logs.HorizontalOffset;
+            bool follow=visible && logs.ExtentHeight-logs.ViewportHeight-offset<=1;
+            if(logs.Text.Length>240000) {
+                int cut=logs.Text.IndexOf('\n',60000)+1;
+                if(cut==0)cut=60000;
+                if(visible && !follow) {
+                    Rect nextTop=logs.GetRectFromCharacterIndex(cut);
+                    if(!nextTop.IsEmpty)offset=Math.Max(0,-nextTop.Top);
+                }
+                int start=Math.Max(0,logs.SelectionStart-cut);
+                int end=Math.Max(0,logs.SelectionStart+logs.SelectionLength-cut);
+                logs.Text=logs.Text.Substring(cut);
+                logs.Select(start,end-start);
+            }
             logs.AppendText(DateTime.Now.ToString("HH:mm:ss.fff")+"   "+text+"\r\n");
-            if(selected==4) logs.ScrollToEnd();
+            if(follow) logs.ScrollToEnd();
+            else if(visible) {
+                logs.ScrollToVerticalOffset(offset);
+                logs.ScrollToHorizontalOffset(horizontal);
+            }
         }
         private void Note(string text) {message.Text=text;message.ToolTip=text;Log(text);}
         private void RefreshPorts()
@@ -168,8 +194,10 @@ namespace Gongxun.Host
         internal async Task Open()
         {
             if(opening || link!=null || owner!=null)return;
+            string port=ports.Text.Trim();
+            if(port.Length==0){Note("请选择串口。");return;}
             opening=true;
-            string port=ports.Text;
+            ports.IsEnabled=false;
             var session=create();
             Action<Action> ui=a=>Window.Dispatcher.BeginInvoke(new Action(()=>{if(link==session)a();}));
             session.Received+=s=>ui(()=>Receive(s));
@@ -178,10 +206,10 @@ namespace Gongxun.Host
             try {
                 await Task.Run(()=>session.Open(port,115200));
                 if(!opening || !timer.IsEnabled) {session.Dispose();return;}
-                link=session; status.Text=port+" 已打开";SaveSettings();
+                link=session; ports.Text=port; status.Text=port+" 已打开";SaveSettings();
                 Send("cfg info");
             } catch(Exception e) {session.Dispose(); Note("串口 · "+e.Message);}
-            finally {opening=false;}
+            finally {opening=false;ports.IsEnabled=link==null;}
         }
         private void Disconnect()
         {
@@ -189,6 +217,7 @@ namespace Gongxun.Host
             if(link!=null || owner!=null) Stop();
             if(link!=null) link.Dispose();
             link=null;applied=null;online=false;network.Text="树莓派离线";
+            ports.IsEnabled=true;
             status.Text="串口未连接";InvalidatePlan();
         }
         internal void Stop()
@@ -251,7 +280,7 @@ namespace Gongxun.Host
             if(wait!=null)throw new InvalidOperationException("正在等上一条回包");
             bool target=cmd.StartsWith("arm ") && cmd.Contains(" target ");
             bool travel=cmd.StartsWith("move ") || cmd.StartsWith("turn ");
-            int timeout=travel?68000:5500;
+            int timeout=travel?68000:cmd.StartsWith("cfg verify ",StringComparison.Ordinal)?18000:5500;
             if(target) {
                 string[] args=cmd.Split(' ');
                 timeout=RoadRun.AxisWaitMs(p,int.Parse(args[1]),int.Parse(args[4]));

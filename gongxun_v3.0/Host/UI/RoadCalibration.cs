@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 
@@ -13,6 +14,7 @@ namespace Gongxun.Host
         private readonly Dictionary<string,TextBox> inputs=new Dictionary<string,TextBox>();
         private readonly Dictionary<string,TextBox> extra=new Dictionary<string,TextBox>();
         private readonly Dictionary<string,string> saved=new Dictionary<string,string>();
+        private readonly TextBlock datumAngles=UI.Label("");
         private static readonly string[,] options={
             {"arm_zero_deg","收车时臂角 °","0"},{"motor_per_arm","电机转 / 臂转（含方向）","0"},
             {"view_reach","看环伸出脉冲","1364"},{"align_rpm","校正速度 RPM","20"},
@@ -77,6 +79,7 @@ namespace Gongxun.Host
                 p.Load(dlg.FileName);p["road_mode"].Value=1;
                 foreach(var pair in inputs)pair.Value.Text=RaceProfile.Display(p[pair.Key],p[pair.Key].Value);
                 zone.SelectedIndex=p["zone"].Value-1;
+                ShowDatumAngles();
                 foreach(string line in File.ReadLines(dlg.FileName).Where(s=>s.StartsWith("# road."))) {
                     string[] kv=line.Substring(7).Split('=');
                     if(kv.Length==2 && extra.ContainsKey(kv[0]))extra[kv[0]].Text=kv[1];
@@ -91,6 +94,57 @@ namespace Gongxun.Host
             var row=UI.Row(label,edit,UI.Label(unit));
             row.Width=370;row.Margin=new Thickness(0,3,0,3);return row;
         }
+        private void ShowDatumAngles()
+        {
+            var angles=Enumerable.Range(0,3).Select(i=>p["datum_md["+i+"]"].Value).ToArray();
+            datumAngles.Text=angles.Any(a=>a<0)?"三轴零位未采集":
+                String.Join("  ·  ",angles.Select((angle,i)=>(i+5)+" 轴 "+
+                    (angle/1000.0).ToString("0.###",CultureInfo.InvariantCulture)+"°"));
+        }
+        private int ReadDatumAngle(Frame sample,int axis)
+        {
+            int angle,flags,relative;
+            string id=(axis+5)+" 轴";
+            if(sample.Get("rpm")!="0" || !int.TryParse(sample.Get("flags"),out flags) ||
+               (flags & 0x3F8F)!=0x0303 || sample.Get("ppr")!=p["axis["+axis+"].ppr"].Value.ToString(CultureInfo.InvariantCulture) ||
+               !int.TryParse(sample.Get("abs_md"),out angle) || angle<0 || angle>=360000)
+                throw new InvalidDataException(id+" 未停稳、配置不符或未读到有效单圈角");
+            string folded=new[]{"folded_rotate","safe_lift","folded_reach"}[axis];
+            if(int.TryParse(sample.Get("rel"),out relative) && Math.Abs((long)relative-p[folded].Value)>2)
+                throw new InvalidDataException(id+" 当前相对位置不在收车基准，请先对齐收车标记");
+            return angle;
+        }
+        private async Task ResetArmDatum(RoadRun run)
+        {
+            if(applied!=p.Hash) {
+                await run.Upload(false);
+                Synced();
+            }
+            var angles=new int[3];
+            for(int pass=0;pass<2;pass++) {
+                if(pass==1)await Task.Delay(160,owner.Token);
+                for(int axis=0;axis<3;axis++) {
+                    int id=axis+5;
+                    int angle=ReadDatumAngle(await Exchange("arm "+id+" datum","ARM id="+id+" state=read"),axis);
+                    int drift=Math.Abs(angle-angles[axis]);
+                    if(pass==1 && (long)Math.Min(drift,360000-drift)*p["axis["+axis+"].ppr"].Value>720000)
+                        throw new InvalidDataException(id+" 轴两次读数不一致，请停稳后再采集");
+                    angles[axis]=angle;
+                }
+            }
+            for(int i=0;i<3;i++)p["datum_md["+i+"]"].Value=angles[i];
+            p["boot_md"].Value=angles[0];
+            foreach(string key in new[]{"folded_rotate","safe_lift","folded_reach"})
+                inputs[key].Text=RaceProfile.Display(p[key],0);
+            applied=null;
+            ShowDatumAngles();
+            await run.Upload(true);
+            Synced();
+            SaveFile(false);
+            var reply=await Exchange("cfg datum "+p.Hash,"DATUM state=ready");
+            if(reply.Get("refs")!="7")throw new InvalidDataException("已保存零点，当前坐标未建立");
+            Note("三轴零点已保存到主控 Flash，当前坐标已建立。");
+        }
         private FrameworkElement Calibration()
         {
             var d=new DockPanel();
@@ -98,6 +152,10 @@ namespace Gongxun.Host
                 UI.Button("下发当前参数",()=>Run("下发",async r=>{await r.Upload(false); Synced();SaveFile(false);},false),true),
                 UI.Button("写入主控 · 下次上电生效",()=>Run("写入主控",async r=>{await r.Upload(true);Synced();SaveFile(false);},false))));
             var panel=new StackPanel();
+            panel.Children.Add(Row(UI.Button("重置并保存三轴零点",()=>Run("重置三轴零点",ResetArmDatum,false)),
+                UI.Label("仅在重新标定零点时使用。上电回零前须确认三个电机方向。")));
+            panel.Children.Add(datumAngles);
+            ShowDatumAngles();
             var tests=new StackPanel();
             var direction=UI.Select(95,"前进","后退","左移","右移","左转","右转");
             var distance=UI.Entry("300",76);
@@ -134,16 +192,19 @@ namespace Gongxun.Host
                 input.TextChanged+=delegate {InvalidatePlan();};
             }
             panel.Children.Add(vision);
-            panel.Children.Add(UI.Label("传动比、像素响应和扭矩系数需实测。上电转速 0 禁止自动旋转，扭矩阈值 0 关闭估算保护。"));
+            panel.Children.Add(UI.Label("传动比、像素响应和扭矩系数需实测。扭矩阈值 0 关闭估算保护。"));
             foreach(string group in p.Groups) {
                 if(group.Contains("雷达") || group=="容错与联调") continue;
                 var fields=new WrapPanel();
                 foreach(var f in p.Fields.Where(q=>q.Group==group)) {
                     if(f.Key=="road_mode" || f.Key=="tray_depth" || f.Key.StartsWith("finish_rpm") ||
+                        f.Key=="boot_md" || f.Key=="encoder_sign" || f.Key.StartsWith("datum_md[") ||
                         f.Key=="scan_ms" || f.Key=="park_each" || f.Key=="guard_ms")continue;
                     var input=UI.Entry(RaceProfile.Display(f,f.Value),87);
                     inputs[f.Key]=input;
                     input.ToolTip=f.Key+"  ·  "+RaceProfile.Display(f,f.Min)+" … "+RaceProfile.Display(f,f.Max)+" "+RaceProfile.Unit(f);
+                    if(f.Key=="boot_signs")
+                        input.ToolTip="方向实测后填写。反向轴加对应值：5 轴 1，6 轴 2，7 轴 4。同向轴加 0。-1 表示未核对。";
                     input.TextChanged+=delegate {
                         bool ok=p.EditDisplay(f,input.Text);
                         input.Foreground=ok?UI.Light:UI.Red;

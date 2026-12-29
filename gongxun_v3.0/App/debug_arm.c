@@ -15,6 +15,10 @@ bool DebugArm_Parse(unsigned argc, char **v, ArmRequest *r)
     r->id = (uint8_t)id;
     if (argc == 3U) {
         if (!strcmp(v[2],"read")) r->action = ARM_READ;
+        else if (Axes_Road() && !strcmp(v[2],"datum")) {
+            r->action=ARM_READ;
+            r->read_absolute=true;
+        }
         else if (!strcmp(v[2],"zero")) r->action = ARM_ZERO;
         else if (!strcmp(v[2],"clear")) r->action = ARM_CLEAR;
         else return false;

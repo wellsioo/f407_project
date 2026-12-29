@@ -3,6 +3,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/* Encoder drift allowed when checking an existing reference after stopping. */
+#define ARM_REFERENCE_DRIFT_COUNTS 512U
+
 /* Positions are signed normalized motor counts (65536/rev). Only the UI and FD commands
  * use motor pulses. No mechanical zero, transmission or polarity is assumed. */
 typedef enum { ARM_READ, ARM_ZERO, ARM_MARK, ARM_CLEAR, ARM_JOG, ARM_GOTO, ARM_RUN, ARM_TARGET } ArmAction;
@@ -16,6 +19,7 @@ typedef struct {
     uint32_t expected_ppr;
     uint16_t guard_ms; /* 仅手动连续运动使用 */
     uint8_t read_retries; /* 只读查询容错重试次数（不影响 FD/F6 运动命令） */
+    bool read_absolute; /* 采集永久基准时读取该轴的单圈绝对编码 */
     bool station_jog; /* 手动空爪示教，单次仅 6 轴低速小步 */
     bool fold_target, preview; /* 调试收车的长行程与三轴只读预检 */
     const struct RaceConfig *manual; /* debug 配置仅在总线空闲时能改写 */
@@ -84,4 +88,5 @@ void Arm_ExpectStoppedReference(ArmTeaching *teach, int32_t current, int32_t end
 ArmError Arm_CheckRun(const ArmRequest *request, const ArmMove *move, const ArmSample *sample);
 ArmError Arm_Observe(ArmMove *move, const ArmSample *sample, uint32_t elapsed, bool *done);
 void Arm_Describe(const ArmTeaching *teach, ArmReport *report);
+int32_t Arm_PhaseDelta(uint16_t absolute, int32_t zero_md);
 #endif

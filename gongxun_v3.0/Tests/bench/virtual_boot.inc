@@ -134,11 +134,11 @@ static void check_road_boot(void)
     boot_as(true);
     for (unsigned i=0;i<5000 && FixedStart_Busy();++i) vehicle_tick();
     assert(!FixedStart_Busy() && !strcmp(FixedStart_Last(),"ready"));
-    assert(motor_moves==before+1 && fabs(encoder[5]-16384)<150 && !encoder[6] && !encoder[7]);
+    assert(motor_moves==before && !encoder[5] && !encoder[6] && !encoder[7]);
     command("arm 5 read\n","");
     for (unsigned i=0;i<400 && !strstr((char *)bytes,"abs_md=");++i) vehicle_tick();
     assert(Serial_Stats(PORT_IMU).baud==(uint32_t)c.imu_baud);
-    assert(strstr((char *)bytes,"abs_md=90000") && strstr((char *)bytes,"ma=500"));
+    assert(strstr((char *)bytes,"abs_md=0 ") && strstr((char *)bytes,"ma=500"));
     command("wheelorigin\n","DATUM wheel=4 initial=");
     assert(!strstr((char *)bytes,"initial=NA"));
     assert(!Axes_Overload(5,600) && Axes_Overload(5,601));
@@ -159,6 +159,28 @@ static void check_road_boot(void)
     assert(strstr((char *)bytes,"FOLD state=done") && MotorBus_Idle() && last_arm_speed==75);
     sprintf(cmd,"cfg origin %lu\n",(unsigned long)RaceConfig_Hash(&c));
     command(cmd,"DATUM state=origin");
+    /* Simulate a two-pulse overrun with a healthy encoder after an accepted move. */
+    assert(c.axis[ARM_LIFT].max==200);
+    check_manual_arm_done("arm 6 target 180 20\n",20);
+    command("arm 6 target 200 20\n","");
+    for(unsigned t=0;t<350 && !arm_rpm[6];++t) vehicle_tick();
+    assert(arm_rpm[6]>0);
+    encoder[6]=arm_target[6]+2.0*65536/3200;
+    arm_target[6]=encoder[6];
+    for(unsigned t=0;t<500 && !strstr((char *)bytes,"reason=limit");++t) {
+        if (!(t%80)) inject(PORT_DEBUG,"keep\n",5);
+        vehicle_tick();
+    }
+    assert(strstr((char *)bytes,"reason=limit rel=202"));
+    for(unsigned t=0;t<500 && !MotorBus_Idle();++t) vehicle_tick();
+    assert(MotorBus_Idle() && !arm_rpm[6]);
+    command("arm 6 read\n","");
+    for(unsigned t=0;t<500 && !strstr((char *)bytes,"state=read");++t) vehicle_tick();
+    assert(strstr((char *)bytes,"rel=202"));
+    check_manual_arm_rejected("arm 6 target 150 20\n","reason=range");
+    puts("PASS road soft limit: stop, retain healthy reference, refuse motion outside bounds");
+    encoder[6]=arm_target[6]=encoder[6]-22.0*65536/3200;
+    check_manual_arm_done("arm 6 target 0 20\n",20);
     /* In-flight stop must leave real shaft feedback and the original zero available. */
     command("arm 7 target 2400 20\n","");
     for(unsigned t=0;t<1000 && !arm_rpm[7];++t) {
@@ -206,6 +228,65 @@ static void check_road_boot(void)
     puts("PASS road: boot encoder, datum restore, torque, global travel, no radar");
 }
 
+static void check_permanent_datum(void)
+{
+    RaceConfig c;
+    const int32_t counts[3]={65024,10240,20480};
+    char verify[48], read[24];
+    unsigned before=motor_moves;
+    MockFlash_Reset();
+    boot_as(true);
+    RaceConfig_Default(&c);
+    c.road_mode=1;
+    c.folded_rotate=c.safe_lift=c.folded_reach=0;
+    c.boot_rpm=5;
+    c.boot_signs=0;
+    for(unsigned i=0;i<3;++i) {
+        c.datum_md[i]=(int32_t)(((uint64_t)counts[i]*360000U+32768U)/65536U);
+        encoder[5+i]=arm_target[5+i]=counts[i];
+    }
+    assert(!Profile_Save(&c,0,BOOT_TEACH_MARKS));
+    sprintf(verify,"cfg verify %lu\n",(unsigned long)RaceConfig_Hash(&c));
+    encoder[6]=arm_target[6]=counts[1]+1660; /* 81 pulses, rejects before any axis moves */
+    boot_as(true);
+    for(unsigned t=0;t<3000 && FixedStart_Busy();++t) vehicle_tick();
+    assert(strstr((char *)bytes,"ERR DATUM id=6 reason=datum_range"));
+    assert(motor_moves==before && MotorBus_Idle());
+    encoder[5]=arm_target[5]=counts[0]+1638; /* 80 pulses, crosses encoder wrap */
+    encoder[6]=arm_target[6]=counts[1]-820;
+    encoder[7]=arm_target[7]=counts[2]+410;
+    boot_as(false);
+    assert(!FixedStart_Busy() && motor_moves==before);
+    boot_as(true);
+    bool undershot=false;
+    for(unsigned t=0;t<9000 && FixedStart_Busy();++t) {
+        vehicle_tick();
+        if (!undershot && motor_moves==before+1 && arm_rpm[6]>0) {
+            arm_target[6]-=4.0*65536/3200;
+            undershot=true;
+        }
+    }
+    assert(strstr((char *)bytes,"state=ready") && strstr((char *)bytes,"refs=7") && motor_moves==before+4);
+    for(unsigned i=0;i<3;++i) {
+        sprintf(read,"arm %u read\n",5+i);
+        command(read,"");
+        for(unsigned t=0;t<500 && !strstr((char *)bytes,"state=read");++t) vehicle_tick();
+        assert(strstr((char *)bytes,"rel=0 "));
+    }
+    check_manual_arm_done("arm 6 target -300 20\n",20);
+    before=motor_moves;
+    command(verify,"state=checking");
+    for(unsigned t=0;t<3000 && FixedStart_Busy();++t) vehicle_tick();
+    assert(strstr((char *)bytes,"reason=datum_range") && motor_moves==before);
+    command("arm 6 read\n","");
+    for(unsigned t=0;t<500 && !strstr((char *)bytes,"state=read");++t) vehicle_tick();
+    assert(strstr((char *)bytes,"rel=-300 "));
+    MockFlash_Reset();
+    boot_as(true);
+    for(unsigned i=5;i<=7;++i) encoder[i]=arm_target[i]=0;
+    puts("PASS permanent arm datum: 81 pulse reject, 80 pulse cold homing, wrap and retained coordinates");
+}
+
 static void check_boot_modes(void)
 {
     RaceConfig c;
@@ -214,6 +295,7 @@ static void check_boot_modes(void)
     unsigned i, before;
     check_teach_boot();
     check_road_boot();
+    check_permanent_datum();
     check_old_display_profile();
     /* 模拟旧版待赛存档，仍可读回，但不能自动准备、试动或重新下发。 */
     MockFlash_Reset();

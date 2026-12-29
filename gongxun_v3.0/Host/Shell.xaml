@@ -122,7 +122,11 @@
                   </ControlTemplate>
                 </ToggleButton.Template>
               </ToggleButton>
-              <ContentPresenter Content="{TemplateBinding SelectionBoxItem}" Margin="11,0,26,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+              <ContentPresenter x:Name="SelectedItem" Content="{TemplateBinding SelectionBoxItem}" Margin="11,0,26,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+              <TextBox x:Name="PART_EditableTextBox" Style="{x:Null}" Visibility="Collapsed"
+                Margin="11,0,26,0" VerticalContentAlignment="Center" Padding="0"
+                Foreground="{TemplateBinding Foreground}" Background="Transparent" BorderThickness="0"
+                IsReadOnly="{TemplateBinding IsReadOnly}"/>
               <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Focusable="False">
                 <Border Margin="0,3,0,0" Padding="3" MinWidth="{Binding ActualWidth,RelativeSource={RelativeSource TemplatedParent}}" Background="#192330" BorderBrush="#364657" BorderThickness="1" CornerRadius="6">
                   <ScrollViewer MaxHeight="280" VerticalScrollBarVisibility="Auto"><ItemsPresenter/></ScrollViewer>
@@ -130,6 +134,10 @@
               </Popup>
             </Grid>
             <ControlTemplate.Triggers>
+              <Trigger Property="IsEditable" Value="True">
+                <Setter TargetName="SelectedItem" Property="Visibility" Value="Collapsed"/>
+                <Setter TargetName="PART_EditableTextBox" Property="Visibility" Value="Visible"/>
+              </Trigger>
               <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.56"/></Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
