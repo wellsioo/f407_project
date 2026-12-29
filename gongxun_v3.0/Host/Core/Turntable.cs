@@ -31,7 +31,7 @@ namespace Gongxun.Host
         internal sealed class Material
         {
             public int X,Y,Radius,Score;
-            public bool Still;
+            public bool Still,Guide;
         }
 
         private int Raw(string key) { return Round(v["raw_"+key]); }
@@ -64,7 +64,7 @@ namespace Gongxun.Host
             if(color<1 || color>6)throw new InvalidDataException("请选择目标颜色");
             int low=survey?12:Raw("rmin"),high=survey?200:Raw("rmax");
             string text=await pi("/track?color="+color+"&confidence="+P("confidence")+
-                "&rmin="+low+"&rmax="+high);
+                "&rmin="+low+"&rmax="+high+"&guide=1");
             token.ThrowIfCancellationRequested();
             string name=Colors[color-1]+"色";
             if(text=="MISS" || text=="AMBIGUOUS") {
@@ -72,12 +72,19 @@ namespace Gongxun.Host
                 return null;
             }
             string[] a=text.Split(' ');
-            if(a.Length!=6 || (a[0]!="STILL" && a[0]!="MOVING") || a[1]!=color.ToString(Inv))
+            if(a.Length!=6 || (a[0]!="STILL" && a[0]!="MOVING" && a[0]!="GUIDE") || a[1]!=color.ToString(Inv))
                 throw new InvalidDataException("未收到指定颜色的跟踪结果，请核对树莓派服务");
-            var hit=new Material {Still=a[0]=="STILL",X=int.Parse(a[2]),Y=int.Parse(a[3]),
+            var hit=new Material {Still=a[0]=="STILL",Guide=a[0]=="GUIDE",X=int.Parse(a[2]),Y=int.Parse(a[3]),
                                   Radius=int.Parse(a[4]),Score=int.Parse(a[5])};
-            if(hit.Score<P("confidence") || hit.Score>100 || hit.Radius<low || hit.Radius>high
-               || hit.X<0 || hit.Y<0)throw new InvalidDataException("物料回报超出标定范围");
+            bool sizeOk=hit.Guide ? hit.Radius>=Math.Max(6,low/2.0) && hit.Radius<=1.6*high
+                                  : hit.Radius>=low && hit.Radius<=high;
+            if(hit.Score<P("confidence") || hit.Score>100 || !sizeOk
+               || hit.X<0 || hit.Y<0 || hit.X>=640 || hit.Y>=480)
+                throw new InvalidDataException("物料回报超出标定范围");
+            if(hit.Guide) {
+                note(name+" · 可见色块 ("+hit.X+", "+hit.Y+") · 仅引导靠近，待完整成像");
+                return hit;
+            }
             note(name+" · 中心 ("+hit.X+", "+hit.Y+") · 半径 "+hit.Radius+" px · "+hit.Score+
                  "% · "+(hit.Still?"停稳":"移动中")+
                  (survey && (hit.Radius<Raw("rmin") || hit.Radius>Raw("rmax"))?" · 半径超出取料设置，请调整范围":""));
@@ -87,7 +94,7 @@ namespace Gongxun.Host
         private async Task<Material> Stationary(int color)
         {
             var hit=await ObserveMaterial(color);
-            if(hit==null || !hit.Still)throw new IOException("标定时请停住转盘，确认仅一个目标色物料可见");
+            if(hit==null || !hit.Still)throw new IOException("标定时请停住转盘，确保一个目标色物料完整可见且半径在范围内");
             return hit;
         }
 
@@ -175,7 +182,9 @@ namespace Gongxun.Host
                     continue;
                 }
                 double mm=(x*ry-y*rx)/det,pulses=(fx*y-fy*x)/det;
-                double gain=hit.Still?1:0.65;
+                // A visible fragment indicates direction, not the grasp centre.
+                // Reacquire after a fractional correction on the dominant axis.
+                double gain=hit.Guide?0.25:hit.Still?1:0.65;
                 int f=Round(mm*gain),r=Round(pulses*gain);
                 if(f==0 && r==0)throw new InvalidDataException("跟踪修正量过小，请核对像素响应");
                 if(r!=0 && (f==0 || Math.Abs(pulses)*Math.Sqrt(rx*rx+ry*ry)>Math.Abs(mm)*Math.Sqrt(fx*fx+fy*fy))) {

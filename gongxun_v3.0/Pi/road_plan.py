@@ -174,7 +174,8 @@ def _batch(colors, process, result, layer):
     return (pick, working, finish)
 
 
-def plan(zone, blocked, code, docks, *, to_raw=False, body_mm=300, margin_mm=15, yaw_limit=3):
+def plan(zone, blocked, code, docks, *, to_raw=False, body_mm=300, margin_mm=15, yaw_limit=3,
+         approach=False):
     """Prepare travel to the QR or raw dock, or both rounds from the QR dock.
 
     MOVE x y yaw is an axis-aligned translation or a turn in place. PICK,
@@ -191,12 +192,26 @@ def plan(zone, blocked, code, docks, *, to_raw=False, body_mm=300, margin_mm=15,
         raise ValueError("需要四组场地坐标，按扫码、原料、加工、结果顺序输入")
     if to_raw and code:
         raise ValueError("直达转盘不接受任务码")
+    if approach and not to_raw:
+        raise ValueError("靠台调试只用于起点直达转盘")
     if not isinstance(code, str) or (code and not valid_code(code)):
         raise ValueError("四段任务码无效")
     docks = tuple(map(tuple, docks))
     front, side, turn = _clearance(body_mm, margin_mm, yaw_limit)
-    graph, turns = _graph(zone, start[:2], docks, set(blocked), front, side, turn)
     x, y = docks[1]
+    if approach and y > _DOCKS[1][1]:
+        # Only the final, outward +Y translation may enter the turntable
+        # overhang during attended setup. Never expose that edge to the graph.
+        staging = (x, _DOCKS[1][1])
+        staged = (docks[0], staging, *docks[2:])
+        graph, turns = _graph(zone, start[:2], staged, set(blocked), front, side, turn)
+        path = _route(graph, turns, start, (*staging, 0))
+        fixtures = tuple(f for f in _FIXTURES if f != _RAW_TABLE) + (_HOMES[2-zone],)
+        closed = [_ROADS[n-1] for n in blocked]
+        if not _translation_clear(staging, (x, y), fixtures, closed, _HOMES[zone-1], front, 150):
+            raise ValueError("靠台调试末段与封路或其他固定障碍冲突")
+        return path + [f"MOVE {x} {y} 0"]
+    graph, turns = _graph(zone, start[:2], docks, set(blocked), front, side, turn)
     left, edge, right, _ = _RAW_TABLE
     if (to_raw or code) and left - front <= x <= right + front and edge - y <= side:
         limit = (edge - side - 1) // 25 * 25

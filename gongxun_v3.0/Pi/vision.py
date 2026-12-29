@@ -112,13 +112,16 @@ class Vision:
         # 多个同色候选或多个同号空环均视为不确定。
         return found[0] if len(found) == 1 else None
 
-    def materials(self, roi, target, r_min, r_max):
+    def _material_mask(self, roi, target):
         hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
         mask = np.zeros(roi.shape[:2], np.uint8)
         limits = self.ranges[target.color - 1]
         for start in range(0, len(limits), 6):
             mask |= cv2.inRange(hsv, limits[start:start + 3], limits[start + 3:start + 6])
-        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+        return cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+
+    def materials(self, roi, target, r_min, r_max):
+        mask = self._material_mask(roi, target)
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         for contour in contours:
             (x, y), r = cv2.minEnclosingCircle(contour)
@@ -133,6 +136,48 @@ class Vision:
             if fill >= self.video.getint("min_fill"):
                 # 被物料挡住的编号无法直接读出，槽号依赖已校准的观察姿态。
                 yield target.color, target.slot, x, y, r, fill
+
+    def track_candidates(self, image, target, r_min, r_max, confidence):
+        """Return (guide only, detection). A clipped cylinder has no measured centre."""
+        mask = self._material_mask(image, target)
+        height, width = mask.shape
+        # Coarse acquisition uses the visible colour centroid, never the
+        # enclosing circle of a cut-off cylinder as its grasp position.
+        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        for contour in contours:
+            x, y, w, h = cv2.boundingRect(contour)
+            touches_x = x == 0 or x+w == width
+            touches_y = y == 0 or y+h == height
+            short, long = sorted(cv2.minAreaRect(contour)[1])
+            if not touches_x and not touches_y:
+                (cx, cy), r = cv2.minEnclosingCircle(contour)
+                if round(r) < r_min or (round(r) > r_max and long < 1.25*short):
+                    continue
+                # A fully visible but oblique cylinder can still look long.
+                # Keep guiding until it fills the expected circular footprint.
+                pixels = cv2.countNonZero(mask[y:y+h, x:x+w])
+                fill = min(100, round(100*min(pixels, cv2.contourArea(contour))/(pi*r*r)))
+                if round(r) <= r_max and fill >= max(confidence, self.video.getint("min_fill")):
+                    yield False, Detection(target.color, target.slot, round(cx), round(cy), round(r), fill)
+                    continue
+            radius = round(short/2)
+            if not max(6, r_min/2) <= radius <= 1.6*r_max or long > 3*short:
+                continue
+            m = cv2.moments(contour)
+            area = m["m00"]
+            if area < 0.48*short*long:
+                continue
+            cx, cy = round(m["m10"]/area), round(m["m01"]/area)
+            # The dark wedges outside the white disk touch two image edges.
+            if touches_x and touches_y and hypot(min(cx, width-1-cx), min(cy, height-1-cy)) < 1.6*radius:
+                continue
+            hull = cv2.contourArea(cv2.convexHull(contour))
+            score = min(100, round(100*area/hull))
+            # Irregular dark chassis parts can have a plausible width but
+            # leave large gaps in their convex hull, unlike the cylinders.
+            if score < max(90, confidence) or cv2.countNonZero(mask[y:y+h, x:x+w]) < area*0.7:
+                continue
+            yield True, Detection(target.color, target.slot, cx, cy, radius, score)
 
     def read_digit(self, gray, degrees):
         h, w = gray.shape

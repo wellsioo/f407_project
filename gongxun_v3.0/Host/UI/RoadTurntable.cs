@@ -16,11 +16,20 @@ namespace Gongxun.Host
         private readonly CheckBox trackRace=new CheckBox {Content="比赛也跟踪",VerticalAlignment=VerticalAlignment.Center};
         private readonly Image rawPreview=new Image {Stretch=Stretch.Uniform,MaxWidth=320,MaxHeight=230};
         private readonly TextBlock rawStart=UI.Label("");
+        private readonly TextBlock rawGap=UI.Text("",13,UI.Gold);
+        internal static string ApproachInfo(RaceProfile profile)
+        {
+            int y=profile["dock[1].y"].Value;
+            double gap=2315-y-Math.Max(280,profile["body_mm"].Value)/2.0;
+            return "靠台调试 · Y 越大越近 · 车身与图纸台边"+
+                   (gap<0?"投影重叠 "+(-gap):"名义间隙 "+gap)+" mm（未计偏航与停车误差） · 末段按输入行驶，请核对下方净空";
+        }
         private readonly TextBlock rawStatus=UI.Text("到站后车左侧对转盘 · 跟踪和抓取从当前停车位置开始",13,UI.Muted);
         private async Task ToRaw(RoadRun run)
         {
             NeedCamera();
             var route=await Plan("",true);
+            Note(ApproachInfo(p));
             Note("转盘直达 · "+(route.Length-1)+" 段 · 收臂后出发");
             await run.Execute(route);
             planLabel.Text="转盘直达行程结束";
@@ -77,6 +86,18 @@ namespace Gongxun.Host
             inputs["pose[0].lift"].Text=lift.ToString();
             Note("已记录 6 轴抓取高度 "+lift+" 脉冲，观察高度保持不变");
         }
+        private async Task MeasureRawSize(RoadRun r)
+        {
+            NeedCamera();
+            var hit=await r.ObserveMaterial(FirstColor,true);
+            if(hit==null || !hit.Still) {
+                Note("请停盘，让第一色物料在夹爪下完整可见。半径设置未改动");
+                return;
+            }
+            int low=hit.Radius*3/4,high=Math.Min(240,(hit.Radius*5+3)/4);
+            RawValue("raw_rmin",low);RawValue("raw_rmax",high);
+            Note("完整物料半径 "+hit.Radius+" px · 已填 "+low+"–"+high+" px，核对后保存本机");
+        }
         private async Task FitRaw(RoadRun r)
         {
             NeedCamera();
@@ -113,12 +134,15 @@ namespace Gongxun.Host
             panel.Children.Add(Row(UI.Button("到转盘观察位",()=>Run("转盘观察",async r=>{await r.RawView();})),
                 UI.Button("识别第一色",()=>Run("看物料",async r=>{
                     NeedCamera();if(await r.ObserveMaterial(FirstColor)==null)await r.ObserveMaterial(FirstColor,true);
-                },false)),UI.Button("记录当前观察位",()=>Run("记录观察位",TeachView,false)),
+                },false)),UI.Button("测完整物料半径",()=>Run("测半径",MeasureRawSize,false)),
+                UI.Button("记录当前观察位",()=>Run("记录观察位",TeachView,false)),
                 UI.Button("记录当前抓取高度",()=>Run("记录抓高",TeachPick,false)),
                 UI.Button("静盘标定中心与响应",()=>Run("取料标定",FitRaw)),
                 UI.Button("保存本机",()=>SaveFile(false))));
             rawPoseRow.Margin=new Thickness(0,0,0,6);
             panel.Children.Add(rawPoseRow);
+            rawGap.TextWrapping=TextWrapping.Wrap;
+            panel.Children.Add(rawGap);
             rawStatus.TextWrapping=TextWrapping.Wrap;
             panel.Children.Add(rawStatus);
             var body=new DockPanel {Margin=new Thickness(0,8,0,0)};
@@ -140,7 +164,7 @@ namespace Gongxun.Host
             }
             var right=new StackPanel();
             right.Children.Add(fields);
-            var hint=UI.Label("观察位取「转盘与车槽」原料 5、7 轴和上方观察 6 轴。静盘标定会往返伸缩并前进 10 mm 再返回，先停盘并将物料对准夹爪。");
+            var hint=UI.Label("边缘色块只引导靠近，完整停稳才下爪。首次先停盘，把第一色对准夹爪，测完整物料半径，再标定中心与响应。标定会往返伸缩并前进 10 mm 再返回。");
             hint.TextWrapping=TextWrapping.Wrap;right.Children.Add(hint);
             body.Children.Add(right);panel.Children.Add(body);
             return UI.Box(panel);

@@ -75,6 +75,44 @@ class RoadHTTP(unittest.TestCase):
         with self.assertRaises(HTTPError):
             track([sample(0),sample(1,number=0)])
 
+    def test_partial_colour_is_guidance_only(self):
+        import cv2
+        from time import monotonic
+        from vision import Vision
+        self.road.cameras.vision = Vision(self.road.config)
+        image = np.full((480, 640, 3), 215, dtype=np.uint8)
+        # Bright turntable, dark corner, three cropped cylinders.
+        cv2.fillConvexPoly(image, np.int32([[575,479],[639,479],[639,438]]), (0,0,0))
+        cv2.line(image, (95,135), (-20,70), (0,175,0), 112)
+        cv2.line(image, (514,86), (630,-25), (15,15,15), 108)
+        cv2.circle(image, (350,452), 56, (0,0,170), -1)
+
+        def track(color, *frames, guide=1):
+            burst = [SimpleNamespace(image=im, number=i, captured=monotonic()+1+i*.1, age=lambda:0)
+                     for i, im in enumerate(frames)]
+            with patch.object(self.road, "frame", side_effect=burst):
+                return self.get("track",color=color,rmin=28,rmax=45,confidence=80,guide=guide)
+        for color in (1,4,5):
+            self.assertTrue(track(color, image, image).startswith(f"GUIDE {color} "))
+            self.assertEqual(track(color, image, guide=0), "MISS")
+        self.assertEqual(track(3, image), "MISS")
+        full = np.full_like(image, 215)
+        cv2.circle(full, (320,240), 35, (0,0,170), -1)
+        self.assertTrue(track(1,full,full,full).startswith("STILL 1 320 240 35 "))
+        self.assertEqual(track(1,image,full), "MISS")
+        self.assertEqual(track(1,full,image), "MISS")
+        self.assertEqual(track(1,image,cv2.flip(image,0)), "MISS")
+        cv2.circle(full, (10,180), 35, (0,0,170), -1)
+        self.assertEqual(track(1,full), "AMBIGUOUS")
+        # On the way in the cylinder can fit on screen before it looks round.
+        tilted = np.full_like(image, 215)
+        cv2.line(tilted, (100,100), (163,132), (0,175,0), 70)
+        self.assertTrue(track(4,tilted,tilted).startswith("GUIDE 4 "))
+        hardware = np.full_like(image, 215)
+        cv2.rectangle(hardware, (0,160), (70,220), (0,0,0), -1)
+        cv2.rectangle(hardware, (24,160), (46,190), (215,215,215), -1)
+        self.assertEqual(track(5,hardware), "MISS")
+
     def test_home_to_turntable_no_camera_or_pick(self):
         self.assertEqual(self.get("to-raw",**self.args).splitlines(),[
             "START 2250 2250 0","MOVE 2125 2250 0","MOVE 2125 2100 0","MOVE 1200 2100 0"])
@@ -99,6 +137,10 @@ class RoadHTTP(unittest.TestCase):
         with self.assertRaises(HTTPError) as err:
             self.get("to-raw", **dict(args, docks=args["docks"].replace("2150", "2200")), **cfg)
         self.assertIn("Y≤2150", err.exception.read().decode())
+        near = dict(args, docks=args["docks"].replace("2150", "2200"), approach=1)
+        self.assertTrue(self.get("to-raw", **near, **cfg).endswith("MOVE 1200 2100 0\nMOVE 1200 2200 0"))
+        with self.assertRaises(HTTPError):
+            self.get("plan", code="156+123+516+231", **near, **cfg)
 
     def test_fresh_qr_and_stable_color(self):
         def sample(i):

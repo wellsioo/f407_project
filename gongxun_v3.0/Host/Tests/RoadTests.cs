@@ -135,6 +135,7 @@ namespace Gongxun.Host
                   "tracking opt-in for race");
             Check(Children<Button>(w).Any(b=>Convert.ToString(b.Content)=="按顺序抓取入槽"),"turntable quick action");
             Check(Children<Button>(w).Any(b=>Convert.ToString(b.Content)=="起点 → 转盘区"),"turntable travel button");
+            Check(Children<Button>(w).Any(b=>Convert.ToString(b.Content)=="测完整物料半径"),"measure visible material");
             profile["road_mode"].Value=1;
             fake.Input.Enqueue("PARAM state=info hash="+profile.Hash+" teach=1\r\n");
             Pump(()=>Children<TextBlock>(w).Any(t=>t.Text.Contains("主控已应答")));
@@ -352,7 +353,7 @@ namespace Gongxun.Host
                 if(a[0]=="locmove")prefix+=" loc=kf line=1 delta="+a[2];
                 return Task.FromResult(new Frame(prefix));
             },path=>{
-                Check(path.StartsWith("/track?color=") && pos[1]==-50,"use hand tracking at taught height");
+                Check(path.StartsWith("/track?color=") && path.Contains("&guide=1") && pos[1]==-50,"use hand tracking at taught height");
                 string result=replies.Dequeue();
                 commands.Add("camera "+path.Split('=')[1][0]+" "+result);
                 if(result=="CANCEL")cancel.Cancel();
@@ -373,13 +374,21 @@ namespace Gongxun.Host
             foreach(bool raw in new[]{true,false}) {
                 string path=RoadDesk.PlanPath(profile,1,new[]{9,2},"156+123+516+231",raw);
                 Check(path.StartsWith((raw?"/to-raw":"/plan")+"?zone=1&blocked=2,9&body_mm=280&margin_mm=14&yaw_limit=3&") &&
-                      Uri.UnescapeDataString(path).Contains("1200,2150") && path.Contains("&code=")!=raw,
+                      Uri.UnescapeDataString(path).Contains("1200,2150") && path.Contains("&code=")!=raw &&
+                      path.Contains("&approach=1")==raw,
                       "both planners use current geometry and docks");
             }
             string[] adjusted=direct.Concat(new[]{"MOVE 1200 2150 0"}).ToArray();
             RoadRun.CheckRawRoute(adjusted,1,1200,2150);
             run.Execute(adjusted).GetAwaiter().GetResult();
             Check(commands.Last()=="locmove l 50"+suffix,"final lateral correction to Y=2150");
+            commands.Clear();
+            Check(profile.EditDisplay(profile["dock[1].y"],"2200") && RoadDesk.ApproachInfo(profile).Contains("重叠 25"),
+                  "debug overhang warning");
+            string[] close=direct.Concat(new[]{"MOVE 1200 2200 0"}).ToArray();
+            RoadRun.CheckRawRoute(close,1,1200,2200);
+            run.Execute(close).GetAwaiter().GetResult();
+            Check(commands.Last()=="locmove l 100"+suffix,"debug permits Y=2200 without clamping");
             commands.Clear();
             foreach(string[] bad in new[]{direct.Concat(new[]{"PICK 1 5"}).ToArray(),direct.Take(3).ToArray(),
                     new[]{direct[0],"MOVE 1200 2100 0"},new[]{"START 2250 150 0",direct[1],direct[2],direct[3]}}) {
@@ -388,6 +397,9 @@ namespace Gongxun.Host
             }
             pos[0]=2400;pos[1]=-50;pos[2]=1400;
             Console.WriteLine("PASS turntable travel: fold, three KF segments, terminal parking and invalid route guard");
+            replies.Enqueue("GUIDE 5 320 240 42 95");
+            try {run.CalibrateRaw(5).GetAwaiter().GetResult();throw new Exception("calibrated a fragment");}
+            catch(IOException) {Check(!commands.Any(s=>s.Contains(" target ") || s.StartsWith("locmove ")),"no calibration on partial");}
             foreach(var xy in new[]{"320 240","320 270","320 240","300 240","320 240"})
                 replies.Enqueue("STILL 5 "+xy+" 35 98");
             Check(run.CalibrateRaw(5).GetAwaiter().GetResult().SequenceEqual(new double[]{320,240,-2,0,0,0.1}),
@@ -411,6 +423,19 @@ namespace Gongxun.Host
                 count++;
             }
             Check(count==3 && replies.Count==0,"complete three picks");
+            commands.Clear();
+            replies.Enqueue("GUIDE 5 480 240 57 98");
+            replies.Enqueue("GUIDE 5 320 200 42 98");
+            replies.Enqueue("GUIDE 5 320 240 42 98");
+            replies.Enqueue("STILL 5 320 240 35 98");
+            run.PickSequence(new[]{5}).GetAwaiter().GetResult();
+            Check(commands.Where(s=>s.StartsWith("locmove ")).SequenceEqual(new[]{
+                "locmove f 20 20 kf 0","locmove b 20 20 kf 0"}) &&
+                commands.Any(s=>s.StartsWith("arm 7 target 1500 ")),"guide steps and return");
+            int down=commands.FindIndex(s=>s.StartsWith("arm 6 target -600 "));
+            Check(replies.Count==0 && down>0 && commands[down-1]=="camera 5 STILL 5 320 240 35 98",
+                  "partial even at centre never authorizes descent");
+            Console.WriteLine("PASS turntable guidance: partial colour, KF travel, reach, complete target before descent");
             commands.Clear();
             run.TrackRace=true;
             replies.Enqueue("STILL 4 320 240 35 98");

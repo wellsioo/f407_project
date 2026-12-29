@@ -126,6 +126,7 @@ namespace Gongxun.Host
             rawStart.Text="起点 "+(zone.SelectedIndex+1)+" 区 · "+
                 (blocked.Count==0?"未封路":"封路 "+string.Join("、",blocked.OrderBy(n=>n)))+
                 " · 在「数据与比赛」修改";
+            rawGap.Text=ApproachInfo(p);
             map.Children.Clear();
             for(int i=0;i<12;i++) {
                 bool h=i<6;
@@ -173,7 +174,7 @@ namespace Gongxun.Host
             string docks=string.Join(";",Enumerable.Range(0,4).Select(i=>p["dock["+i+"].x"].Value+","+p["dock["+i+"].y"].Value));
             return (toRaw?"/to-raw":"/plan")+"?zone="+start+"&blocked="+string.Join(",",closed.OrderBy(n=>n))+
                    "&body_mm="+p["body_mm"].Value+"&margin_mm="+p["margin_mm"].Value+"&yaw_limit="+p["yaw_limit"].Value+
-                   "&docks="+Uri.EscapeDataString(docks)+(toRaw?"":"&code="+Uri.EscapeDataString(task));
+                   "&docks="+Uri.EscapeDataString(docks)+(toRaw?"&approach=1":"&code="+Uri.EscapeDataString(task));
         }
         private async Task<string[]> Plan(string task,bool toRaw=false)
         {

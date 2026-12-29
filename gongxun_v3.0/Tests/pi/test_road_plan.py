@@ -90,6 +90,23 @@ class RoadPlanTest(unittest.TestCase):
                     plan(1, [], code, docks, to_raw=not code, **cfg)
             self.assertEqual(plan(1, [], "", docks, **cfg)[-1], "MOVE 2125 1200 0")
 
+    def test_debug_approach_only_on_last_outward_step(self):
+        cfg = dict(to_raw=True, approach=True, body_mm=280)
+        for zone in (1, 2):
+            for y in (2151, 2160, 2175, 2200, 2225, 2250):
+                docks = [DOCKS[0], (1225, y), *DOCKS[2:]]
+                path = plan(zone, [], "", docks, **cfg)
+                self.assertEqual(path[-2:], ["MOVE 1225 2100 0", f"MOVE 1225 {y} 0"])
+                self.assertTrue(all(s.startswith("MOVE ") and s.endswith(" 0") for s in path))
+            with self.assertRaises(ValueError):
+                plan(zone, [2], "", docks, **cfg)  # X=1225 lies on closed road 2
+            with self.assertRaises(ValueError):
+                plan(zone, [], CODE, docks, approach=True)
+            with self.assertRaisesRegex(ValueError, "Y≤2150"):
+                plan(zone, [], CODE, docks, body_mm=280)
+        with self.assertRaisesRegex(ValueError, "无可通行路径"):
+            plan(1, [2,9], "", [DOCKS[0], (1200,2200), *DOCKS[2:]], **cfg)
+
     def test_clearance_follows_chassis_not_travel_direction(self):
         # At result yaw 90, X is lateral. At process yaw 180, Y is lateral.
         docks = [*DOCKS[:2], (1200, 315), (315, 1200)]

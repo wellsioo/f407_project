@@ -48,6 +48,8 @@ class RoadService:
         if color not in range(1, 7) or not 0 < confidence <= 100 or not 0 < low <= high <= min(width, height)//2:
             raise ValueError("核对取料颜色、置信度和物料半径")
         target = Target("aim", "raw", 1, color, 1)
+        guide = args.get("guide") == "1"
+        guide_hit = None
         after = monotonic()
         first = None
         previous = None
@@ -58,19 +60,33 @@ class RoadService:
                 raise ValueError("夹爪相机帧时间或尺寸无效")
             previous = p.number
             after = p.captured
-            hits = [Detection(c, slot, round(x), round(y), round(radius), score)
-                    for c, slot, x, y, radius, score in
-                    self.cameras.vision.materials(p.image, target, low, high)
-                    if c == color and score >= confidence]
+            if guide:
+                hits = list(self.cameras.vision.track_candidates(p.image, target, low, high, confidence))
+            else:
+                hits = [(False, Detection(c, slot, round(x), round(y), round(radius), score))
+                        for c, slot, x, y, radius, score in
+                        self.cameras.vision.materials(p.image, target, low, high)
+                        if c == color and score >= confidence]
             if p.age() > self.cameras.max_age:
                 raise ValueError("取料画面过期")
             if len(hits) != 1:
                 return "MISS" if not hits else "AMBIGUOUS"
-            hit = hits[0]
+            partial, hit = hits[0]
+            if partial:
+                # Require a matching second frame even for a coarse step.
+                if first is None:
+                    first, guide_hit = p.captured, hit
+                    continue
+                if (guide_hit is None or max(abs(hit.dx-guide_hit.dx), abs(hit.dy-guide_hit.dy))
+                        > max(hit.radius, guide_hit.radius)):
+                    return "MISS"
+                return f"GUIDE {color} {hit.dx} {hit.dy} {hit.radius} {hit.confidence}"
             values = (hit.dx, hit.dy, hit.radius)
             if first is None:
                 first = p.captured
                 minima = maxima = values
+            elif guide_hit is not None:
+                return "MISS"
             minima = tuple(map(min, minima, values))
             maxima = tuple(map(max, maxima, values))
             count += 1
@@ -134,7 +150,8 @@ class RoadService:
             geometry = {k: int(args[k]) for k in keys if k in args}
             if geometry and len(geometry) != len(keys):
                 raise ValueError("请同时提供车体尺寸、避障余量和航向偏差")
-            steps = plan(zone, closed, code, docks, to_raw=path == "/to-raw", **geometry)
+            steps = plan(zone, closed, code, docks, to_raw=path == "/to-raw",
+                         approach=args.get("approach") == "1", **geometry)
             start = (*docks[0], 0) if code else home(zone)
             return "\n".join(["START %d %d %d" % start] + steps)
         if path in ("/hand.jpg", "/front.jpg"):
