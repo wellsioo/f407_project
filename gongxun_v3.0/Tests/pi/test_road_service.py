@@ -135,6 +135,14 @@ class RoadHTTP(unittest.TestCase):
                 return self.get("fixed",**dict(args,**changes))
         for c in palette:
             self.assertEqual(fixed(*[sample(i,c) for i in range(3)]), f"STOPPED {c} 319 279 65 100")
+        # Three fresh frames at 30 Hz span about 67 ms. Even with a long
+        # first interval, a moving third frame must veto pickup.
+        self.assertEqual(fixed(*[sample(i,4,gap=1/30) for i in range(3)],still_ms=60),
+                         "STOPPED 4 319 279 65 100")
+        self.assertEqual(fixed(sample(0),sample(1,gap=.070),sample(2,x=325,gap=.070),
+                               still_ms=60), "MOVING")
+        self.assertEqual(fixed(sample(0),sample(1,gap=.020),sample(2,gap=.020),
+                               sample(3,x=325,gap=.020),still_ms=60), "MOVING")
         self.assertEqual(fixed(sample(0),sample(1,x=325)), "MOVING")
         for color,x in ((4,288),(1,288),(5,282),(4,260),(1,380)):
             self.assertEqual(fixed(sample(0,color,x)), "MISS")

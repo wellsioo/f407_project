@@ -31,6 +31,7 @@
 #define ARM_MAX_RPM 30U
 #define ARM_PROCESS_MAX_RPM 90U
 #define ARM_ACCEL 100U
+#define ARM_ROAD_LINEAR_ACCEL 165U /* Emm 6/7 轴路段定位，保留原转速上限 */
 #define ARM_MAX_RETURN_TURNS 2U
 #define ARM_MAX_TRAVEL_MS 9000U
 #define ARM_MAX_RUN_MS 60000U

@@ -439,7 +439,7 @@ ArmLinkStep ArmLink_Poll(uint32_t now, bool writable, ZdtFrame *frame)
                 if (!job.move.angle || !ramp || !zdt_pack_x_position(frame,id,p<0,
                     (uint16_t)(job.request.rpm*10U),ramp,ramp,job.move.angle,ZDT_RELATIVE_TO_CURRENT))
                     return fail(ARM_RANGE);
-            } else if (!zdt_pack_emm_position(frame,id,p<0,job.request.rpm,ARM_ACCEL,
+            } else if (!zdt_pack_emm_position(frame,id,p<0,job.request.rpm,job.move.emm_accel,
                                               count,ZDT_RELATIVE_TO_CURRENT))
                 return fail(ARM_RANGE);
         }

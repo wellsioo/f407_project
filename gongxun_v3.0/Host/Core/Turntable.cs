@@ -42,18 +42,40 @@ namespace Gongxun.Host
             return rel;
         }
 
-        internal async Task RawView()
+        // Same 146 encoder counts as Arm_Observe. Only reuse stopped feedback,
+        // never the last commanded target or a receipt ACK.
+        private bool AtTarget(int axis,int actual,int target)
+        {
+            return Math.Abs((long)actual-target)*65536L<=146L*P("axis["+(axis-5)+"].ppr");
+        }
+
+        private async Task<bool> AtObservation(int axis,int target)
+        {
+            int actual=await ReadPosition(axis);
+            if(actual==target)return true;
+            return AtTarget(axis,actual,target) && AtTarget(axis,await ReadPosition(axis),target);
+        }
+
+        internal Task RawView() { return PrepareRawView(null); }
+
+        private async Task PrepareRawView(int? liftedAfterRelease)
         {
             CheckAxis(6,0);
             CheckAxis(5,P("pose[0].rotate"));
             CheckAxis(7,P("pose[0].reach"));
             // When already at the fixed station, do not retract and re-extend
             // just to start waiting. Keep the folded transit from the tray.
-            if(await ReadPosition(5)!=P("pose[0].rotate") || await ReadPosition(7)!=P("pose[0].reach"))
+            if(liftedAfterRelease.HasValue && AtTarget(6,liftedAfterRelease.Value,P("safe_lift"))) {
+                await Axis(7,P("folded_reach"));
+                await ApproachFromRetracted(0);
+            } else if(!await AtObservation(5,P("pose[0].rotate")) ||
+                      !await AtObservation(7,P("pose[0].reach")))
                 await Above(0);
             int actual=await MoveAxis(6,0);
             if(Math.Abs(actual)>2)throw new IOException("6 轴未回上电零位，实测 "+actual);
-            await Servo(0,P("open_us"));
+            // Within this same batch, release already opened the gripper and
+            // waited for it before lifting. Always open for a new invocation.
+            if(!liftedAfterRelease.HasValue)await Servo(0,P("open_us"));
         }
 
         private int Fixed(string key) { return Round(v["raw_fixed_"+key]); }
@@ -116,8 +138,9 @@ namespace Gongxun.Host
                     if(pending==null || pending.Contains(hit.Color))return hit;
                     if(ignored!=hit.Color)note(Colors[hit.Color-1]+"色不在待放槽位内，等待下一件");
                     ignored=hit.Color;
+                    await pause(35,token);
                 }
-                await pause(35,token);
+                // /fixed already waits for a fresh frame on every request.
             }
             if(pending==null)throw new IOException("检测超时，取料窗口内未见唯一停稳物料");
             throw new IOException("固定取料等待超时，未下爪。待放颜色 "+string.Join("、",
@@ -133,17 +156,27 @@ namespace Gongxun.Host
             if(count==0 || pending.Where(c=>c!=0).Distinct().Count()!=count)
                 throw new InvalidDataException("每个待放颜色只能对应一个车槽");
             CheckFixed();
+            int? liftedAfterRelease=null;
             for(int i=0;i<(single?1:count);i++) {
-                await RawView();
+                await PrepareRawView(liftedAfterRelease);
                 note("固定观察 · 等待物料在夹爪下停稳");
                 var hit=await WaitForMaterial(pending);
                 token.ThrowIfCancellationRequested();
-                await Grip(0,true);
+                var cycle=Stopwatch.StartNew();
+                int raised=await Grip(0,true);
                 int index=Array.IndexOf(pending,hit.Color),slot=index+1;
+                if(!AtTarget(6,raised,P("safe_lift")))
+                    raised=await MoveAxis(6,P("safe_lift"));
+                if(!AtTarget(6,raised,P("safe_lift")))
+                    throw new IOException("6 轴抬升回读偏离目标，实测 "+raised);
+                long liftMs=cycle.ElapsedMilliseconds;
                 note("已抬起 · "+Colors[hit.Color-1]+"色 → 槽 "+slot);
-                await Servo(1,P("tray_us["+index+"]"));
-                await Above(slot);
-                await Grip(slot,false);
+                // The tray can index while the raised arm retracts. Keep a single
+                // serial writer and finish both before swinging over the tray.
+                await Servo(1,P("tray_us["+index+"]"),()=>Axis(7,P("folded_reach")));
+                note("判停后下降、夹紧、抬升 "+liftMs+" ms · 转槽与收回 "+(cycle.ElapsedMilliseconds-liftMs)+" ms");
+                await ApproachFromRetracted(slot);
+                liftedAfterRelease=await Grip(slot,false);
                 pending[index]=0;
                 note(Colors[hit.Color-1]+"色放入槽 "+slot+" 的指令已完成，请核实物料");
             }

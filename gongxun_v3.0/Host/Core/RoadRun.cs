@@ -76,13 +76,17 @@ namespace Gongxun.Host
             if(actual!=target) note(id+" 轴目标 "+target+"，实测 "+actual+" 脉冲");
             return actual;
         }
-        private async Task Servo(int i,int us)
+        private async Task Servo(int i,int us,Func<Task> duringSettle=null)
         {
             string key="servo["+i+"].";
             int port=P(key+"port");
             if(port==0) throw new InvalidDataException("请标定舵机端口");
             await command("cfg hold "+port+" "+us,"PARAM state=hold port="+port+" us="+us);
-            await pause(P(key+"wait_ms"),token);
+            token.ThrowIfCancellationRequested();
+            var settled=pause(P(key+"wait_ms"),token);
+            if(duringSettle==null)await settled;
+            else await Task.WhenAll(settled,duringSettle());
+            token.ThrowIfCancellationRequested();
         }
         public async Task Fold()
         {
@@ -92,17 +96,21 @@ namespace Gongxun.Host
         }
         private async Task Above(int pose)
         {
-            string key="pose["+pose+"].";
             await Axis(6,P("safe_lift"));
             await Axis(7,P("folded_reach"));
+            await ApproachFromRetracted(pose);
+        }
+        private async Task ApproachFromRetracted(int pose)
+        {
+            string key="pose["+pose+"].";
             await Axis(5,P(key+"rotate"));
             await Axis(7,P(key+"reach"));
         }
-        private async Task Grip(int pose,bool close)
+        private async Task<int> Grip(int pose,bool close)
         {
             await Axis(6,P("pose["+pose+"].lift"));
             await Servo(0,P(close?"closed_us":"open_us"));
-            await Axis(6,P("safe_lift"));
+            return await MoveAxis(6,P("safe_lift"));
         }
         // Pose 0 raw, 1..3 tray, 4..6 process, 7..9 result, 10..12 upper layer.
         public async Task Transfer(int slot,int station,bool fromTray)

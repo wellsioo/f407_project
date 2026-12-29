@@ -284,6 +284,13 @@ ArmError Arm_Prepare(const ArmRequest *r, const ArmSample *s,
             --m->angle;
         }
     }
+    m->emm_accel = ARM_ACCEL;
+    if ((s->options & 2U) && road_request(r) && r->action == ARM_TARGET && !r->fold_target) {
+        if (r->id == 6U || r->id == 7U) m->emm_accel = ARM_ROAD_LINEAR_ACCEL;
+        /* Emm V5 每增减 1 RPM 需 (256-acc)*50 us。相对匀速行程，
+         * 对称加减速最多多用一次升速时间。只补超时预算，到位即结束。 */
+        duration += ((uint32_t)r->rpm * (256U - m->emm_accel) + 19U) / 20U;
+    }
     m->timeout_ms = duration + ARM_SETTLE_MS;
     m->best = distance(m->origin, m->commanded);
     return ARM_OK;

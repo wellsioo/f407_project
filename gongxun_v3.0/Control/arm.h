@@ -55,7 +55,7 @@ typedef struct {
     int32_t origin, target, commanded, pulses;
     uint32_t angle; /* X 的实际 FD 幅值，单位 0.1° */
     uint32_t timeout_ms, best, last_progress_ms;
-    uint8_t stable;
+    uint8_t stable, emm_accel;
     bool rotate;
     bool bounded;
     int32_t lower, upper; /* 运行中检查的编码器计数 */

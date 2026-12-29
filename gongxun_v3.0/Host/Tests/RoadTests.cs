@@ -340,13 +340,15 @@ namespace Gongxun.Host
         private static void CheckTurntable(RaceProfile p)
         {
             var v=new Dictionary<string,double>{{"raw_fixed_x",320},{"raw_fixed_y",275},{"raw_fixed_min",45},
-                {"raw_fixed_max",85},{"raw_fixed_ms",100},{"pick_tol",60}};
+                {"raw_fixed_max",85},{"raw_fixed_ms",60},{"pick_tol",60}};
             p["pose[0].rotate"].Value=4993;p["pose[0].lift"].Value=-3443;p["pose[0].reach"].Value=4064;
             p["tray_us[0]"].Value=1800;p["tray_us[1]"].Value=1180;p["tray_us[2]"].Value=480;
             int[] pos={4993,0,4064};
             var commands=new List<string>();
             var replies=new Queue<string>();
             var cancel=new CancellationTokenSource();
+            TaskCompletionSource<int> trayWait=null;
+            int retries=0;
             var run=new RoadRun(p,v,(cmd,prefix)=>{
                 commands.Add(cmd);
                 string[] a=cmd.Split(' ');
@@ -358,13 +360,18 @@ namespace Gongxun.Host
                 if(a[0]=="locmove")prefix+=" loc=kf line=1 delta="+a[2];
                 return Task.FromResult(new Frame(prefix));
             },path=>{
-                Check(path.StartsWith("/fixed?") && path.Contains("&tol=60&") && !path.Contains("color=") && pos.SequenceEqual(new[]{4993,0,4064}),
+                Check(path.StartsWith("/fixed?") && path.Contains("&tol=60&") && path.EndsWith("&still_ms=60") &&
+                      !path.Contains("color=") && pos.SequenceEqual(new[]{4993,0,4064}),
                       "wait at fixed pose with no colour priority");
                 string result=replies.Dequeue();
                 commands.Add("camera "+result);
                 if(result=="CANCEL")cancel.Cancel();
                 return Task.FromResult(result);
-            },s=>{},(x,y,a)=>{},cancel.Token,(ms,t)=>Task.FromResult(0));
+            },s=>{},(x,y,a)=>{},cancel.Token,(ms,t)=>{
+                if(ms==35)retries++;
+                if(trayWait!=null && commands.Last().StartsWith("cfg hold 3 "))return trayWait.Task;
+                return Task.FromResult(0);
+            });
             string[] direct={"START 2250 2250 0","MOVE 2125 2250 0","MOVE 2125 2100 0","MOVE 1200 2100 0"};
             RoadRun.CheckRawRoute(direct,1,1200,2100);
             run.Execute(direct).GetAwaiter().GetResult();
@@ -403,9 +410,15 @@ namespace Gongxun.Host
             }
             Console.WriteLine("PASS turntable travel: fold, KF segments, debug approach and invalid route guard");
             pos[0]=4993;pos[1]=0;pos[2]=4064;
+            pos[0]-=3;pos[2]+=6;
+            run.RawView().GetAwaiter().GetResult();
+            Check(!commands.Any(s=>s.StartsWith("arm 5 target ") || s.StartsWith("arm 7 target ")),
+                  "settled pulse residuals do not cause a full retraction");
+            commands.Clear();
+            pos[0]=4993;pos[2]=4064;
             replies.Enqueue("MISS");replies.Enqueue("MOVING");replies.Enqueue("STOPPED 5 282 281 76 100");
             Check(run.WaitForMaterial(null).GetAwaiter().GetResult().Color==5 &&
-                  commands.All(s=>s.StartsWith("camera ")),"watch through motion until stable with no actuator output");
+                  retries==0 && commands.All(s=>s.StartsWith("camera ")),"fresh frames need no added retry delay");
             commands.Clear();
             int[] slots={5,4,1};
             replies.Enqueue("MISS");replies.Enqueue("MOVING");replies.Enqueue("AMBIGUOUS");
@@ -420,13 +433,23 @@ namespace Gongxun.Host
             for(int i=0;i<commands.Count;i++)if(commands[i].StartsWith("arm 6 target -3443 ")) {
                 Check(commands[i-1]=="camera STOPPED "+arrivals[count]+" 319 279 65 98" &&
                       commands[i+1]=="cfg hold 2 1980" && commands[i+2].StartsWith("arm 6 target 0 ") &&
-                      commands[i+3].StartsWith("cfg hold 3 "),"descend immediately, close, raise, then rotate tray");
+                      commands[i+3].StartsWith("cfg hold 3 ") && commands[i+4].StartsWith("arm 7 target 0 ") &&
+                      commands[i+5].StartsWith("arm 5 target "),"close, raise once, index tray and retract, then swing");
                 count++;
             }
             Check(count==3 && replies.Count==0 && slots.SequenceEqual(new[]{5,4,1}),"three unique placements");
+            Check(commands.Count(s=>s=="cfg hold 2 "+p["open_us"].Value)==4 &&
+                  commands.Count(s=>s.StartsWith("arm 6 target 0 "))==9,
+                  "one initial open, three releases and no duplicate lift before returning to observe");
             commands.Clear();
             replies.Enqueue("STOPPED 4 320 275 65 98");
-            run.PickByColor(slots,true).GetAwaiter().GetResult();
+            trayWait=new TaskCompletionSource<int>();
+            var pickup=run.PickByColor(slots,true);
+            Check(!pickup.IsCompleted && commands.Last().StartsWith("arm 7 target 0 "),
+                  "retract during tray settling but do not swing early");
+            trayWait.SetResult(0);
+            pickup.GetAwaiter().GetResult();
+            trayWait=null;
             Check(commands.Single(s=>s.StartsWith("cfg hold 3 "))=="cfg hold 3 1180","single green can go to slot 2");
             commands.Clear();
             replies.Enqueue("STOPPED 4 320 275 65 98");

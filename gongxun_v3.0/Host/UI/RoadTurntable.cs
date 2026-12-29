@@ -37,9 +37,11 @@ namespace Gongxun.Host
         private readonly WrapPanel rawPoseRow=new WrapPanel();
         private void BindRawPose()
         {
-            var labels=new[]{"停车 X","Y mm","观察 5 轴","伸缩 7 轴","抓取 6 轴","取料窗口 ±px"};
+            var labels=new[]{"停车 X","Y mm","观察 5 轴","伸缩 7 轴","抓取 6 轴","取料窗口 ±px",
+                "升降全局 RPM","伸缩全局 RPM"};
             int index=0;
-            foreach(string key in new[]{"dock[1].x","dock[1].y","pose[0].rotate","pose[0].reach","pose[0].lift","pick_tol"}) {
+            foreach(string key in new[]{"dock[1].x","dock[1].y","pose[0].rotate","pose[0].reach","pose[0].lift","pick_tol",
+                "axis[1].rpm","axis[2].rpm"}) {
                 var source=key=="pick_tol"?extra[key]:inputs[key];
                 var input=UI.Entry("",66);
                 input.SetBinding(TextBox.TextProperty,new Binding("Text") {Source=source,Mode=BindingMode.TwoWay,
@@ -53,7 +55,7 @@ namespace Gongxun.Host
         private static readonly string[,] rawFields={
             {"raw_fixed_x","抓取中心 X · px","320"},{"raw_fixed_y","抓取中心 Y · px","275"},
             {"raw_fixed_min","最小半径 px","45"},{"raw_fixed_max","最大半径 px","85"},
-            {"raw_fixed_ms","连续停稳 ms","100"}
+            {"raw_fixed_ms","连续停稳 ms","60"}
         };
         private void NeedCamera()
         {
