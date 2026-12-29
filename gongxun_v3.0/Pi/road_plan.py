@@ -1,6 +1,7 @@
 """Plan a run from manually closed roads, using field coordinates in millimeters."""
 from collections import defaultdict
 from heapq import heappop, heappush
+from math import ceil, cos, radians, sin, sqrt
 
 from protocol import valid_code
 
@@ -15,16 +16,30 @@ _ROADS = (
     tuple(((x1, y), (x2, y)) for y in _Y for x1, x2 in zip(_X, _X[1:]))
     + tuple(((x, y1), (x, y2)) for y1, y2 in zip(_Y, _Y[1:]) for x in _X)
 )
+_RAW_TABLE = (950, 2315, 1450, 2400)
 _FIXTURES = (
     (550, 550, 1000, 1000), (1400, 550, 1850, 1000),
     (550, 1400, 1000, 1850), (1400, 1400, 1850, 1850),
-    (0, 910, 150, 1490), (910, 0, 1490, 150), (950, 2315, 1450, 2400),
+    (0, 910, 150, 1490), (910, 0, 1490, 150), _RAW_TABLE,
 )
 _HOMES = ((2100, 2100, 2400, 2400), (2100, 0, 2400, 300))
-# 300 mm maximum footprint, 3 degree heading error and 15 mm clearance.
-# Turning adds the 12 mm per-axis arrival error of the calibrated profile.
-_TRAVEL_PAD = 173
-_TURN_RADIUS = 245
+
+
+def _clearance(body_mm, margin_mm, yaw_limit):
+    for key, value, low, high in (("body_mm", body_mm, 160, 300),
+                                  ("margin_mm", margin_mm, 0, 60),
+                                  ("yaw_limit", yaw_limit, 1, 10)):
+        if type(value) is not int or not low <= value <= high:
+            raise ValueError(f"{key} 必须为 {low} 至 {high} 的整数")
+    # Keep at least the measured 300 x 280 mm rectangle (Host/Core/FieldPose).
+    # A wider load expands the lateral envelope. Turns retain the 300 mm
+    # square with the calibrated 12 mm per-axis arrival error.
+    length, width = 150, max(140, body_mm / 2)
+    angle = radians(yaw_limit)
+    front = ceil(length * cos(angle) + width * sin(angle)) + margin_mm
+    side = ceil(width * cos(angle) + length * sin(angle)) + margin_mm
+    turn = ceil((length + 12) * sqrt(2)) + margin_mm
+    return front, side, turn
 
 
 def roads():
@@ -39,7 +54,7 @@ def home(zone):
     return 2250, 2250 if zone == 1 else 150, 0
 
 
-def _translation_clear(a, b, fixtures, closed, start_area):
+def _translation_clear(a, b, fixtures, closed, start_area, pad_x, pad_y):
     ax, ay = a
     bx, by = b
     left, right = sorted((ax, bx))
@@ -48,11 +63,11 @@ def _translation_clear(a, b, fixtures, closed, start_area):
     # Axis-aligned exits cross the bay's interior-facing edge, at 300 mm.
     sx, sy, ex, ey = start_area
     for x, y in (a, b):
-        pad = 150 if sx <= x <= ex and sy <= y <= ey else _TRAVEL_PAD
-        if min(x, y, 2400-x, 2400-y) < pad:
+        px, py = (150, 150) if sx <= x <= ex and sy <= y <= ey else (pad_x, pad_y)
+        if min(x, 2400-x) < px or min(y, 2400-y) < py:
             return False
-    if any(left <= x2 + _TRAVEL_PAD and right >= x1 - _TRAVEL_PAD
-           and bottom <= y2 + _TRAVEL_PAD and top >= y1 - _TRAVEL_PAD
+    if any(left <= x2 + pad_x and right >= x1 - pad_x
+           and bottom <= y2 + pad_y and top >= y1 - pad_y
            for x1, y1, x2, y2 in fixtures):
         return False
 
@@ -67,42 +82,43 @@ def _translation_clear(a, b, fixtures, closed, start_area):
     return True
 
 
-def _turn_clear(p, fixtures):
+def _turn_clear(p, fixtures, radius):
     x, y = p
-    if min(x, y, 2400-x, 2400-y) <= _TURN_RADIUS:
+    if min(x, y, 2400-x, 2400-y) <= radius:
         return False
     for left, bottom, right, top in fixtures:
         dx = max(left-x, x-right, 0)
         dy = max(bottom-y, y-top, 0)
-        if dx*dx + dy*dy <= _TURN_RADIUS*_TURN_RADIUS:
+        if dx*dx + dy*dy <= radius*radius:
             return False
     return True
 
 
-def _graph(zone, source, docks, blocked):
+def _graph(zone, source, docks, blocked, front, side, turn):
     fixtures = _FIXTURES + (_HOMES[2-zone],)
     start_area = _HOMES[zone-1]
     closed = [_ROADS[road-1] for road in blocked]
-    graph = defaultdict(set)
+    graph = {0: defaultdict(set), 90: defaultdict(set)}
 
-    def clear(a, b):
-        return _translation_clear(a, b, fixtures, closed, start_area)
-
-    def add(a, b):
-        if a != b:
-            graph[a].add(b)
-            graph[b].add(a)
+    def connect(*points):
+        # A sideways move keeps the same chassis orientation. Check both
+        # legs of a connector with one footprint before adding either leg.
+        legs = list(zip(points, points[1:]))
+        for axis, px, py in ((0, front, side), (90, side, front)):
+            if all(_translation_clear(a, b, fixtures, closed, start_area, px, py) for a, b in legs):
+                for a, b in legs:
+                    if a != b:
+                        graph[axis][a].add(b)
+                        graph[axis][b].add(a)
 
     for road, (a, b) in enumerate(_ROADS, 1):
-        if road not in blocked and clear(a, b):
-            add(a, b)
+        if road not in blocked:
+            connect(a, b)
     # Start by pulling away from the outer edge inside the selected home.
     _, hy = source
     inside = (_X[-1], hy)
     entry = (_X[-1], _Y[0] if zone == 1 else _Y[-1])
-    if clear(source, inside) and clear(inside, entry):
-        add(source, inside)
-        add(inside, entry)
+    connect(source, inside, entry)
 
     for dock, junction in zip(docks, _DOCKS):
         x, y = dock
@@ -113,10 +129,9 @@ def _graph(zone, source, docks, blocked):
         if nearest != junction:
             raise ValueError(f"工位不在对应路口附近 {x},{y}")
         for bend in ((x, jy), (jx, y)):
-            if clear(junction, bend) and clear(bend, dock):
-                add(junction, bend)
-                add(bend, dock)
-    return graph, {p for p in graph if _turn_clear(p, fixtures)}
+            connect(junction, bend, dock)
+    nodes = graph[0].keys() | graph[90].keys()
+    return graph, {p for p in nodes if _turn_clear(p, fixtures, turn)}
 
 
 def _route(graph, turns, source, goal):
@@ -138,7 +153,7 @@ def _route(graph, turns, source, goal):
         x, y, yaw = state
         distance, rotates, legs = cost
         edges = [((nx, ny, yaw), (distance + abs(nx-x) + abs(ny-y), rotates, legs+1))
-                 for nx, ny in graph[x, y]]
+                 for nx, ny in graph[yaw % 180][x, y]]
         if (x, y) in turns and yaw != goal[2]:
             edges.append(((x, y, goal[2]), (distance, rotates+1, legs)))
         for nxt, candidate in edges:
@@ -159,7 +174,7 @@ def _batch(colors, process, result, layer):
     return (pick, working, finish)
 
 
-def plan(zone, blocked, code, docks, *, to_raw=False):
+def plan(zone, blocked, code, docks, *, to_raw=False, body_mm=300, margin_mm=15, yaw_limit=3):
     """Prepare travel to the QR or raw dock, or both rounds from the QR dock.
 
     MOVE x y yaw is an axis-aligned translation or a turn in place. PICK,
@@ -179,7 +194,14 @@ def plan(zone, blocked, code, docks, *, to_raw=False):
     if not isinstance(code, str) or (code and not valid_code(code)):
         raise ValueError("四段任务码无效")
     docks = tuple(map(tuple, docks))
-    graph, turns = _graph(zone, start[:2], docks, set(blocked))
+    front, side, turn = _clearance(body_mm, margin_mm, yaw_limit)
+    graph, turns = _graph(zone, start[:2], docks, set(blocked), front, side, turn)
+    x, y = docks[1]
+    left, edge, right, _ = _RAW_TABLE
+    if (to_raw or code) and left - front <= x <= right + front and edge - y <= side:
+        limit = (edge - side - 1) // 25 * 25
+        raise ValueError(f"转盘停车 Y={y}，车心距台边 {edge-y} mm，须大于 {side} mm。"
+                         f"按 25 mm 网格请设 Y≤{limit}，再检查路线")
     qr, *stations = [(x, y, yaw) for (x, y), yaw in zip(docks, _HEADINGS)]
     if to_raw:
         return _route(graph, turns, start, stations[0])

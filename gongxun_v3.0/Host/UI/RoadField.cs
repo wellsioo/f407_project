@@ -168,12 +168,17 @@ namespace Gongxun.Host
             poseLabel.Text=String.Format("卡尔曼估计 / 工位校正    X {0:F0}   Y {1:F0} mm   航向 {2:F1}°",x,y,yaw);
             Draw();
         }
+        internal static string PlanPath(RaceProfile p,int start,IEnumerable<int> closed,string task,bool toRaw)
+        {
+            string docks=string.Join(";",Enumerable.Range(0,4).Select(i=>p["dock["+i+"].x"].Value+","+p["dock["+i+"].y"].Value));
+            return (toRaw?"/to-raw":"/plan")+"?zone="+start+"&blocked="+string.Join(",",closed.OrderBy(n=>n))+
+                   "&body_mm="+p["body_mm"].Value+"&margin_mm="+p["margin_mm"].Value+"&yaw_limit="+p["yaw_limit"].Value+
+                   "&docks="+Uri.EscapeDataString(docks)+(toRaw?"":"&code="+Uri.EscapeDataString(task));
+        }
         private async Task<string[]> Plan(string task,bool toRaw=false)
         {
             int ticket=revision;
-            string docks=string.Join(";",Enumerable.Range(0,4).Select(i=>p["dock["+i+"].x"].Value+","+p["dock["+i+"].y"].Value));
-            string path=(toRaw?"/to-raw":"/plan")+"?zone="+(zone.SelectedIndex+1)+"&blocked="+string.Join(",",blocked.OrderBy(n=>n))+
-                        "&docks="+Uri.EscapeDataString(docks)+(toRaw?"":"&code="+Uri.EscapeDataString(task));
+            string path=PlanPath(p,zone.SelectedIndex+1,blocked,task,toRaw);
             string[] lines=(await Request(path)).Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries);
             if(ticket!=revision || lines.Length<2 || !lines[0].StartsWith("START "))throw new IOException("路线无效或配置已改变");
             if(toRaw)RoadRun.CheckRawRoute(lines,zone.SelectedIndex+1,p["dock[1].x"].Value,p["dock[1].y"].Value);

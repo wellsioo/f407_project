@@ -85,6 +85,21 @@ class RoadHTTP(unittest.TestCase):
             self.get("to-raw",code="156+123+516+231",**self.args)
         self.road.cameras.qr.detectAndDecode.assert_not_called()
 
+    def test_turntable_profile_over_http(self):
+        args = dict(self.args, blocked="", docks="2125,1200;1200,2150;1200,350;350,1200")
+        cfg = dict(body_mm=280, margin_mm=15, yaw_limit=3)
+        self.assertTrue(self.get("to-raw", **args, **cfg).endswith("MOVE 1200 2150 0"))
+        route = self.get("plan", code="156+123+516+231", **args, **cfg)
+        self.assertEqual(route.count("MOVE 1200 2150 0"), 2)
+        for invalid in ({}, {"body_mm": 280}, dict(cfg, margin_mm=-1),
+                        dict(cfg, yaw_limit=0), dict(cfg, body_mm=159)):
+            with self.assertRaises(HTTPError) as err:
+                self.get("to-raw", **args, **invalid)
+            self.assertEqual(err.exception.code, 422)
+        with self.assertRaises(HTTPError) as err:
+            self.get("to-raw", **dict(args, docks=args["docks"].replace("2150", "2200")), **cfg)
+        self.assertIn("Y≤2150", err.exception.read().decode())
+
     def test_fresh_qr_and_stable_color(self):
         def sample(i):
             return SimpleNamespace(number=i, captured=i, age=lambda: 0,

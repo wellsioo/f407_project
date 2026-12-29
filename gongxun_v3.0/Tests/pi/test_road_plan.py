@@ -66,6 +66,39 @@ class RoadPlanTest(unittest.TestCase):
         docks[1]=(1225,2075)
         self.assertEqual(plan(1,[],"",docks,to_raw=True)[-1],"MOVE 1225 2075 0")
 
+    def test_calibrated_turntable_clearance(self):
+        cfg = dict(body_mm=280, margin_mm=15, yaw_limit=3)
+        docks = DOCKS.copy()
+        docks[1] = (1200, 2150)
+        for zone in (1, 2):
+            for blocked in [[]] + [[i] for i in range(1, 13)]:
+                path = plan(zone, blocked, "", docks, to_raw=True, **cfg)
+                self.assertEqual(self.assert_moves(path, home(zone), blocked)[-1], (1200, 2150, 0))
+                race = plan(zone, blocked, CODE, docks, **cfg)
+                moves = self.assert_moves(race, (2125, 1200, 0), blocked)
+                self.assertEqual(moves.count((1200, 2150, 0)), 2)
+                self.assertEqual(moves[-1], (350, 1200, 90))
+        with self.assertRaisesRegex(ValueError, "无可通行路径"):
+            plan(1, [2, 9], "", docks, to_raw=True, **cfg)
+        for params in ({}, dict(cfg, body_mm=300), dict(cfg, margin_mm=17), dict(cfg, yaw_limit=4)):
+            with self.assertRaisesRegex(ValueError, "Y≤2125"):
+                plan(1, [], "", docks, to_raw=True, **params)
+        for y in (2175, 2200):
+            docks[1] = (1200, y)
+            for code in ("", CODE):
+                with self.assertRaisesRegex(ValueError, f"Y={y}.*163 mm.*Y≤2150"):
+                    plan(1, [], code, docks, to_raw=not code, **cfg)
+            self.assertEqual(plan(1, [], "", docks, **cfg)[-1], "MOVE 2125 1200 0")
+
+    def test_clearance_follows_chassis_not_travel_direction(self):
+        # At result yaw 90, X is lateral. At process yaw 180, Y is lateral.
+        docks = [*DOCKS[:2], (1200, 315), (315, 1200)]
+        path = plan(1, [], CODE, docks, body_mm=280)
+        self.assertIn("MOVE 315 1200 90", path)
+        self.assertIn("MOVE 1200 315 180", path)
+        with self.assertRaisesRegex(ValueError, "无可通行路径"):
+            plan(1, [], CODE, docks, body_mm=300)
+
     def test_two_batches_use_same_action_templates_and_second_layer_color(self):
         lines = plan(1, [], CODE, DOCKS)
         actions = [line for line in lines if not line.startswith("MOVE ")]

@@ -367,6 +367,20 @@ namespace Gongxun.Host
                   commands.Skip(3).SequenceEqual(new[]{"locmove b 125"+suffix,"locmove r 150"+suffix,"locmove b 925"+suffix}),
                   "fold then drive directly from zone 1 without QR or pickup");
             commands.Clear();
+            var profile=new RaceProfile();
+            profile["dock[1].y"].Value=2150;
+            profile["margin_mm"].Value=14;
+            foreach(bool raw in new[]{true,false}) {
+                string path=RoadDesk.PlanPath(profile,1,new[]{9,2},"156+123+516+231",raw);
+                Check(path.StartsWith((raw?"/to-raw":"/plan")+"?zone=1&blocked=2,9&body_mm=280&margin_mm=14&yaw_limit=3&") &&
+                      Uri.UnescapeDataString(path).Contains("1200,2150") && path.Contains("&code=")!=raw,
+                      "both planners use current geometry and docks");
+            }
+            string[] adjusted=direct.Concat(new[]{"MOVE 1200 2150 0"}).ToArray();
+            RoadRun.CheckRawRoute(adjusted,1,1200,2150);
+            run.Execute(adjusted).GetAwaiter().GetResult();
+            Check(commands.Last()=="locmove l 50"+suffix,"final lateral correction to Y=2150");
+            commands.Clear();
             foreach(string[] bad in new[]{direct.Concat(new[]{"PICK 1 5"}).ToArray(),direct.Take(3).ToArray(),
                     new[]{direct[0],"MOVE 1200 2100 0"},new[]{"START 2250 150 0",direct[1],direct[2],direct[3]}}) {
                 try { RoadRun.CheckRawRoute(bad,1,1200,2100); throw new Exception("invalid raw trip"); }

@@ -130,7 +130,11 @@ class RoadService:
             docks = [list(map(int, item.split(","))) for item in args["docks"].split(";")]
             closed = [int(n) for n in args.get("blocked", "").split(",") if n]
             code = args.get("code", "")
-            steps = plan(zone, closed, code, docks, to_raw=path == "/to-raw")
+            keys = ("body_mm", "margin_mm", "yaw_limit")
+            geometry = {k: int(args[k]) for k in keys if k in args}
+            if geometry and len(geometry) != len(keys):
+                raise ValueError("请同时提供车体尺寸、避障余量和航向偏差")
+            steps = plan(zone, closed, code, docks, to_raw=path == "/to-raw", **geometry)
             start = (*docks[0], 0) if code else home(zone)
             return "\n".join(["START %d %d %d" % start] + steps)
         if path in ("/hand.jpg", "/front.jpg"):
