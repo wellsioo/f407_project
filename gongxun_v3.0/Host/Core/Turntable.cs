@@ -9,6 +9,24 @@ namespace Gongxun.Host
     internal sealed partial class RoadRun
     {
         internal bool TrackRace;
+        // Validate the entire trip before folding or moving. A scan or race
+        // response must never trigger a pickup from the travel-only button.
+        internal static void CheckRawRoute(string[] lines,int zone,int x,int y)
+        {
+            int px=2250,py=zone==1?2250:150;
+            if((zone!=1 && zone!=2) || lines.Length<2 || lines[0]!="START "+px+" "+py+" 0")
+                throw new InvalidDataException("转盘路线起点与所选区域不符");
+            foreach(string line in lines.Skip(1)) {
+                var f=new Frame(line);
+                int nx,ny;
+                if(f.Type!="MOVE" || f.Words.Length!=4 || f.Word(3)!="0" ||
+                   !int.TryParse(f.Word(1),out nx) || !int.TryParse(f.Word(2),out ny) ||
+                   nx<0 || ny<0 || nx>2400 || ny>2400 || (nx==px)==(ny==py))
+                    throw new InvalidDataException("转盘直达只接受保持 0° 航向的正交平移");
+                px=nx;py=ny;
+            }
+            if(px!=x || py!=y)throw new InvalidDataException("路线终点与转盘停车坐标不符");
+        }
         internal static readonly string[] Colors={"红","黄","蓝","绿","黑","浅蓝"};
         internal sealed class Material
         {

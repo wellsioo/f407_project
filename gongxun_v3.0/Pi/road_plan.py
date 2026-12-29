@@ -159,8 +159,8 @@ def _batch(colors, process, result, layer):
     return (pick, working, finish)
 
 
-def plan(zone, blocked, code, docks):
-    """Prepare scan travel (empty code) or the two rounds from the QR dock.
+def plan(zone, blocked, code, docks, *, to_raw=False):
+    """Prepare travel to the QR or raw dock, or both rounds from the QR dock.
 
     MOVE x y yaw is an axis-aligned translation or a turn in place. PICK,
     PLACE and TAKE use one-based tray/ring IDs. PLACE layer 0 is processing,
@@ -174,11 +174,15 @@ def plan(zone, blocked, code, docks):
             any(not isinstance(p, (list, tuple)) or len(p) != 2 or
                 any(type(v) is not int or not 150 <= v <= 2250 for v in p) for p in docks)):
         raise ValueError("需要四组场地坐标，按扫码、原料、加工、结果顺序输入")
+    if to_raw and code:
+        raise ValueError("直达转盘不接受任务码")
     if not isinstance(code, str) or (code and not valid_code(code)):
         raise ValueError("四段任务码无效")
     docks = tuple(map(tuple, docks))
     graph, turns = _graph(zone, start[:2], docks, set(blocked))
     qr, *stations = [(x, y, yaw) for (x, y), yaw in zip(docks, _HEADINGS)]
+    if to_raw:
+        return _route(graph, turns, start, stations[0])
     if not code:
         return _route(graph, turns, start, qr)
     colors1, process1, colors2, process2 = code.split("+")

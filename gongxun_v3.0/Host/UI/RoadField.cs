@@ -123,6 +123,9 @@ namespace Gongxun.Host
         }
         private void Draw()
         {
+            rawStart.Text="起点 "+(zone.SelectedIndex+1)+" 区 · "+
+                (blocked.Count==0?"未封路":"封路 "+string.Join("、",blocked.OrderBy(n=>n)))+
+                " · 在「数据与比赛」修改";
             map.Children.Clear();
             for(int i=0;i<12;i++) {
                 bool h=i<6;
@@ -165,16 +168,17 @@ namespace Gongxun.Host
             poseLabel.Text=String.Format("卡尔曼估计 / 工位校正    X {0:F0}   Y {1:F0} mm   航向 {2:F1}°",x,y,yaw);
             Draw();
         }
-        private async Task<string[]> Plan(string task)
+        private async Task<string[]> Plan(string task,bool toRaw=false)
         {
             int ticket=revision;
             string docks=string.Join(";",Enumerable.Range(0,4).Select(i=>p["dock["+i+"].x"].Value+","+p["dock["+i+"].y"].Value));
-            string path="/plan?zone="+(zone.SelectedIndex+1)+"&blocked="+string.Join(",",blocked.OrderBy(n=>n))+
-                        "&docks="+Uri.EscapeDataString(docks)+"&code="+Uri.EscapeDataString(task);
+            string path=(toRaw?"/to-raw":"/plan")+"?zone="+(zone.SelectedIndex+1)+"&blocked="+string.Join(",",blocked.OrderBy(n=>n))+
+                        "&docks="+Uri.EscapeDataString(docks)+(toRaw?"":"&code="+Uri.EscapeDataString(task));
             string[] lines=(await Request(path)).Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries);
             if(ticket!=revision || lines.Length<2 || !lines[0].StartsWith("START "))throw new IOException("路线无效或配置已改变");
+            if(toRaw)RoadRun.CheckRawRoute(lines,zone.SelectedIndex+1,p["dock[1].x"].Value,p["dock[1].y"].Value);
             display=lines;Draw();
-            planLabel.Text=task==""?"前往扫码区":"两轮路线 · "+lines.Count(s=>s.StartsWith("MOVE "))+" 个移动步骤";
+            planLabel.Text=toRaw?"起点 → 转盘区":task==""?"前往扫码区":"两轮路线 · "+lines.Count(s=>s.StartsWith("MOVE "))+" 个移动步骤";
             return lines;
         }
         private async Task Scan(RoadRun run)

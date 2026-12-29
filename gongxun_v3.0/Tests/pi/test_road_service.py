@@ -75,6 +75,16 @@ class RoadHTTP(unittest.TestCase):
         with self.assertRaises(HTTPError):
             track([sample(0),sample(1,number=0)])
 
+    def test_home_to_turntable_no_camera_or_pick(self):
+        self.assertEqual(self.get("to-raw",**self.args).splitlines(),[
+            "START 2250 2250 0","MOVE 2125 2250 0","MOVE 2125 2100 0","MOVE 1200 2100 0"])
+        self.assertTrue(self.get("to-raw",**dict(self.args,zone=2,blocked="12")).startswith("START 2250 150 0"))
+        with self.assertRaises(HTTPError):
+            self.get("to-raw",**dict(self.args,blocked="2,9"))
+        with self.assertRaises(HTTPError):
+            self.get("to-raw",code="156+123+516+231",**self.args)
+        self.road.cameras.qr.detectAndDecode.assert_not_called()
+
     def test_fresh_qr_and_stable_color(self):
         def sample(i):
             return SimpleNamespace(number=i, captured=i, age=lambda: 0,

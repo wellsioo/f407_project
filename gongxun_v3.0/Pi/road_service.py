@@ -125,13 +125,14 @@ class RoadService:
             return "ROAD 1 cameras=%d" % self.cameras.healthy()
         if path == "/roads":
             return "\n".join("%d %d %d %d" % r for r in roads())
-        if path == "/plan":
+        if path in ("/plan", "/to-raw"):
             zone = int(args["zone"])
             docks = [list(map(int, item.split(","))) for item in args["docks"].split(";")]
             closed = [int(n) for n in args.get("blocked", "").split(",") if n]
             code = args.get("code", "")
+            steps = plan(zone, closed, code, docks, to_raw=path == "/to-raw")
             start = (*docks[0], 0) if code else home(zone)
-            return "\n".join(["START %d %d %d" % start] + plan(zone, closed, code, docks))
+            return "\n".join(["START %d %d %d" % start] + steps)
         if path in ("/hand.jpg", "/front.jpg"):
             p = self.frame(path == "/front.jpg")
             ok, data = cv2.imencode(".jpg", p.image, [cv2.IMWRITE_JPEG_QUALITY, 82])

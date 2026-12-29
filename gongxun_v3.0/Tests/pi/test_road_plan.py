@@ -54,6 +54,18 @@ class RoadPlanTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "无可通行路径"):
                     plan(zone, [direct, alternate], "", DOCKS)
 
+    def test_direct_raw_trip_both_starts_and_closures(self):
+        for zone, exit_roads in ((1,[2,9]),(2,[6,12])):
+            for blocked in [[]]+[[i] for i in range(1,13)]:
+                path=plan(zone,blocked,"",DOCKS,to_raw=True)
+                self.assertTrue(all(s.startswith("MOVE ") and s.endswith(" 0") for s in path))
+                self.assertEqual(self.assert_moves(path,home(zone),blocked)[-1],(1200,2100,0))
+            with self.assertRaisesRegex(ValueError,"无可通行路径"):
+                plan(zone,exit_roads,"",DOCKS,to_raw=True)
+        docks=DOCKS.copy()
+        docks[1]=(1225,2075)
+        self.assertEqual(plan(1,[],"",docks,to_raw=True)[-1],"MOVE 1225 2075 0")
+
     def test_two_batches_use_same_action_templates_and_second_layer_color(self):
         lines = plan(1, [], CODE, DOCKS)
         actions = [line for line in lines if not line.startswith("MOVE ")]

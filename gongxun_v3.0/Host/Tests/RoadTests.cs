@@ -134,6 +134,7 @@ namespace Gongxun.Host
             Check(Children<CheckBox>(w).Single(c=>Convert.ToString(c.Content)=="比赛也跟踪").IsChecked!=true,
                   "tracking opt-in for race");
             Check(Children<Button>(w).Any(b=>Convert.ToString(b.Content)=="按顺序抓取入槽"),"turntable quick action");
+            Check(Children<Button>(w).Any(b=>Convert.ToString(b.Content)=="起点 → 转盘区"),"turntable travel button");
             profile["road_mode"].Value=1;
             fake.Input.Enqueue("PARAM state=info hash="+profile.Hash+" teach=1\r\n");
             Pump(()=>Children<TextBlock>(w).Any(t=>t.Text.Contains("主控已应答")));
@@ -357,6 +358,22 @@ namespace Gongxun.Host
                 if(result=="CANCEL")cancel.Cancel();
                 return Task.FromResult(result);
             },s=>{},(x,y,a)=>{},cancel.Token,(ms,t)=>Task.FromResult(0));
+            string[] direct={"START 2250 2250 0","MOVE 2125 2250 0","MOVE 2125 2100 0","MOVE 1200 2100 0"};
+            RoadRun.CheckRawRoute(direct,1,1200,2100);
+            run.Execute(direct).GetAwaiter().GetResult();
+            string suffix=" "+p["travel_rpm"].Value+" kf 0";
+            Check(commands.Count==6 && commands[0].StartsWith("arm 6 target ") &&
+                  commands[1].StartsWith("arm 7 target ") && commands[2].StartsWith("arm 5 target ") &&
+                  commands.Skip(3).SequenceEqual(new[]{"locmove b 125"+suffix,"locmove r 150"+suffix,"locmove b 925"+suffix}),
+                  "fold then drive directly from zone 1 without QR or pickup");
+            commands.Clear();
+            foreach(string[] bad in new[]{direct.Concat(new[]{"PICK 1 5"}).ToArray(),direct.Take(3).ToArray(),
+                    new[]{direct[0],"MOVE 1200 2100 0"},new[]{"START 2250 150 0",direct[1],direct[2],direct[3]}}) {
+                try { RoadRun.CheckRawRoute(bad,1,1200,2100); throw new Exception("invalid raw trip"); }
+                catch(InvalidDataException) {Check(commands.Count==0,"validate before sending motors");}
+            }
+            pos[0]=2400;pos[1]=-50;pos[2]=1400;
+            Console.WriteLine("PASS turntable travel: fold, three KF segments, terminal parking and invalid route guard");
             foreach(var xy in new[]{"320 240","320 270","320 240","300 240","320 240"})
                 replies.Enqueue("STILL 5 "+xy+" 35 98");
             Check(run.CalibrateRaw(5).GetAwaiter().GetResult().SequenceEqual(new double[]{320,240,-2,0,0,0.1}),

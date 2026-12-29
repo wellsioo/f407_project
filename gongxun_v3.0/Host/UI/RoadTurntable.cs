@@ -15,7 +15,17 @@ namespace Gongxun.Host
         private readonly ComboBox[] rawOrder={UI.Select(91,RoadRun.Colors),UI.Select(91,RoadRun.Colors),UI.Select(91,RoadRun.Colors)};
         private readonly CheckBox trackRace=new CheckBox {Content="比赛也跟踪",VerticalAlignment=VerticalAlignment.Center};
         private readonly Image rawPreview=new Image {Stretch=Stretch.Uniform,MaxWidth=320,MaxHeight=230};
-        private readonly TextBlock rawStatus=UI.Text("在原料停车位开始 · 车左侧对转盘 · 不执行路线",13,UI.Muted);
+        private readonly TextBlock rawStart=UI.Label("");
+        private readonly TextBlock rawStatus=UI.Text("到站后车左侧对转盘 · 跟踪和抓取从当前停车位置开始",13,UI.Muted);
+        private async Task ToRaw(RoadRun run)
+        {
+            NeedCamera();
+            var route=await Plan("",true);
+            Note("转盘直达 · "+(route.Length-1)+" 段 · 收臂后出发");
+            await run.Execute(route);
+            planLabel.Text="转盘直达行程结束";
+            Note("转盘直达行程结束 · 已停车，未抓取 · "+poseLabel.Text);
+        }
         private readonly WrapPanel rawPoseRow=new WrapPanel();
         private void BindRawPose()
         {
@@ -97,6 +107,8 @@ namespace Gongxun.Host
             row.Children.Add(trackRace);
             var panel=new StackPanel();
             panel.Children.Add(Row(UI.Text("转盘抓取",16,UI.Mint),UI.Label("   从左到右依次入槽 · 识别和单件测试用第一个颜色")));
+            panel.Children.Add(Row(UI.Button("起点 → 转盘区",()=>Run("转盘直达",ToRaw),true),
+                rawStart,UI.Label("从起点出发 · 自动收臂 · 到站停车，不扫码、不抓取")));
             panel.Children.Add(row);
             panel.Children.Add(Row(UI.Button("到转盘观察位",()=>Run("转盘观察",async r=>{await r.RawView();})),
                 UI.Button("识别第一色",()=>Run("看物料",async r=>{
