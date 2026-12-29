@@ -44,20 +44,38 @@ static bool permitted(const RaceConfig *c, unsigned mask, BootMode mode)
     return mode == BOOT_MANUAL || (mask & MEASURED_AXES) != 0;
 }
 
+/* 旧版中间 14 项只参与原校验，X 的 RPM/s 不转换成 Emm 档位。 */
+#define GX_LEGACY_LAYOUT
+#define FIELD(member, initial, lo, hi) #member,
+#define LEGACY FIELD
+static const char *const legacy_keys[] = {
+#include "race_fields.def"
+};
+#undef LEGACY
+#undef FIELD
+#undef GX_LEGACY_LAYOUT
+
 static bool decode(const volatile uint32_t *src, RaceConfig *candidate, bool *review)
 {
     unsigned i, count = src[COUNT], tail = PAYLOAD + count;
     /* 兼容未带 PID 或车槽独立限深的旧版，先按原来的长度校验，再用默认值补齐。 */
     if (src[COMMIT] != RECORD_TAG || src[FORMAT] != FORMAT_VERSION ||
-        (count != race_field_count && count != 166U && count != 163U && count != 151U && count != 134U &&
+        (count != race_field_count && count != 167U && count != 166U && count != 163U && count != 151U && count != 134U &&
          count != 133U && count != 129U) || tail >= SLOT_WORDS) return false;
     for (i = SEQUENCE; i <= tail; ++i) data[i] = src[i];
     if (data[MODE] > BOOT_TEACH_MARKS || checksum(data+SEQUENCE, tail-SEQUENCE) != data[tail])
         return false;
     RaceConfig_Default(candidate);
-    for (i = 0; i < count; ++i)
-        if (!RaceConfig_Set(candidate, &race_fields[i], (int32_t)data[PAYLOAD+i])) return false;
-    if (RaceConfig_HashPrefix(candidate, count) != data[HASH] ||
+    uint32_t hash=2166136261U;
+    if (count!=race_field_count && count>sizeof(legacy_keys)/sizeof(legacy_keys[0])) return false;
+    for (i=0; i<count; ++i) {
+        const RaceField *f = count==race_field_count ? &race_fields[i] : RaceConfig_Find(legacy_keys[i]);
+        const char *key = f ? f->key : legacy_keys[i];
+        hash=RaceConfig_HashField(hash,key,data[PAYLOAD+i]);
+        if (f && !RaceConfig_Set(candidate,f,(int32_t)data[PAYLOAD+i])) return false;
+        if (!f && strncmp(key,"drive_x[",8) && strncmp(key,"x_ramp[",7)) return false;
+    }
+    if (hash != data[HASH] ||
         !permitted(candidate, data[MASK], (BootMode)data[MODE])) return false;
     if (count != race_field_count) data[HASH] = RaceConfig_Hash(candidate);
     if (data[MODE] == BOOT_TEACH_MARKS) return !RaceConfig_CheckBench(candidate);

@@ -1734,6 +1734,7 @@ static void check_bounded_arm(void)
         pick.target=0;
         assert(Arm_Prepare(&pick,&stopped,&lowered,&m)==ARM_OK && m.emm_accel==216U && m.pulses==4353);
         road.safe_lift=0;
+        road.axis_tol[1]=1;
         stopped.position=sample.position-16;
         assert(Arm_Prepare(&pick,&stopped,&t,&m)==ARM_OK && !m.pulses);
         stopped.position=sample.position-43;
@@ -1741,6 +1742,13 @@ static void check_bounded_arm(void)
         road.axis[1].rpm=pick.rpm=300;
         pick.target=-4500;
         assert(Arm_Prepare(&pick,&sample,&t,&m)==ARM_OK && m.timeout_ms==281U+600U+ARM_SETTLE_MS);
+        road.emm_accel[5]=230;
+        assert(Arm_Prepare(&pick,&sample,&t,&m)==ARM_OK && m.emm_accel==230U &&
+               m.timeout_ms==281U+390U+ARM_SETTLE_MS);
+        road.emm_accel[5]=0;
+        assert(Arm_Prepare(&pick,&sample,&t,&m)==ARM_OK && !m.emm_accel &&
+               m.timeout_ms==281U+ARM_SETTLE_MS);
+        road.emm_accel[5]=100;
         pick.fold_target=true;
         pick.target=-4353;
         assert(Arm_Prepare(&pick,&sample,&t,&m)==ARM_OK && m.emm_accel==ARM_ACCEL);
@@ -1754,6 +1762,11 @@ static void check_bounded_arm(void)
         assert(Arm_Prepare(&pick,&sample,&t,&m)==ARM_OK && m.emm_accel==216U);
         assert(m.timeout_ms==613U+220U+ARM_SETTLE_MS);
         /* Near the old deadline, a stopped sample alone still cannot finish. */
+        /* 150 counts at 3200 PPR rounds to 7 pulses in ARM rel. */
+        ArmMove boundary=m;
+        stopped.position=m.target+150;
+        assert(Arm_Observe(&boundary,&stopped,2000,&done)==ARM_OK && !done);
+        assert(Arm_Observe(&boundary,&stopped,2050,&done)==ARM_OK && done);
         stopped.position=m.commanded+123;
         stopped.rpm=1;
         assert(Arm_Observe(&m,&stopped,2100,&done)==ARM_OK && !done);
@@ -1762,6 +1775,45 @@ static void check_bounded_arm(void)
         ArmMove late=m;
         assert(Arm_Observe(&late,&stopped,late.timeout_ms,&done)==ARM_TIMEOUT && !done);
         assert(Arm_Observe(&m,&stopped,2220,&done)==ARM_OK && done);
+        /* 17:07:28，目标 4064，4053 时仍未收到驱动器到位位。 */
+        pick.target=4064;
+        road.axis_tol[2]=15;
+        assert(Arm_Prepare(&pick,&sample,&t,&m)==ARM_OK);
+        uint32_t base=m.timeout_ms;
+        stopped.position=m.commanded-18*20;
+        stopped.flags &= ~2U;
+        assert(Arm_Observe(&m,&stopped,base-200,&done)==ARM_OK && !done);
+        assert(m.timeout_ms==base+4000U);
+        stopped.position=m.commanded-11*20;
+        assert(Arm_Observe(&m,&stopped,base+100,&done)==ARM_OK && !done);
+        ArmMove stuck=m;
+        assert(Arm_Observe(&stuck,&stopped,base+900,&done)==ARM_STALLED && !done);
+        stopped.flags |= 2U;
+        assert(Arm_Observe(&m,&stopped,base+200,&done)==ARM_OK && !done);
+        assert(Arm_Observe(&m,&stopped,base+260,&done)==ARM_OK && done && m.timeout_ms==base+4000U);
+        pick.id=5;pick.rpm=80;pick.target=4993;
+        stopped.position=sample.position+102216;
+        lowered.last=stopped.position;
+        assert(Arm_Prepare(&pick,&stopped,&lowered,&m)==ARM_OK && !m.pulses);
+        road.axis_tol[0]=1;
+        assert(Arm_Prepare(&pick,&stopped,&lowered,&m)==ARM_OK && m.pulses>0);
+        assert(m.trim && m.emm_accel==100 && m.pulses==2);
+        stopped.rpm=1;
+        assert(Arm_Prepare(&pick,&stopped,&lowered,&m)==ARM_MOVING);
+        pick.id=7;pick.target=4064;
+        road.trim_accel[2]=83;
+        assert(Arm_Prepare(&pick,&sample,&t,&m)==ARM_OK && !m.trim);
+        stopped.position=m.target-400;
+        stopped.rpm=0;
+        stopped.flags &= ~2U;
+        assert(!Arm_TrimReady(&pick,&m,&stopped,&t));
+        stopped.flags |= 2U;
+        assert(Arm_TrimReady(&pick,&m,&stopped,&t));
+        lowered.last=stopped.position;
+        assert(Arm_Prepare(&pick,&stopped,&lowered,&m)==ARM_OK && m.trim && m.emm_accel==83);
+        assert(!Arm_TrimReady(&pick,&m,&stopped,&lowered));
+        road.trim_span[2]=0;
+        assert(Arm_Prepare(&pick,&stopped,&lowered,&m)==ARM_OK && !m.trim && m.emm_accel==216);
     }
     assert(Arm_Prepare(&req,&sample,&t,&m) == ARM_OK);
     sample.pulse_mode = 2;

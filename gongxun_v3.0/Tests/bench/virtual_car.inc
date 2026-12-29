@@ -37,7 +37,7 @@ static bool watch_chassis_only;
 static bool watch_process_only, process_vision_offset, wrong_recheck;
 static unsigned rotate_residual_reads;
 
-static unsigned virtual_x;
+static unsigned virtual_x, last_arm_accel;
 static void virtual_motor(void)
 {
     size_t n = drain(PORT_MOTOR);
@@ -148,6 +148,7 @@ static void virtual_motor(void)
         pos = 0;
         for (i=at;i<at+4;i++) pos=pos*256+bytes[i];
         assert(!arm_rpm[id] && pos > 0);
+        last_arm_accel=bytes[5];
         last_arm_speed = x ? (bytes[7]*256+bytes[8])/10 : bytes[3]*256+bytes[4];
         if (watch_process_only) {
             const unsigned requested[] = {90,10,25};
@@ -1450,47 +1451,41 @@ static void check_axis_profiles(void)
 {
     RaceConfig c;
     RaceConfig_Default(&c);
+    assert(!RaceConfig_Find("drive_x[4]") && !RaceConfig_Find("x_ramp[5]"));
     for (unsigned mask=0;mask<128;mask++) {
         AxisTarget t[7];
         ZdtBatch packed;
         for (unsigned i=0;i<7;i++) {
-            c.drive_x[i]=(mask>>i)&1U;
+            c.emm_accel[i]=(mask&(1U<<i)) ? 255 : (int32_t)(i*30);
             t[i]=(AxisTarget){AX_RELATIVE,3200,100,30};
         }
         Axes_Configure(&c);
         for (uint8_t id=1;id<=7;id++) {
-            uint32_t opt=c.drive_x[id-1] ? 4U : 6U;
-            assert(Axes_Match(id,opt) && !Axes_Match(id,opt^2U) &&
+            uint32_t opt=(mask&(1U<<(id-1))) ? 4U : 6U;
+            assert(Axes_Match(id,opt)==(opt==6U) &&
                    !Axes_Match(id,opt|128U) && !Axes_Match(id,opt^4U));
-            Axes_WheelType(id,opt);
         }
-        assert(Axes_Pack(axis_id,t,&packed));
-        if (mask==126) assert(packed.length==119 && packed.length==sizeof(packed.data));
-        unsigned included=0,groups=0;
-        for (unsigned pos=0;pos<packed.length;) {
-            assert(packed.data[pos]==0 && packed.data[pos+1]==0xaa);
-            unsigned end=pos+packed.data[pos+3];
-            assert(end<=packed.length && end>pos+4 && packed.data[end-1]==0x6b);
-            pos+=4;
-            bool x=Axes_X(packed.data[pos]);
-            while (pos<end-1) {
+        for (unsigned speed=0;speed<2;speed++) {
+            if (speed) for (unsigned i=0;i<7;i++) t[i]=(AxisTarget){AX_SPEED,30,100,0};
+            assert(Axes_Pack(axis_id,t,&packed));
+            assert(packed.data[0]==0 && packed.data[1]==0xaa && packed.data[3]==packed.length);
+            unsigned included=0,pos=4;
+            while (pos<packed.length-1U) {
                 const uint8_t *frame=packed.data+pos;
-                assert(frame[0]>=1 && frame[0]<=7 && frame[1]==0xfd && Axes_X(frame[0])==x);
+                assert(frame[0]>=1 && frame[0]<=7 && frame[1]==(speed ? 0xf6 : 0xfd));
                 unsigned bit=1U<<(frame[0]-1);
-                assert(!(included&bit) && (frame[0]!=1 || end==packed.length));
+                assert(!(included&bit) && frame[5]==c.emm_accel[frame[0]-1]);
                 included|=bit;
-                unsigned at=x ? 9 : 6;
-                assert(frame[at+2]*256+frame[at+3]==(x ? 3600 : 3200));
-                pos+=x ? 16U : 13U;
+                assert(frame[3]*256+frame[4]==30);
+                if (!speed) assert(frame[8]*256+frame[9]==3200);
+                pos+=speed ? 8U : 13U;
             }
-            assert(++pos==end);
-            groups++;
+            assert(pos+1==packed.length && packed.data[pos]==0x6b && included==127);
         }
-        assert(included==127 && groups==(mask==0 || mask==127 ? 1U : 2U));
     }
     RaceConfig_Default(&c);
     Axes_Configure(&c);
-    puts("PASS 128 mode masks: homogeneous AA, exact distances, closed-loop and profile guards");
+    puts("PASS 128 masks: Emm-only AA, exact distances, per-axis F6/FD acceleration and mode rejection");
 }
 
 static void check_automatic(void)
@@ -1614,21 +1609,21 @@ static void check_automatic(void)
     command(cmd,"state=applied");
     run_vehicle(RaceConfig_Hash(&c), FINISH_EXPECTED);
 
-    /* 先用 Emm，再切混合/全 X。目标分两段，动作回执不能提前完成。 */
+    /* 两组不同的 Emm 加速度，末段降速不能提前结束。 */
     for (unsigned test=0;test<2;test++) {
         unsigned before=motor_moves;
         command("cfg begin\n","state=begin");
         c.finish_rpm[0]=8;
-        c.drive_x[4]=test;
+        c.emm_accel[4]=test ? 211 : 145;
         command("cfg set finish_rpm[0] 8\n","state=set");
-        command(test ? "cfg set drive_x[4] 1\n" : "cfg set drive_x[4] 0\n","state=set");
+        command(test ? "cfg set emm_accel[4] 211\n" : "cfg set emm_accel[4] 145\n","state=set");
         sprintf(cmd,"cfg apply %lu\n",(unsigned long)RaceConfig_Hash(&c));
         command(cmd,"state=applied");
-        virtual_x=test ? 16U : 0U;
+        virtual_x=0;
         ArmTeaching refs[3]={{0}};
         for (unsigned k=0;k<3;k++) {
             arm_target[5+k]=encoder[5+k]=0;
-            refs[k].valid=1; refs[k].options=c.drive_x[k+4] ? 4 : 6;
+            refs[k].valid=1; refs[k].options=6;
         }
         assert(MotorBus_References(refs));
         command("arm 5 target 640 30\n","");
@@ -1638,32 +1633,38 @@ static void check_automatic(void)
         }
         assert(strstr((char *)bytes,"state=done") && strstr((char *)bytes,"rel=640 "));
         assert(motor_moves==before+2 && last_arm_speed==8 && MotorBus_Idle());
+        assert(last_arm_accel==(unsigned)c.emm_accel[4]);
     }
-    puts("PASS Emm and X: two-stage 5-axis approach 30 -> 8 RPM, fresh final read");
-    /* 回归 4 轮、3 臂混合驱动和全 X，旧坐标不跨模式沿用。 */
+    puts("PASS Emm: two-stage 5-axis approach 30 -> 8 RPM, live FD acceleration and fresh final read");
+    /* 旧键不再接收。混装和全 X 必须在运动前拒绝，切回 Emm 后复测两轮。 */
     for (unsigned group=0;group<3;group++) {
-        unsigned mask=group==0 ? 0x55U : group==1 ? 0x7fU : 0U;
         command("cfg begin\n","state=begin");
+        command("cfg set x_ramp[5] 4000\n","ERR PARAM");
+        command("cfg set drive_x[4] 1\n","ERR PARAM");
+        command("cfg set emm_accel[4] 256\n","ERR PARAM");
         c.finish_rpm[0]=0;
+        c.emm_accel[4]=145;
+        c.emm_accel[5]=group==0 ? 193 : group==1 ? 234 : 216;
         command("cfg set finish_rpm[0] 0\n","state=set");
-        for (unsigned index=0;index<7;index++) {
-            c.drive_x[index]=(mask>>index)&1U;
-            sprintf(cmd,"cfg set drive_x[%u] %d\n",index,(int)c.drive_x[index]);
-            command(cmd,"state=set");
-        }
+        command("cfg set emm_accel[4] 145\n","state=set");
+        sprintf(cmd,"cfg set emm_accel[5] %d\n",(int)c.emm_accel[5]);
+        command(cmd,"state=set");
         sprintf(cmd,"cfg apply %lu\n",(unsigned long)RaceConfig_Hash(&c));
         command(cmd,"state=applied");
-        if (!group) check_manual_arm_rejected("arm 7 read\n","reason=mode");
-        virtual_x=mask;
+        if (group<2) {
+            virtual_x=group==0 ? 0x55U : 0x7fU;
+            check_manual_arm_rejected("arm 7 read\n","reason=mode");
+            virtual_x=0;
+        }
         ArmTeaching refs[3]={{0}};
         for (unsigned k=0;k<3;k++) {
             arm_target[5+k]=encoder[5+k]=0;
-            refs[k].valid=1; refs[k].options=c.drive_x[k+4] ? 4 : 6;
+            refs[k].valid=1; refs[k].options=6;
         }
         assert(MotorBus_References(refs));
         if (group<2) {
             run_vehicle(RaceConfig_Hash(&c),FINISH_EXPECTED);
-            printf("PASS X mask %02x: full mission 12+12, scaled odometry, stopped wheels and arm\n",mask);
+            printf("PASS Emm acceleration %d: full mission 12+12, stopped wheels and arm\n",(int)c.emm_accel[5]);
         }
     }
     pi_display = false;

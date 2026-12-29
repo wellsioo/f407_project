@@ -56,6 +56,32 @@ namespace Gongxun.Host
             if(p.Invalid.Count>0)throw new InvalidDataException(p.InvalidMessage());
             return data;
         }
+        private void AddMotorSetting(WrapPanel row,string label,string key)
+        {
+            var source=inputs[key];
+            var box=UI.Entry("",60);
+            box.Tag=key;
+            box.ToolTip=source.ToolTip;
+            box.SetBinding(TextBox.TextProperty,new System.Windows.Data.Binding("Text") {
+                Source=source,Mode=System.Windows.Data.BindingMode.TwoWay,
+                UpdateSourceTrigger=System.Windows.Data.UpdateSourceTrigger.PropertyChanged});
+            box.SetBinding(TextBox.ForegroundProperty,new System.Windows.Data.Binding("Foreground") {Source=source});
+            row.Children.Add(Row(UI.Label(label),box));
+        }
+        private void BindEmmAcceleration()
+        {
+            string[] names={"1 左前","2 右前","3 左后","4 右后","5 回转","6 升降","7 伸缩"};
+            for(int i=0;i<4;i++) AddMotorSetting(emmRow,names[i],"emm_accel["+i+"]");
+            for(int i=0;i<3;i++) {
+                var row=new WrapPanel {Margin=new Thickness(0,4,0,0)};
+                AddMotorSetting(row,names[i+4]+" · 主行程档","emm_accel["+(i+4)+"]");
+                AddMotorSetting(row,"补位档","trim_accel["+i+"]");
+                AddMotorSetting(row,"补位范围 · 脉冲","trim_span["+i+"]");
+                AddMotorSetting(row,"到位容差 ±脉冲","axis_tol["+i+"]");
+                if(i==2)AddMotorSetting(row,"追加等待 ms","reach_settle_ms");
+                armTuning.Children.Add(row);
+            }
+        }
         private void SaveFile(bool export)
         {
             try {
@@ -208,6 +234,8 @@ namespace Gongxun.Host
                     var input=UI.Entry(RaceProfile.Display(f,f.Value),87);
                     inputs[f.Key]=input;
                     input.ToolTip=f.Key+"  ·  "+RaceProfile.Display(f,f.Min)+" … "+RaceProfile.Display(f,f.Max)+" "+RaceProfile.Unit(f);
+                    if(f.Key.StartsWith("emm_accel["))
+                        input.ToolTip="Emm 加速度档位 1–255，数值越大加减速越快。0 不使用加减速曲线。改后点下发当前参数。";
                     if(f.Key=="boot_signs")
                         input.ToolTip="方向实测后填写。反向轴加对应值：5 轴 1，6 轴 2，7 轴 4。同向轴加 0。-1 表示未核对。";
                     input.TextChanged+=delegate {
@@ -223,6 +251,7 @@ namespace Gongxun.Host
                     Content=fields,FontSize=15,Margin=new Thickness(0,9,0,5),IsExpanded=group=="三轴软限位"});
             }
             BindRawPose();
+            BindEmmAcceleration();
             d.Children.Add(Scroll(panel));return d;
         }
     }

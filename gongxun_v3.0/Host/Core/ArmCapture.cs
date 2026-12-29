@@ -47,10 +47,10 @@ namespace Gongxun.Host
                 !int.TryParse(f.Get("pulse_mode"), out pulseMode) ||
                 (pulseMode == 4 && (flags & 0x30) != 0x30) || (pulseMode == 3 && (flags & 0x10) == 0) ||
                 f.Get("micro") != "16" || f.Get("response") != "1" ||
-                !int.TryParse(f.Get("options"), out options) || (options & 0x86) != (profile["drive_x["+(index+4)+"]"].Value==1 ? 4 : 6) ||
+                !int.TryParse(f.Get("options"), out options) || (options & 0x86) != 6 ||
                 !int.TryParse(f.Get("ppr"), out actual) || actual != ((options & 1) == 0 ? 3200 : 6400) ||
                 (capture != CaptureKind.Ppr && (profile.Invalid.Contains(ppr.Key) || actual != ppr.Value))) {
-                End((5 + index) + " 号轴未通过检查。核对停稳、使能、X/Emm 选择、闭环、16 细分、应答和每圈脉冲。", true);
+                End((5 + index) + " 号轴未通过检查。核对停稳、使能、Emm 模式、闭环、16 细分、应答和每圈脉冲。", true);
                 return;
             }
             if (capture == CaptureKind.Ppr) readings[index] = actual;

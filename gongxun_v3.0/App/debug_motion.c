@@ -52,7 +52,7 @@ static const char *event_text(MotorEventKind kind)
     case MOTOR_CHECK_FAILED: return "check FWType/profile/scale/enable/encoder/fault";
     case MOTOR_TX: return "ERR ZDT tx";
     case MOTOR_CFG_TX: return "ERR CFG tx";
-    case MOTOR_CFG_INVALID: return "ERR CFG invalid X/Emm reply";
+    case MOTOR_CFG_INVALID: return "ERR CFG invalid Emm reply";
     case MOTOR_CFG_TIMEOUT: return "ERR CFG timeout";
     case MOTOR_WHEEL: return "wheel";
     case MOTOR_NAV_NEED: return "ERR NAV need fresh yaw and gyro";
@@ -144,17 +144,15 @@ void DebugMotion_Report(void)
         } else if (e.kind == MOTOR_REPLY && e.reply.command == ZDT_OPTIONS) {
             unsigned v = (unsigned)e.reply.magnitude;
             Console_Print("ZDT id=%u cmd=1A raw=%u fw=%s closed=%u scale=%u step_md=%u\r\n",
-                          (unsigned)e.reply.address,v,v&2U?"Emm":"X",(v>>2)&1U,
+                          (unsigned)e.reply.address,v,v&2U?"Emm":"unsupported",(v>>2)&1U,
                           (v>>7)&1U,v&1U?900U:1800U);
         } else if (e.kind==MOTOR_REPLY && e.reply.address<=7 &&
                    (e.reply.command==ZDT_POSITION || e.reply.command==ZDT_SPEED)) {
             ZdtReply norm=e.reply;
-            bool x=Axes_X(norm.address);
-            if (x && !zdt_normalize_x(&norm)) { Console_Print("ERR ZDT overflow\r\n"); continue; }
             const char *sign=norm.negative ? "-" : "";
             Console_Print("ZDT id=%u cmd=%02X raw=%s%lu norm=%s%lu fw=%s\r\n",
                 norm.address,norm.command,sign,(unsigned long)e.reply.magnitude,
-                sign,(unsigned long)norm.magnitude,x ? "X" : "Emm");
+                sign,(unsigned long)norm.magnitude,"Emm");
         } else if (e.kind == MOTOR_REPLY) {
             Console_Print("ZDT id=%u cmd=%02X raw=%s%lu\r\n", (unsigned)e.reply.address,
                           (unsigned)e.reply.command, e.reply.negative ? "-" : "",

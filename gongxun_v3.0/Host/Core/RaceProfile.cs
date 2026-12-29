@@ -19,6 +19,9 @@ namespace Gongxun.Host
     internal sealed class RaceProfile
     {
         public readonly List<RaceField> Fields = new List<RaceField>();
+        // Only the importer uses the historical wire order. Shared fields keep
+        // the same object so the old checksum is verified before migration.
+        internal readonly List<RaceField> LegacyFields = new List<RaceField>();
         public readonly HashSet<string> Measured = new HashSet<string>();
         public readonly HashSet<string> Invalid = new HashSet<string>();
         public readonly Dictionary<string, string> Unparsed = new Dictionary<string, string>();
@@ -124,8 +127,16 @@ namespace Gongxun.Host
             using (var reader = new StreamReader(s, Encoding.UTF8))
             {
                 string line;
+                bool historical=true;
                 while ((line = reader.ReadLine()) != null)
                 {
+                    if (line=="#ifndef GX_LEGACY_LAYOUT")historical=false;
+                    if (line.StartsWith("LEGACY(")) {
+                        string[] parts=line.Substring(7).TrimEnd(')').Split(',');
+                        LegacyFields.Add(new RaceField { Key=parts[0],Value=int.Parse(parts[1]),
+                            Min=int.Parse(parts[2]),Max=int.Parse(parts[3]) });
+                        continue;
+                    }
                     if (!line.StartsWith("FIELD(")) continue;
                     var m = Regex.Match(line,
                         @"^FIELD\(([^,]+), (-?\d+), (-?\d+), (-?\d+)\)\s*/\* (.+?) \| (.+?) \| (.*?) \*/$");
@@ -138,21 +149,21 @@ namespace Gongxun.Host
                     };
                     f.Value = f.Initial;
                     Fields.Add(f);
+                    if(historical)LegacyFields.Add(f);
                 }
             }
             if (Fields.Count == 0 || Fields.Select(f => f.Key).Distinct().Count() != Fields.Count)
                 throw new InvalidDataException("比赛参数表为空或键名重复");
         }
 
-        public uint Hash { get { return HashPrefix(Fields.Count); } }
+        public uint Hash { get { return HashFields(Fields); } }
 
-        // 旧版只缺末尾新增字段。仍须校验当时完整的字段名、顺序和数值。
-        internal uint HashPrefix(int count)
+        internal static uint HashFields(IEnumerable<RaceField> fields)
         {
             unchecked
             {
                 uint h = 2166136261U;
-                foreach (var f in Fields.Take(count))
+                foreach (var f in fields)
                 {
                     foreach (char c in f.Key) h = (h ^ c) * 16777619U;
                     uint n = (uint)f.Value;
@@ -334,6 +345,9 @@ namespace Gongxun.Host
             var lines = File.ReadAllLines(path, Encoding.UTF8);
             if (lines.Length == 0 || lines[0] != "# gongxun_v2")
                 throw new InvalidDataException("请选择 v2 标定档案。");
+            int count=lines.Count(l=>l.Length>0 && !l.StartsWith("#"));
+            bool legacy=new[]{124,128,129,133,134,151,163,166,167}.Contains(count);
+            var layout=legacy ? other.LegacyFields.Take(count).ToList() : other.Fields;
             foreach (string line in lines)
             {
                 if (line.StartsWith("# hash=")) {
@@ -345,16 +359,14 @@ namespace Gongxun.Host
                 if (line.Length == 0 || line.StartsWith("#")) continue;
                 string[] pair = line.Split('=');
                 int n;
-                var f = other.Fields.SingleOrDefault(x => x.Key == pair[0]);
+                var f = layout.SingleOrDefault(x => x.Key == pair[0]);
                 if (pair.Length != 2 || f == null || !keys.Add(f.Key) ||
                     !int.TryParse(pair[1], out n) || n < f.Min || n > f.Max)
                     throw new InvalidDataException("档案字段有误  " + pair[0]);
                 f.Value = n;
             }
-            if (!foundHash || (keys.Count != 124 && keys.Count != 128 && keys.Count != 129 && keys.Count != 133 && keys.Count != 134 && keys.Count != 151 && keys.Count != 163 && keys.Count != 166 &&
-                keys.Count != Fields.Count) ||
-                !keys.SetEquals(Fields.Take(keys.Count).Select(f => f.Key)) ||
-                other.HashPrefix(keys.Count) != expected || other.Measured.Except(Groups).Any())
+            if (!foundHash || !keys.SetEquals(layout.Select(f=>f.Key)) ||
+                HashFields(layout)!=expected || other.Measured.Except(Groups).Any())
                 throw new InvalidDataException("档案不完整或校验值不一致。当前参数保持不变。");
             CopyFrom(other);
         }

@@ -21,7 +21,7 @@ static int32_t wheel_zero[WHEEL_COUNT];
 static uint8_t wheel_mask;
 static ArmTeaching origin[ARM_AXES];
 static struct {
-    int32_t offset[ARM_AXES], ppr[ARM_AXES], drive_x[ARM_AXES], datum_md[ARM_AXES];
+    int32_t offset[ARM_AXES], ppr[ARM_AXES], datum_md[ARM_AXES];
 } basis;
 static bool origin_valid;
 
@@ -39,7 +39,7 @@ static bool same_basis(const RaceConfig *cfg)
     if (!origin_valid || basis.offset[0]!=cfg->folded_rotate ||
         basis.offset[1]!=cfg->safe_lift || basis.offset[2]!=cfg->folded_reach) return false;
     for (unsigned i=0; i<ARM_AXES; ++i)
-        if (basis.ppr[i]!=cfg->axis[i].ppr || basis.drive_x[i]!=cfg->drive_x[i+4] ||
+        if (basis.ppr[i]!=cfg->axis[i].ppr ||
             basis.datum_md[i]!=cfg->datum_md[i]) return false;
     return true;
 }
@@ -228,7 +228,6 @@ ready:
         basis.offset[2]=task.cfg->folded_reach;
         for (unsigned i=0;i<ARM_AXES;++i) {
             basis.ppr[i]=task.cfg->axis[i].ppr;
-            basis.drive_x[i]=task.cfg->drive_x[i+4];
             basis.datum_md[i]=task.cfg->datum_md[i];
         }
         origin_valid=true;

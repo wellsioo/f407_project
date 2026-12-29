@@ -129,6 +129,15 @@ namespace Gongxun.Host
             Pump(()=>log.Text.Contains("已取消 模拟急停"));
 
             desk.Select(2);w.UpdateLayout();
+            foreach(string key in new[]{"emm_accel[6]","trim_accel[2]","axis_tol[2]","trim_span[2]","reach_settle_ms"}) {
+                var field=Children<TextBox>(w).Single(t=>Convert.ToString(t.Tag)==key);
+                var source=(TextBox)field.GetBindingExpression(TextBox.TextProperty).DataItem;
+                string old=source.Text;
+                field.Text="19";
+                Check(source.Text=="19","edit from turntable "+key);
+                source.Text=old;
+                Check(field.Text==old,"refresh from profile "+key);
+            }
             var pickColors=Children<ComboBox>(w).Where(c=>c.Items.Count==6 && Convert.ToString(c.Items[0])=="红").ToArray();
             Check(pickColors.Select(c=>c.SelectedIndex).SequenceEqual(new[]{4,3,0}),"black green red default allowed colours");
             Check(!Children<CheckBox>(w).Any(c=>Convert.ToString(c.Content)=="比赛也跟踪"),"no tracking switch");
@@ -287,7 +296,8 @@ namespace Gongxun.Host
                 requests.Add(cmd);
                 string[] a=cmd.Split(' ');
                 string reply=prefix;
-                if(cmd=="arm 5 read")reply+=" rpm=0 rel=1600 abs_md=180000";
+                if(cmd=="arm 5 read")reply+=" rpm=0 flags=771 rel=1600 abs_md=180000";
+                if(cmd=="arm 7 read")reply+=" rpm=0 flags=771 rel=0";
                 if(cmd.Contains(" target "))reply+=" rel="+a[3];
                 if(cmd.StartsWith("locmove "))reply+=" delta="+a[2]+" loc=kf line=1";
                 if(cmd.StartsWith("turn "))reply+=" delta="+(a[1]=="cw"?-1:1)*1000*int.Parse(a[2]);
@@ -383,7 +393,7 @@ namespace Gongxun.Host
                     int i=int.Parse(a[1])-5;
                     if(a[2]=="target")pos[i]=int.Parse(a[3]);
                     if(wrongHeight && i==1 && pos[1]==0)pos[1]=-200;
-                    prefix+=" rpm=0 rel="+pos[i];
+                    prefix+=" rpm=0 flags=771 rel="+pos[i];
                 }
                 if(a[0]=="locmove")prefix+=" loc=kf line=1 delta="+a[2];
                 return Task.FromResult(new Frame(prefix));
@@ -443,6 +453,11 @@ namespace Gongxun.Host
             run.RawView().GetAwaiter().GetResult();
             Check(!commands.Any(s=>s.StartsWith("arm 5 target ") || s.StartsWith("arm 7 target ")),
                   "settled pulse residuals do not cause a full retraction");
+            commands.Clear();
+            pos[0]=4991;pos[2]=4046;
+            run.RawView().GetAwaiter().GetResult();
+            Check(!commands.Any(s=>s.StartsWith("arm 5 target ")) &&
+                  commands.Count(s=>s.StartsWith("arm 7 target 4064 "))==1,"only correct the missing reach");
             commands.Clear();
             pos[0]=4993;pos[2]=4064;
             replies.Enqueue("MISS");replies.Enqueue("MOVING");replies.Enqueue("STOPPED 5 282 281 76 100");

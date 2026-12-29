@@ -276,23 +276,6 @@ namespace Gongxun.Host
         private UIElement FieldPanel(RaceField f)
         {
             var panel = new DockPanel { Margin = new Thickness(0, 0, 12, 8) };
-            if (f.Key.StartsWith("drive_x[")) {
-                var choice=UI.Select(98,"Emm","X");
-                choice.Tag=f.Key;
-                choice.SelectedIndex=f.Value;
-                choice.ToolTip="预期 FWType，需在驱动板菜单选择同一模式。下发仅配置主控，不写电机。";
-                choice.SelectionChanged+=delegate {
-                    if (drawing || choice.SelectedIndex<0) return;
-                    profile.Edit(f,choice.SelectedIndex.ToString());
-                    measured.IsChecked=false;
-                    Badge();
-                    Report(f.Label+" 已改。停机核对驱动板 FWType，先临时应用示教参数，再巡检。换臂轴模式后重新认标记。",false);
-                };
-                DockPanel.SetDock(choice,Dock.Right);
-                panel.Children.Add(choice);
-                panel.Children.Add(UI.Text(f.Label,13));
-                return panel;
-            }
             string initial;
             if (!profile.Unparsed.TryGetValue(f.Key, out initial)) initial = RaceProfile.Display(f, f.Value);
             var editor = UI.Entry(initial, 85);

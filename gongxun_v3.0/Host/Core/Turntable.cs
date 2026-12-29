@@ -34,7 +34,11 @@ namespace Gongxun.Host
 
         internal async Task<int> ReadPosition(int axis)
         {
-            Frame f=await command("arm "+axis+" read","ARM id="+axis+" state=read");
+            return StoppedPosition(axis,await command("arm "+axis+" read","ARM id="+axis+" state=read"));
+        }
+
+        private int StoppedPosition(int axis,Frame f)
+        {
             int rel;
             if(f.Get("rpm")!="0" || !int.TryParse(f.Get("rel"),out rel))
                 throw new InvalidDataException(axis+" 轴未停稳或缺少相对基准");
@@ -42,18 +46,20 @@ namespace Gongxun.Host
             return rel;
         }
 
-        // Same 146 encoder counts as Arm_Observe. Only reuse stopped feedback,
-        // never the last commanded target or a receipt ACK.
         private bool AtTarget(int axis,int actual,int target)
         {
-            return Math.Abs((long)actual-target)*65536L<=146L*P("axis["+(axis-5)+"].ppr");
+            return Math.Abs((long)actual-target)<=P("axis_tol["+(axis-5)+"]");
         }
 
         private async Task<bool> AtObservation(int axis,int target)
         {
-            int actual=await ReadPosition(axis);
-            if(actual==target)return true;
-            return AtTarget(axis,actual,target) && AtTarget(axis,await ReadPosition(axis),target);
+            for(int i=0;i<2;i++) {
+                Frame f=await command("arm "+axis+" read","ARM id="+axis+" state=read");
+                int flags;
+                if(!AtTarget(axis,StoppedPosition(axis,f),target) ||
+                   !int.TryParse(f.Get("flags"),out flags) || (flags & 0x3F8F)!=0x0303)return false;
+            }
+            return true;
         }
 
         internal Task RawView() { return PrepareRawView(false); }
@@ -63,13 +69,14 @@ namespace Gongxun.Host
             CheckAxis(6,0);
             CheckAxis(5,P("pose[0].rotate"));
             CheckAxis(7,P("pose[0].reach"));
-            int actual;
-            if(afterRelease || !await AtObservation(5,P("pose[0].rotate")) ||
-               !await AtObservation(7,P("pose[0].reach"))) {
-                actual=await Above(0);
-                if(P("safe_lift")!=0 || Math.Abs(actual)>2)actual=await MoveAxis(6,0);
-            } else actual=await MoveAxis(6,0);
-            if(Math.Abs(actual)>2)throw new IOException("6 轴未回上电零位，实测 "+actual);
+            int rotate=P("pose[0].rotate"),reach=P("pose[0].reach");
+            bool turn=afterRelease || !await AtObservation(5,rotate);
+            bool extend=afterRelease || !await AtObservation(7,reach);
+            int actual=await Raise();
+            if(turn)await Axis(5,rotate);
+            if(extend)await Axis(7,reach);
+            if(P("safe_lift")!=0)actual=await MoveAxis(6,0);
+            if(!AtTarget(6,actual,0))throw new IOException("6 轴未回上电零位，实测 "+actual);
             // Within this same batch, release already opened the gripper and
             // waited for it before lifting. Always open for a new invocation.
             if(!afterRelease)await Servo(0,P("open_us"));

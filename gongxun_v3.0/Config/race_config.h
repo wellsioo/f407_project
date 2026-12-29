@@ -54,8 +54,8 @@ typedef struct RaceConfig {
     int32_t key_input;                 /* 旧档保留字段，不参与启动 */
     int32_t ki100, turn_kp100, turn_ki100, turn_kd100;
     int32_t tray_depth; /* 0 沿用最浅槽深，正值从安全高度沿下降方向计 */
-    int32_t drive_x[7]; /* 地址 1..7，0 Emm / 1 X */
-    int32_t x_ramp[7]; /* RPM/s */
+    int32_t emm_accel[7]; /* Emm 1..7 号，0 直达，1..255 递增 */
+    int32_t axis_tol[3], reach_settle_ms, trim_accel[3], trim_span[3];
     int32_t finish_rpm[3]; /* 0 保持原速，否则长行程末段限速 */
     int32_t road_mode, boot_md, boot_rpm, encoder_sign, torque_mnm, kt[7];
     int32_t datum_md[ARM_AXES]; /* 持久化的 5、6、7 轴单圈基准，-1 为未采集 */
@@ -75,7 +75,7 @@ const RaceField *RaceConfig_Find(const char *key);
 bool RaceConfig_Set(RaceConfig *cfg, const RaceField *field, int32_t value);
 int32_t RaceConfig_Get(const RaceConfig *cfg, const RaceField *field);
 uint32_t RaceConfig_Hash(const RaceConfig *cfg);
-uint32_t RaceConfig_HashPrefix(const RaceConfig *cfg, unsigned count);
+uint32_t RaceConfig_HashField(uint32_t hash, const char *key, uint32_t value);
 /* 成功返回 NULL，失败返回第一个有问题的项目。 */
 const char *RaceConfig_CheckBench(const RaceConfig *cfg);
 const char *RaceConfig_CheckRoute(const RaceConfig *cfg);

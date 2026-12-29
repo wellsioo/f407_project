@@ -15,7 +15,10 @@ namespace Gongxun.Host
         public static void Run(string folder)
         {
             var p = new RaceProfile();
-            Expect(p.Fields.Count == 167 && p.Groups.Length == 14, "resource");
+            Expect(p.Fields.Count == 170 && p.Groups.Length == 14 && p.LegacyFields.Count==167, "resource");
+            Expect(!p.Fields.Any(f=>f.Key.StartsWith("drive_x[") || f.Key.StartsWith("x_ramp[")) &&
+                p.Fields.Where(f=>f.Key.StartsWith("emm_accel[")).Select(f=>f.Value)
+                    .SequenceEqual(new[]{100,100,100,100,145,216,216}),"Emm axes only");
             Expect(p["servo[0].port"].Value == 2 && p["servo[1].port"].Value == 3 &&
                    p["servo[2].port"].Value == 1, "PB4 radar, PB5 claw, PB6 tray");
             var oldServoMapping = new RaceProfile();
@@ -61,9 +64,9 @@ namespace Gongxun.Host
             Expect(p.Hash == original && p.Measured.Contains("三轴软限位") && !p.Invalid.Any(), "file round trip");
             /* 旧标定档补齐新增字段，保留组顺序和已验证的数据。 */
             string legacyFile = Path.Combine(folder, "legacy.gx2");
-            foreach (int n in new[] {124,128,129,133,134,151,163,166}) {
-                var legacy = new List<string> { "# gongxun_v2", "# hash=" + p.HashPrefix(n) };
-                legacy.AddRange(p.Fields.Take(n).Select(f => f.Key + "=" + f.Value));
+            foreach (int n in new[] {124,128,129,133,134,151,163,166,167}) {
+                var legacy = new List<string> { "# gongxun_v2", "# hash=" + RaceProfile.HashFields(p.LegacyFields.Take(n)) };
+                legacy.AddRange(p.LegacyFields.Take(n).Select(f => f.Key + "=" + f.Value));
                 File.WriteAllLines(legacyFile, legacy);
                 p.Load(legacyFile);
                 Expect(p.Hash == original && p["key_input"].Value == 0 && p["tray_depth"].Value==0, "legacy " + n);
@@ -73,6 +76,14 @@ namespace Gongxun.Host
                 try { p.Load(legacyFile); } catch (InvalidDataException) { rejected = true; }
                 Expect(rejected && p.Hash == original, "damaged legacy " + n);
             }
+            var accel=p["emm_accel[5]"];
+            Expect(!p.Edit(accel,"256") && p.Edit(accel,"0") && p.Edit(accel,"242"),"Emm byte range");
+            p.Save(legacyFile);
+            var restored=new RaceProfile();
+            restored.Load(legacyFile);
+            Expect(restored.Hash==p.Hash && restored["emm_accel[5]"].Value==242 &&
+                   !File.ReadAllText(legacyFile).Contains("x_ramp"),"Emm only export");
+            p.Load(file);
             int safetyLimit;
             p["pose[2].lift"].Value=-1050;
             Expect(p.TryTrayLiftLimit(out safetyLimit) && safetyLimit==-950,"shallowest slot sets default limit");

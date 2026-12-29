@@ -218,6 +218,25 @@ static void check_road_boot(void)
     assert(TIM4->CCR1==499);
     command("pwm off\n","PWM off");
     puts("PASS tray PWM: CN3 200 and 499 us, reject 199 us and claw 200 us");
+    /* Inject a stable 20-pulse residual after the main FD, then inspect the
+     * second FD on the wire. An in-tolerance target must produce no FD. */
+    before=motor_moves;
+    command("arm 7 target 400 60\n","");
+    for(unsigned t=0;t<350 && !arm_rpm[7];++t) vehicle_tick();
+    assert(arm_rpm[7]>0 && last_arm_accel==(unsigned)c.emm_accel[6]);
+    arm_target[7]-=20.0*65536/3200;
+    for(unsigned t=0;t<3000 && !strstr((char *)bytes,"state=done");++t) {
+        if(!(t%80)) inject(PORT_DEBUG,"keep\n",5);
+        vehicle_tick();
+    }
+    assert(strstr((char *)bytes,"state=done") && strstr((char *)bytes,"rel=400"));
+    assert(MotorBus_Idle() && motor_moves==before+2 && last_arm_accel==(unsigned)c.trim_accel[2]);
+    command("arm 7 target 403 60\n","");
+    for(unsigned t=0;t<500 && !strstr((char *)bytes,"state=done");++t) vehicle_tick();
+    assert(strstr((char *)bytes,"state=done") && strstr((char *)bytes,"rel=400"));
+    assert(MotorBus_Idle() && motor_moves==before+2);
+    check_manual_arm_done("arm 7 target 0 60\n",60);
+    puts("PASS road Emm: one fresh residual correction, distinct ramp, no FD within tolerance");
     check_manual_arm_done("arm 6 target -2200 20\n",20);
     check_manual_arm_done("arm 5 target 80 20\n",20);
     /* Old 10/30 RPM jog rules and the legacy DROP protocol must not reach RoadDesk. */

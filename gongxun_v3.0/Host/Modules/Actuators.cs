@@ -13,7 +13,6 @@ namespace Gongxun.Host
         private readonly ComboBox wheel = UI.Select(106, "1 左前", "2 右前", "3 左后", "4 右后");
         private readonly ComboBox pulses = UI.Select(84,"32","64","128","256");
         private int jogging;
-        private readonly RaceProfile motorProfile;
         private bool queued, stopped;
         public void Disarm()
         {
@@ -39,9 +38,8 @@ namespace Gongxun.Host
             : base(send,"步进电机","\uE713",470,
             "先逐台读地址与配置。单轮点动只用于架空核对轮向，观察轮毂顶部，确认停稳后再记录。")
         {
-            motorProfile=profile;
             var id=UI.Entry("1",54);
-            var tip=UI.Text("预期模式在「参数与示教」选择。1–4 轴在「底盘与保向」，5–7 轴在「三轴软限位」。驱动板 FWType 需单独设置。",12,UI.Muted);
+            var tip=UI.Text("仅支持 Emm 闭环。1–4 轴加速度在「底盘与保向」，5–7 轴在「三轴软限位」。",12,UI.Muted);
             tip.TextWrapping=TextWrapping.Wrap;
             View.Children.Add(tip);
             Add(UI.Label("地址"),id);
@@ -140,7 +138,7 @@ namespace Gongxun.Host
             int n=Array.IndexOf(codes,f.Get("cmd"));
             Values[0]=f.Get("id"); Values[1]="0x"+f.Get("cmd"); Values[2]=f.Get("raw"); Values[3]="OK";
             Note.Text="查询成功    /    "+(n>=0?labels[n]:f.Get("cmd")=="1A"?"固件模式 "+f.Get("fw"):"原始查询")+"    ·    "+(n==1?
-                f.Scaled("raw",1000," V"):n==3||n==4?(f.Get("fw")=="X"?"X 原始单位为 0.1° / 0.1 RPM":"Emm 位置每圈 65536 计数，速度为 RPM"):"显示十进制原始回包值");
+                f.Scaled("raw",1000," V"):n==3||n==4?"Emm 位置每圈 65536 计数，速度为 RPM":"显示十进制原始回包值");
         }
     }
 

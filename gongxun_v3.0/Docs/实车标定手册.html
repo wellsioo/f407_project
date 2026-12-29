@@ -312,7 +312,7 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
       <text x="264" y="209" font-size="10.5" fill="#8a4a00" text-anchor="middle" class="mono">U14</text>
 
       <line x1="515" y1="84" x2="596" y2="52" stroke="#0c7266" stroke-width="2" marker-start="url(#ar)" marker-end="url(#ar)"/>
-      <text x="556" y="60" font-size="10.5" fill="#0c7266" text-anchor="middle" class="mono">X/Emm·6B</text>
+      <text x="556" y="60" font-size="10.5" fill="#0c7266" text-anchor="middle" class="mono">Emm·6B</text>
 
       <line x1="515" y1="136" x2="596" y2="136" stroke="#1c568c" stroke-width="2" marker-start="url(#ar-b)" marker-end="url(#ar-b)"/>
       <text x="556" y="129" font-size="10.5" fill="#1c568c" text-anchor="middle" class="mono">UART5</text>
@@ -331,7 +331,7 @@ svg .mono{font-family:Consolas,"SFMono-Regular",monospace}
   <details><summary>可选复核：接口针脚明细 &amp; 冷启动供电</summary>
     <ul>
       <li><b>H1 无线 DAP</b>：PA13 SWDIO、PA14 SWCLK、PA9 TX、PA10 RX；RST 只复位。</li>
-      <li><b>USART3 总线</b>：PD8/PD9，U3–U8、U18、U19 并联；X 或 Emm 闭环、115200、16 细分、<code>response=1</code>、帧尾 <code>6B</code>。</li>
+      <li><b>USART3 总线</b>：PD8/PD9，U3–U8、U18、U19 并联；Emm 闭环、115200、16 细分、<code>response=1</code>、帧尾 <code>6B</code>。</li>
       <li><b>U14 改线提醒</b>：原 U15（与 DAP 共用 USART1）线束改接 U14 时需对调 2、3 脚并核实地线。</li>
       <li>冷启动验收必须让 F407 真正掉电（防止 USB/DAP 反向供电）。</li>
     </ul>
@@ -1252,22 +1252,23 @@ FIELD(turn_ki100, 0, 0, 500)                      /* 底盘与保向 | 定角 I 
 FIELD(turn_kd100, 18, 0, 1000)                    /* 底盘与保向 | 定角 D | × 100 */
 FIELD(tray_depth, 0, 0, 200000)                   /* 三轴软限位 | 车内允许下降深度（0 取最浅槽） | 脉冲 */
 
-FIELD(drive_x[0], 0, 0, 1)                      /* 底盘与保向 | 1 左前驱动模式 | 0 Emm / 1 X */
-FIELD(x_ramp[0], 1500, 1000, 6000)              /* 底盘与保向 | 1 左前 X 加减速 | RPM/s */
-FIELD(drive_x[1], 0, 0, 1)                      /* 底盘与保向 | 2 右前驱动模式 | 0 Emm / 1 X */
-FIELD(x_ramp[1], 1500, 1000, 6000)              /* 底盘与保向 | 2 右前 X 加减速 | RPM/s */
-FIELD(drive_x[2], 0, 0, 1)                      /* 底盘与保向 | 3 左后驱动模式 | 0 Emm / 1 X */
-FIELD(x_ramp[2], 1500, 1000, 6000)              /* 底盘与保向 | 3 左后 X 加减速 | RPM/s */
-FIELD(drive_x[3], 0, 0, 1)                      /* 底盘与保向 | 4 右后驱动模式 | 0 Emm / 1 X */
-FIELD(x_ramp[3], 1500, 1000, 6000)              /* 底盘与保向 | 4 右后 X 加减速 | RPM/s */
-FIELD(drive_x[4], 0, 0, 1)                      /* 三轴软限位 | 5 回转驱动模式 | 0 Emm / 1 X */
-FIELD(x_ramp[4], 600, 300, 6000)              /* 三轴软限位 | 5 回转 X 加减速 | RPM/s */
+/* LEGACY 仅用于校验旧档，不参与当前配置、下发和保存。 */
+LEGACY(drive_x[0], 0, 0, 1)
+LEGACY(x_ramp[0], 1500, 1000, 6000)
+LEGACY(drive_x[1], 0, 0, 1)
+LEGACY(x_ramp[1], 1500, 1000, 6000)
+LEGACY(drive_x[2], 0, 0, 1)
+LEGACY(x_ramp[2], 1500, 1000, 6000)
+LEGACY(drive_x[3], 0, 0, 1)
+LEGACY(x_ramp[3], 1500, 1000, 6000)
+LEGACY(drive_x[4], 0, 0, 1)
+LEGACY(x_ramp[4], 600, 300, 6000)
 FIELD(finish_rpm[0], 0, 0, 30)                  /* 三轴软限位 | 5 回转末段限速 | RPM，0 关闭 */
-FIELD(drive_x[5], 0, 0, 1)                      /* 三轴软限位 | 6 升降驱动模式 | 0 Emm / 1 X */
-FIELD(x_ramp[5], 600, 300, 6000)              /* 三轴软限位 | 6 升降 X 加减速 | RPM/s */
+LEGACY(drive_x[5], 0, 0, 1)
+LEGACY(x_ramp[5], 600, 300, 6000)
 FIELD(finish_rpm[1], 0, 0, 30)                  /* 三轴软限位 | 6 升降末段限速 | RPM，0 关闭 */
-FIELD(drive_x[6], 0, 0, 1)                      /* 三轴软限位 | 7 伸缩驱动模式 | 0 Emm / 1 X */
-FIELD(x_ramp[6], 600, 300, 6000)              /* 三轴软限位 | 7 伸缩 X 加减速 | RPM/s */
+LEGACY(drive_x[6], 0, 0, 1)
+LEGACY(x_ramp[6], 600, 300, 6000)
 FIELD(finish_rpm[2], 0, 0, 30)                  /* 三轴软限位 | 7 伸缩末段限速 | RPM，0 关闭 */
 
 FIELD(road_mode, 0, 0, 1) /* 三轴软限位 | 无雷达工作台 | 0 / 1 */
@@ -1286,6 +1287,26 @@ FIELD(datum_md[0], -1, -1, 359999) /* 三轴软限位 | 5 轴零位编码 | 毫�
 FIELD(datum_md[1], -1, -1, 359999) /* 三轴软限位 | 6 轴零位编码 | 毫度 */
 FIELD(datum_md[2], -1, -1, 359999) /* 三轴软限位 | 7 轴零位编码 | 毫度 */
 FIELD(boot_signs, -1, -1, 7) /* 三轴软限位 | 回零方向位（-1 未核对） | 位掩码 */
+
+#ifndef GX_LEGACY_LAYOUT
+FIELD(emm_accel[0], 100, 0, 255) /* 底盘与保向 | 1 左前 Emm 加速度 | 档 */
+FIELD(emm_accel[1], 100, 0, 255) /* 底盘与保向 | 2 右前 Emm 加速度 | 档 */
+FIELD(emm_accel[2], 100, 0, 255) /* 底盘与保向 | 3 左后 Emm 加速度 | 档 */
+FIELD(emm_accel[3], 100, 0, 255) /* 底盘与保向 | 4 右后 Emm 加速度 | 档 */
+FIELD(emm_accel[4], 145, 0, 255) /* 三轴软限位 | 5 回转 Emm 加速度 | 档 */
+FIELD(emm_accel[5], 216, 0, 255) /* 三轴软限位 | 6 升降 Emm 加速度 | 档 */
+FIELD(emm_accel[6], 216, 0, 255) /* 三轴软限位 | 7 伸缩 Emm 加速度 | 档 */
+FIELD(axis_tol[0], 7, 1, 255) /* 三轴软限位 | 5 回转到位容差 | 脉冲 */
+FIELD(axis_tol[1], 7, 1, 255) /* 三轴软限位 | 6 升降到位容差 | 脉冲 */
+FIELD(axis_tol[2], 7, 1, 255) /* 三轴软限位 | 7 伸缩到位容差 | 脉冲 */
+FIELD(reach_settle_ms, 4000, 0, 10000) /* 三轴软限位 | 7 轴末段追加等待 | ms */
+FIELD(trim_accel[0], 100, 1, 255) /* 三轴软限位 | 5 回转补位加速度 | 档 */
+FIELD(trim_span[0], 64, 0, 3200) /* 三轴软限位 | 5 回转补位范围 | 脉冲 */
+FIELD(trim_accel[1], 100, 1, 255) /* 三轴软限位 | 6 升降补位加速度 | 档 */
+FIELD(trim_span[1], 64, 0, 3200) /* 三轴软限位 | 6 升降补位范围 | 脉冲 */
+FIELD(trim_accel[2], 100, 1, 255) /* 三轴软限位 | 7 伸缩补位加速度 | 档 */
+FIELD(trim_span[2], 64, 0, 3200) /* 三轴软限位 | 7 伸缩补位范围 | 脉冲 */
+#endif
 </script>
 <script>
 'use strict';
@@ -1361,8 +1382,15 @@ byId('wipe').onclick = () => {
 };
 
 /* Parameter catalog & .gx2 verifier */
-const fields = [];
+const fields = [], legacyFields = [];
+let historical = true;
 for (const line of byId('catalog').textContent.split(/\r?\n/)) {
+  if (line === '#ifndef GX_LEGACY_LAYOUT') historical = false;
+  if (line.startsWith('LEGACY(')) {
+    const [key, initial, min, max] = line.slice(7,-1).split(', ');
+    legacyFields.push({key, initial:+initial, min:+min, max:+max});
+    continue;
+  }
   if (!line.startsWith('FIELD(')) continue;
   const m = /^FIELD\(([^,]+), (-?\d+), (-?\d+), (-?\d+)\)\s*\/\* (.+?) \| (.+?) \| (.*?) \*\/$/.exec(line);
   if (!m) throw Error('参数表格式错误');
@@ -1371,6 +1399,7 @@ for (const line of byId('catalog').textContent.split(/\r?\n/)) {
     (unit === '× 100' ? 100 : 1);
   const shownUnit = unit === 'µm' ? 'mm' : key === 'ratio_milli' ? '倍' : factor === 100 ? '系数' : unit;
   fields.push({key, initial: +initial, min: +min, max: +max, group, label, factor, unit: shownUnit});
+  if (historical) legacyFields.push(fields[fields.length-1]);
 }
 const groups = [...new Set(fields.map(f => f.group))];
 const group = byId('group'), search = byId('search'), file = byId('profile');
@@ -1424,10 +1453,10 @@ function decodeProfile(text) {
     if (!pair || data.has(pair[1])) throw Error('存在重复字段或错误行');
     data.set(pair[1], Number(pair[2]));
   }
-  if (![124, 128, 129, 133, 134, fields.length].includes(data.size)) throw Error('字段数量不符');
+  if (![124, 128, 129, 133, 134, 151, 163, 166, 167, fields.length].includes(data.size)) throw Error('字段数量不符');
   let h = 2166136261;
   const mix = b => { h = Math.imul(h ^ b, 16777619) >>> 0; };
-  for (const f of fields.slice(0, data.size)) {
+  for (const f of (data.size === fields.length ? fields : legacyFields.slice(0, data.size))) {
     let v = data.get(f.key);
     if (!Number.isInteger(v) || v < f.min || v > f.max) throw Error('缺失或越界 ' + f.key);
     for (const c of f.key) mix(c.charCodeAt(0));

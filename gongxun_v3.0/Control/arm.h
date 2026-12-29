@@ -53,10 +53,11 @@ typedef struct {
 
 typedef struct {
     int32_t origin, target, commanded, pulses;
-    uint32_t angle; /* X 的实际 FD 幅值，单位 0.1° */
     uint32_t timeout_ms, best, last_progress_ms;
+    int32_t reference, target_pulses;
+    uint16_t tolerance_pulses, reach_settle_ms;
     uint8_t stable, emm_accel;
-    bool rotate;
+    bool rotate, trim;
     bool bounded;
     int32_t lower, upper; /* 运行中检查的编码器计数 */
 } ArmMove;
@@ -87,6 +88,8 @@ ArmError Arm_Prepare(const ArmRequest *request, const ArmSample *sample,
 void Arm_ExpectStoppedReference(ArmTeaching *teach, int32_t current, int32_t endpoint);
 ArmError Arm_CheckRun(const ArmRequest *request, const ArmMove *move, const ArmSample *sample);
 ArmError Arm_Observe(ArmMove *move, const ArmSample *sample, uint32_t elapsed, bool *done);
+bool Arm_TrimReady(const ArmRequest *request, const ArmMove *move, const ArmSample *sample,
+                   const ArmTeaching *teach);
 void Arm_Describe(const ArmTeaching *teach, ArmReport *report);
 int32_t Arm_PhaseDelta(uint16_t absolute, int32_t zero_md);
 #endif

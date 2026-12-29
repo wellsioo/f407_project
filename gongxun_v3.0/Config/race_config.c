@@ -4,12 +4,14 @@
 #include <string.h>
 
 /* WPF 也直接读取这个表。中文只供人和上位机使用，不占板端 Flash。 */
+#define LEGACY(member, initial, lo, hi)
 #define FIELD(member, initial, lo, hi) \
     {#member, initial, lo, hi, (unsigned)offsetof(RaceConfig, member)},
 const RaceField race_fields[] = {
 #include "race_fields.def"
 };
 #undef FIELD
+#undef LEGACY
 const unsigned race_field_count = sizeof(race_fields) / sizeof(race_fields[0]);
 
 int32_t RaceConfig_Get(const RaceConfig *cfg, const RaceField *f)
@@ -41,25 +43,22 @@ const RaceField *RaceConfig_Find(const char *key)
 }
 
 /* 键名、顺序、数值都参与校验，避免上位机缺一行或误发给另一个版本。 */
-uint32_t RaceConfig_Hash(const RaceConfig *cfg)
+uint32_t RaceConfig_HashField(uint32_t hash, const char *key, uint32_t value)
 {
-    return RaceConfig_HashPrefix(cfg, race_field_count);
+    while (*key) hash = (hash ^ (uint8_t)*key++) * 16777619U;
+    for (unsigned k = 0; k < 4; ++k) {
+        hash = (hash ^ (value & 255U)) * 16777619U;
+        value >>= 8;
+    }
+    return hash;
 }
 
-uint32_t RaceConfig_HashPrefix(const RaceConfig *cfg, unsigned count)
+uint32_t RaceConfig_Hash(const RaceConfig *cfg)
 {
-    unsigned i, k;
     uint32_t hash = 2166136261U;
-    if (count > race_field_count) return 0U;
-    for (i = 0; i < count; ++i) {
+    for (unsigned i = 0; i < race_field_count; ++i) {
         const RaceField *f = &race_fields[i];
-        const char *p = f->key;
-        uint32_t v = (uint32_t)RaceConfig_Get(cfg, f);
-        while (*p) hash = (hash ^ (uint8_t)*p++) * 16777619U;
-        for (k = 0; k < 4; ++k) {
-            hash = (hash ^ (v & 255U)) * 16777619U;
-            v >>= 8;
-        }
+        hash = RaceConfig_HashField(hash, f->key, (uint32_t)RaceConfig_Get(cfg, f));
     }
     return hash;
 }

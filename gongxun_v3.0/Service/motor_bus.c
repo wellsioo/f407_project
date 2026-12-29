@@ -105,7 +105,7 @@ static ZdtBus reader;
 static bool opened, guarded, sent, draining;
 static uint32_t last_io, sent_ms, last_tc, tx_start, last_frame;
 static uint8_t cfg_data[38], cfg_used;
-static bool cfg_wait, verify_x;
+static bool cfg_wait;
 static uint32_t cfg_start;
 static bool tx_fault;
 static uint8_t ack[4], ack_count;
@@ -497,7 +497,7 @@ static void finish(void)
     Runtime_Unlock();
     active.job = IDLE;
     sent = false;
-    cfg_wait = verify_x = false;
+    cfg_wait = false;
     zdt_cancel(&reader);
     Runtime_Lock();
     manual_armed = false;
@@ -543,7 +543,7 @@ static void start_stop(void)
     Runtime_Unlock();
     active.job = STOPPING;
     sent = false;
-    cfg_wait = verify_x = false;
+    cfg_wait = false;
     cursor = 0;
 }
 
@@ -588,19 +588,16 @@ static void read_done(uint32_t now)
         if (reader.rx[2] == 0xEEU) error = MOTOR_DRIVER_EE;
     }
     if (active.job==QUERY && r->command==ZDT_OPTIONS && active.code!=ZDT_OPTIONS) {
-        if (ok && (r->magnitude & 2U ? !Axes_X(r->address) : Axes_X(r->address))) ++cursor;
+        if (ok && (r->magnitude & 2U)) ++cursor;
         else { event(ok ? MOTOR_CHECK_FAILED : error,r); finish(); }
         zdt_cancel(&reader);
         return;
-    }
-    if (ok && Axes_X(r->address) && active.job!=QUERY && !zdt_normalize_x(&reader.reply)) {
-        ok=false; error=MOTOR_REJECTED;
     }
     if (active.job==CHECK || active.job==QUERY)
         event(ok ? MOTOR_REPLY : error, r);
     if (active.job==QUERY && ok && r->command==ZDT_POSITION) {
         ZdtReply q=*r;
-        if ((!Axes_X(r->address) || zdt_normalize_x(&q)) && q.magnitude<=INT32_MAX) {
+        if (q.magnitude<=INT32_MAX) {
             working.ok=true;
             working.read_position=signed_reply(&q);
         }
@@ -662,16 +659,9 @@ static void read_done(uint32_t now)
         else event(ok ? MOTOR_CHECK_FAILED : error,r);
         finish();
     } else {
-        if (r->command==ZDT_OPTIONS) {
-            Axes_WheelType(r->address,r->magnitude);
-            if (Axes_X(r->address) && (active.job==JOG || active.job==DRIVE)) {
-                verify_x=true;
-                active.id=r->address;
-            }
-        }
         if (active.job == SPIN) {
             if (r->command==ZDT_OPTIONS) spin.ppr=(r->magnitude & 1U) ? 6400U : 3200U;
-            if (r->command == ZDT_OPTIONS && !Axes_X(r->address) && cfg_data[4] != ((r->magnitude & 1U) ? 0x32U : 0x19U)) {
+            if (r->command == ZDT_OPTIONS && cfg_data[4] != ((r->magnitude & 1U) ? 0x32U : 0x19U)) {
                 event(MOTOR_SPIN_CONFIG,NULL);
                 finish();
                 return;
@@ -714,21 +704,12 @@ static void config_step(uint32_t now)
         }
     } else if (cfg_used>=33U && cfg_used>=cfg_data[2] && now-last_io>=2U) {
         ZdtEmmConfig cfg;
-        bool x=cfg_used==37U;
-        bool valid=now-cfg_start<60U && cfg_data[0]==active.id &&
-            (x ? zdt_parse_x_config(cfg_data,cfg_used,&cfg) : zdt_parse_emm_config(cfg_data,cfg_used,&cfg));
-        if (verify_x) {
-            cfg_wait=verify_x=false;
-            if (!valid || !x || cfg.microsteps!=16U || cfg.response!=1U) {
-                event(MOTOR_CFG_INVALID,NULL); finish();
-            }
-            return;
-        }
-        if (valid && (active.job!=SPIN || x==Axes_X(active.id))) {
+        if (now-cfg_start<60U && cfg_data[0]==active.id &&
+            zdt_parse_emm_config(cfg_data,cfg_used,&cfg)) {
             ZdtReply r = {0};
             if (active.job == SPIN) {
-                cfg_wait = verify_x = false;
-                if (cfg.microsteps != 16U || cfg.response != 1U || (!x && cfg_data[5] > 5U)) {
+                cfg_wait = false;
+                if (cfg.microsteps != 16U || cfg.response != 1U || cfg_data[5] > 5U) {
                     event(MOTOR_SPIN_CONFIG,NULL);
                     finish();
                 } else {
@@ -801,11 +782,6 @@ static void restart_stop_check(void)
 static void record_telemetry(const ZdtReply *r, uint32_t now)
 {
     unsigned w;
-    ZdtReply normalized=*r;
-    if (Axes_X(r->address) && !zdt_normalize_x(&normalized)) {
-        event(MOTOR_ENCODER_LOST,NULL); start_stop(); return;
-    }
-    r=&normalized;
     if (r->command==ZDT_PHASE_MA && Axes_Overload(r->address,r->magnitude)) {
         event(MOTOR_OVERLOAD,r);
         start_stop();
@@ -932,9 +908,6 @@ static void spin_poll(uint32_t now)
         return;
     }
     if (reader.state == ZDT_READY) {
-        if (Axes_X(r->address) && !zdt_normalize_x(&reader.reply)) {
-            event(MOTOR_SPIN_FAULT,NULL); start_stop(); return;
-        }
         if (r->command == ZDT_SPEED) {
             spin.stopped = r->magnitude == 0U;
         } else {
@@ -959,12 +932,7 @@ static void spin_poll(uint32_t now)
                 return;
             }
         }
-        ZdtReply normalized=*r;
-    if (Axes_X(r->address) && !zdt_normalize_x(&normalized)) {
-        event(MOTOR_ENCODER_LOST,NULL); start_stop(); return;
-    }
-    r=&normalized;
-    event(MOTOR_WHEEL, r);
+        event(MOTOR_WHEEL, r);
         zdt_cancel(&reader);
     }
     if (reader.state != ZDT_IDLE || draining || ack_count || now-last_io<4U ||
@@ -1361,8 +1329,7 @@ void MotorBus_Poll(uint32_t now)
         if (active.job == QUERY && !cursor) { event(MOTOR_BUSY,NULL); finish(); }
         return;
     }
-    if (verify_x) config_step(now);
-    else if (active.job == QUERY) {
+    if (active.job == QUERY) {
         bool units=active.id<=7U && (active.code==ZDT_SPEED || active.code==ZDT_POSITION);
         read_start(active.id,units && !cursor ? ZDT_OPTIONS : active.code,now);
     }

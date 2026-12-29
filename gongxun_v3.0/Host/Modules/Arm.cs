@@ -526,7 +526,7 @@ namespace Gongxun.Host
                 case "profile": return "请临时应用示教参数或整表。无表时仅能用 ≤32 脉冲点动找零，限 5 RPM";
                 case "busy": case "moving": return "总线忙或电机未停稳";
                 case "offline": case "uart": case "tx": case "protocol": case "ack": return "检查电机地址、供电和串口回包";
-                case "config": case "mode": return "核对驱动板 FWType 和已下发的 X/Emm 模式、闭环、16 细分和倍率";
+                case "config": case "mode": return "核对驱动板 Emm 模式、闭环、16 细分和倍率";
                 case "response": return "驱动器 Response 须为 Receive";
                 case "fault": case "stalled": return "检查使能、保护状态和卡阻";
                 case "brake": return "已到软限位停车缓冲区，请停稳后读回，必要时小步反向点动";
@@ -654,13 +654,13 @@ namespace Gongxun.Host
             string error = null;
             if ((flags&0x3F8D)!=0x0301) error = "fault";
             else if ((pulseMode==4 && (flags&0x30)!=0x30) || (pulseMode==3 && (flags&0x10)==0)) error = "limit";
-            else if ((options&0x84)!=4 || (profile!=null && profile.BenchSynced && ((options&2)==0)!=(profile["drive_x["+(axis.SelectedIndex+4)+"]"].Value==1))) error = "mode";
+            else if ((options&0x86)!=6) error = "mode";
             else if (f.Get("micro")!="16" || f.Get("ppr")!=((options&1)==0 ? "3200" : "6400")) error = "config";
             else if (response!=1) error = "response";
             else if (state!="moving" && speed!=0) error = "moving";
             ready = error==null;
             info.Foreground = ready ? UI.Light : UI.Gold;
-            info.Text = ((options&2)!=0 ? "Emm" : "X")+((options&4)!=0 ? " 闭环" : " 开环")+
+            info.Text = ((options&2)!=0 ? "Emm" : "不支持的固件")+((options&4)!=0 ? " 闭环" : " 开环")+
                 "    ·    "+f.Get("micro")+" 细分    ·    "+f.Get("ppr")+" 脉冲 / 圈    ·    应答 "+
                 new[]{"None","Receive","Reached","Both","Other"}[response]+"    ·    P_Pul "+pulseMode+
                 "    ·    0x"+flags.ToString("X4")+((flags&1)!=0 ? "  已使能" : "  未使能")+

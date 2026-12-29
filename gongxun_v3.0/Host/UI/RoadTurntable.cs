@@ -34,6 +34,8 @@ namespace Gongxun.Host
             planLabel.Text="转盘直达行程结束";
             Note("转盘直达行程结束 · 已停车，未抓取 · "+poseLabel.Text);
         }
+        private readonly StackPanel armTuning=new StackPanel();
+        private readonly WrapPanel emmRow=new WrapPanel();
         private readonly WrapPanel rawPoseRow=new WrapPanel();
         private void BindRawPose()
         {
@@ -134,6 +136,10 @@ namespace Gongxun.Host
                 UI.Button("保存本机",()=>SaveFile(false))));
             rawPoseRow.Margin=new Thickness(0,0,0,6);
             panel.Children.Add(rawPoseRow);
+            emmRow.Children.Add(UI.Text("Emm 加速度",15,UI.Mint));
+            panel.Children.Add(emmRow);
+            panel.Children.Add(armTuning);
+            panel.Children.Add(UI.Label("主行程 1–255 档，越大加减速越快，0 取消曲线。补位范围填 0 关闭补位。修改后点「下发当前参数」。"));
             rawGap.TextWrapping=TextWrapping.Wrap;
             panel.Children.Add(rawGap);
             rawStatus.TextWrapping=TextWrapping.Wrap;

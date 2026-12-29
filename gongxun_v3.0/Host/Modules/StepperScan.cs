@@ -131,10 +131,7 @@ namespace Gongxun.Host
             ushort raw;
             if (!ushort.TryParse(f.Get("raw"), out raw)) { RecordReply("格式异常", false); return; }
             if (item == 0) {
-                bool wantX=motorProfile!=null && motorProfile["drive_x["+(address-1)+"]"].Value==1;
-                bool isX=(raw & 2)==0;
-                RecordReply((isX ? "X / " : "Emm / ")+raw+(wantX==isX ? "" : wantX ? " 需 X" : " 需 Emm"),
-                    (raw & 0x84)==4 && wantX==isX);
+                RecordReply(((raw&2)==0 ? "固件不匹配 / " : "Emm / ")+raw,(raw & 0x86)==6);
             }
             else if (item == 2) RecordReply(raw.ToString(), (raw & 0x3F8D) == 0x0301);
             else RecordReply(raw == 0 ? "0 · 关闭" : raw.ToString(), raw >= 80 && raw <= 500);

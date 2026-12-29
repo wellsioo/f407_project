@@ -4,6 +4,16 @@
 #include <string.h>
 #include <assert.h>
 
+#define GX_LEGACY_LAYOUT
+#define FIELD(key, init, lo, hi) { #key, init },
+#define LEGACY FIELD
+static const struct { const char *key; int32_t value; } legacy[] = {
+#include "race_fields.def"
+};
+#undef FIELD
+#undef LEGACY
+#undef GX_LEGACY_LAYOUT
+
 static void check_legacy_pid(unsigned count, bool uneven)
 {
     uint32_t words[256] = {0x32505847UL,7,1,count,0,0,0};
@@ -19,8 +29,21 @@ static void check_legacy_pid(unsigned count, bool uneven)
         words[5]=8191;
         words[6]=BOOT_MATCH;
     }
-    words[4]=RaceConfig_HashPrefix(&c,count);
-    for (i=0;i<count;i++) words[7+i]=(uint32_t)RaceConfig_Get(&c,&race_fields[i]);
+    if (count==167) {
+        c.datum_md[0]=147041; c.datum_md[1]=246264; c.datum_md[2]=69066;
+        c.axis[1].rpm=120;
+        c.pose[0].lift=-4550;
+        c.road_mode=1;
+        words[6]=BOOT_TEACH_MARKS;
+    }
+    assert(sizeof(legacy)/sizeof(legacy[0])==167);
+    words[4]=2166136261U;
+    for (i=0;i<count;i++) {
+        const RaceField *f=RaceConfig_Find(legacy[i].key);
+        words[7+i]=(uint32_t)(f ? RaceConfig_Get(&c,f) : legacy[i].value);
+        if (!strcmp(legacy[i].key,"x_ramp[5]")) words[7+i]=4000;
+        words[4]=RaceConfig_HashField(words[4],legacy[i].key,words[7+i]);
+    }
     for (i=1;i<count+7;i++) {
         crc^=words[i];
         for (bit=0;bit<32;bit++) crc=(crc>>1)^((crc&1)?0xEDB88320UL:0);
@@ -31,10 +54,12 @@ static void check_legacy_pid(unsigned count, bool uneven)
     assert(Profile_Saved()->hash==RaceConfig_Hash(&c) && !restored.ki100 && !restored.turn_ki100);
     assert(restored.tray_depth==0);
     if (uneven) assert(Profile_Saved()->recovered && Profile_Saved()->mode==BOOT_TEACH_MARKS);
+    assert(restored.emm_accel[4]==145 && restored.emm_accel[5]==216);
+    restored.emm_accel[5]=231;
     restored.tray_depth=1300;
     restored.ki100=15;
     restored.turn_ki100=5;
-    assert(!Profile_Save(&restored,0,BOOT_MANUAL));
+    assert(!Profile_Save(&restored,0,count==167 ? BOOT_TEACH_MARKS : BOOT_MANUAL));
     assert(Profile_Load(&c) && !memcmp(&restored,&c,sizeof(c)));
     printf("PASS legacy Flash %u fields and independent depth round trip\n",count);
 }
@@ -114,6 +139,9 @@ int main(void)
     check_legacy_pid(133,false);
     check_legacy_pid(134,false);
     check_legacy_pid(151,false);
+    check_legacy_pid(163,false);
+    check_legacy_pid(166,false);
+    check_legacy_pid(167,false);
     check_legacy_pid(133,true);
     check_rollover();
     return 0;

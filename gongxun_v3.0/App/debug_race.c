@@ -129,8 +129,7 @@ static bool apply_draft(const char *hash, bool bench)
     if (error) Console_Print("ERR PARAM reason=%s\r\n", error);
     else if (!hash_matches(&draft, hash)) Console_Print("ERR PARAM reason=hash\r\n");
     else {
-        if ((memcmp(current.drive_x+4,draft.drive_x+4,3*sizeof(int32_t)) ||
-             memcmp(current.datum_md,draft.datum_md,sizeof(current.datum_md))) &&
+        if (memcmp(current.datum_md,draft.datum_md,sizeof(current.datum_md)) &&
             !MotorBus_References(NULL)) { Console_Print("ERR PARAM reason=busy\r\n"); return true; }
         if (draft.road_mode && (!current.road_mode || current.imu_baud!=draft.imu_baud ||
             Serial_Stats(PORT_IMU).baud!=(uint32_t)draft.imu_baud))

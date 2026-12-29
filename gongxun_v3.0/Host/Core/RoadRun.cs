@@ -36,7 +36,10 @@ namespace Gongxun.Host
             long stroke=profile[a+"max"].Value-profile[a+"min"].Value;
             long rate=(long)profile[a+"ppr"].Value*rpm;
             if(rate<=0 || stroke<=0)throw new InvalidDataException("请核对轴行程、转速与每圈脉冲");
-            return checked((int)Math.Max(68000L,8000L+(stroke*60000L+rate-1)/rate));
+            long trim=profile["trim_span["+(id-5)+"]"].Value;
+            long settle=id==7 ? profile["reach_settle_ms"].Value : 0;
+            // Both the main travel and a single correction may need ramp and settling time.
+            return checked((int)Math.Max(68000L,16000L+2*settle+((stroke+trim)*60000L+rate-1)/rate));
         }
         private static int Round(double d) { return checked((int)Math.Round(d,MidpointRounding.AwayFromZero)); }
         private static double Number(string s) { return double.Parse(s,Inv); }
@@ -96,7 +99,6 @@ namespace Gongxun.Host
         {
             int target=P("safe_lift");
             int actual=lifted??await MoveAxis(6,target);
-            if(!AtTarget(6,actual,target))actual=await MoveAxis(6,target);
             if(!AtTarget(6,actual,target))throw new IOException("抬升未到位，实测 "+actual);
             return actual;
         }

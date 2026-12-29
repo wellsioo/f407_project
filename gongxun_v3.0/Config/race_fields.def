@@ -165,22 +165,23 @@ FIELD(turn_ki100, 0, 0, 500)                      /* 底盘与保向 | 定角 I 
 FIELD(turn_kd100, 18, 0, 1000)                    /* 底盘与保向 | 定角 D | × 100 */
 FIELD(tray_depth, 0, 0, 200000)                   /* 三轴软限位 | 车内允许下降深度（0 取最浅槽） | 脉冲 */
 
-FIELD(drive_x[0], 0, 0, 1)                      /* 底盘与保向 | 1 左前驱动模式 | 0 Emm / 1 X */
-FIELD(x_ramp[0], 1500, 1000, 6000)              /* 底盘与保向 | 1 左前 X 加减速 | RPM/s */
-FIELD(drive_x[1], 0, 0, 1)                      /* 底盘与保向 | 2 右前驱动模式 | 0 Emm / 1 X */
-FIELD(x_ramp[1], 1500, 1000, 6000)              /* 底盘与保向 | 2 右前 X 加减速 | RPM/s */
-FIELD(drive_x[2], 0, 0, 1)                      /* 底盘与保向 | 3 左后驱动模式 | 0 Emm / 1 X */
-FIELD(x_ramp[2], 1500, 1000, 6000)              /* 底盘与保向 | 3 左后 X 加减速 | RPM/s */
-FIELD(drive_x[3], 0, 0, 1)                      /* 底盘与保向 | 4 右后驱动模式 | 0 Emm / 1 X */
-FIELD(x_ramp[3], 1500, 1000, 6000)              /* 底盘与保向 | 4 右后 X 加减速 | RPM/s */
-FIELD(drive_x[4], 0, 0, 1)                      /* 三轴软限位 | 5 回转驱动模式 | 0 Emm / 1 X */
-FIELD(x_ramp[4], 600, 300, 6000)              /* 三轴软限位 | 5 回转 X 加减速 | RPM/s */
+/* LEGACY 仅用于校验旧档，不参与当前配置、下发和保存。 */
+LEGACY(drive_x[0], 0, 0, 1)
+LEGACY(x_ramp[0], 1500, 1000, 6000)
+LEGACY(drive_x[1], 0, 0, 1)
+LEGACY(x_ramp[1], 1500, 1000, 6000)
+LEGACY(drive_x[2], 0, 0, 1)
+LEGACY(x_ramp[2], 1500, 1000, 6000)
+LEGACY(drive_x[3], 0, 0, 1)
+LEGACY(x_ramp[3], 1500, 1000, 6000)
+LEGACY(drive_x[4], 0, 0, 1)
+LEGACY(x_ramp[4], 600, 300, 6000)
 FIELD(finish_rpm[0], 0, 0, 30)                  /* 三轴软限位 | 5 回转末段限速 | RPM，0 关闭 */
-FIELD(drive_x[5], 0, 0, 1)                      /* 三轴软限位 | 6 升降驱动模式 | 0 Emm / 1 X */
-FIELD(x_ramp[5], 600, 300, 6000)              /* 三轴软限位 | 6 升降 X 加减速 | RPM/s */
+LEGACY(drive_x[5], 0, 0, 1)
+LEGACY(x_ramp[5], 600, 300, 6000)
 FIELD(finish_rpm[1], 0, 0, 30)                  /* 三轴软限位 | 6 升降末段限速 | RPM，0 关闭 */
-FIELD(drive_x[6], 0, 0, 1)                      /* 三轴软限位 | 7 伸缩驱动模式 | 0 Emm / 1 X */
-FIELD(x_ramp[6], 600, 300, 6000)              /* 三轴软限位 | 7 伸缩 X 加减速 | RPM/s */
+LEGACY(drive_x[6], 0, 0, 1)
+LEGACY(x_ramp[6], 600, 300, 6000)
 FIELD(finish_rpm[2], 0, 0, 30)                  /* 三轴软限位 | 7 伸缩末段限速 | RPM，0 关闭 */
 
 FIELD(road_mode, 0, 0, 1) /* 三轴软限位 | 无雷达工作台 | 0 / 1 */
@@ -199,3 +200,23 @@ FIELD(datum_md[0], -1, -1, 359999) /* 三轴软限位 | 5 轴零位编码 | 毫�
 FIELD(datum_md[1], -1, -1, 359999) /* 三轴软限位 | 6 轴零位编码 | 毫度 */
 FIELD(datum_md[2], -1, -1, 359999) /* 三轴软限位 | 7 轴零位编码 | 毫度 */
 FIELD(boot_signs, -1, -1, 7) /* 三轴软限位 | 回零方向位（-1 未核对） | 位掩码 */
+
+#ifndef GX_LEGACY_LAYOUT
+FIELD(emm_accel[0], 100, 0, 255) /* 底盘与保向 | 1 左前 Emm 加速度 | 档 */
+FIELD(emm_accel[1], 100, 0, 255) /* 底盘与保向 | 2 右前 Emm 加速度 | 档 */
+FIELD(emm_accel[2], 100, 0, 255) /* 底盘与保向 | 3 左后 Emm 加速度 | 档 */
+FIELD(emm_accel[3], 100, 0, 255) /* 底盘与保向 | 4 右后 Emm 加速度 | 档 */
+FIELD(emm_accel[4], 145, 0, 255) /* 三轴软限位 | 5 回转 Emm 加速度 | 档 */
+FIELD(emm_accel[5], 216, 0, 255) /* 三轴软限位 | 6 升降 Emm 加速度 | 档 */
+FIELD(emm_accel[6], 216, 0, 255) /* 三轴软限位 | 7 伸缩 Emm 加速度 | 档 */
+FIELD(axis_tol[0], 7, 1, 255) /* 三轴软限位 | 5 回转到位容差 | 脉冲 */
+FIELD(axis_tol[1], 7, 1, 255) /* 三轴软限位 | 6 升降到位容差 | 脉冲 */
+FIELD(axis_tol[2], 7, 1, 255) /* 三轴软限位 | 7 伸缩到位容差 | 脉冲 */
+FIELD(reach_settle_ms, 4000, 0, 10000) /* 三轴软限位 | 7 轴末段追加等待 | ms */
+FIELD(trim_accel[0], 100, 1, 255) /* 三轴软限位 | 5 回转补位加速度 | 档 */
+FIELD(trim_span[0], 64, 0, 3200) /* 三轴软限位 | 5 回转补位范围 | 脉冲 */
+FIELD(trim_accel[1], 100, 1, 255) /* 三轴软限位 | 6 升降补位加速度 | 档 */
+FIELD(trim_span[1], 64, 0, 3200) /* 三轴软限位 | 6 升降补位范围 | 脉冲 */
+FIELD(trim_accel[2], 100, 1, 255) /* 三轴软限位 | 7 伸缩补位加速度 | 档 */
+FIELD(trim_span[2], 64, 0, 3200) /* 三轴软限位 | 7 伸缩补位范围 | 脉冲 */
+#endif
