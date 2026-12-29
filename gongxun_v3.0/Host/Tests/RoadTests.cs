@@ -129,6 +129,11 @@ namespace Gongxun.Host
             Pump(()=>log.Text.Contains("已取消 模拟急停"));
 
             desk.Select(2);w.UpdateLayout();
+            var pickColors=Children<ComboBox>(w).Where(c=>c.Items.Count==6 && Convert.ToString(c.Items[0])=="红").ToArray();
+            Check(pickColors.Select(c=>c.SelectedIndex).SequenceEqual(new[]{4,3,0}),"black green red default tray order");
+            Check(Children<CheckBox>(w).Single(c=>Convert.ToString(c.Content)=="比赛也跟踪").IsChecked!=true,
+                  "tracking opt-in for race");
+            Check(Children<Button>(w).Any(b=>Convert.ToString(b.Content)=="按顺序抓取入槽"),"turntable quick action");
             profile["road_mode"].Value=1;
             fake.Input.Enqueue("PARAM state=info hash="+profile.Hash+" teach=1\r\n");
             Pump(()=>Children<TextBlock>(w).Any(t=>t.Text.Contains("主控已应答")));
@@ -237,6 +242,19 @@ namespace Gongxun.Host
             tray.Value=200;
             Pump(()=>fake.Writes.Skip(startDrive).Contains("cfg hold 3 200\r\n"));
             Console.WriteLine("PASS tray WPF: saved 200 us floor, independent slider and mock COM output");
+            desk.Select(2);w.UpdateLayout();
+            int teachFrom=fake.Writes.Count;
+            Children<Button>(w).Single(b=>Convert.ToString(b.Content)=="记录当前观察位")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            foreach(int id in new[]{5,6,7}) {
+                Pump(()=>fake.Writes.Skip(teachFrom).Contains("arm "+id+" read\r\n"));
+                int rel=id==5?2430:id==6?-100:1600;
+                fake.Input.Enqueue("ARM id="+id+" state=read rpm=0 rel="+rel+"\r\n");
+            }
+            Pump(()=>Children<TextBlock>(w).Any(t=>t.Text.Contains("已记录观察位 2430 / -100 / 1600")));
+            var quick=Children<TextBox>(w).Where(t=>t.GetBindingExpression(TextBox.TextProperty)!=null).ToArray();
+            Check(quick.Any(t=>t.Text=="2430") && quick.Any(t=>t.Text=="1600") &&
+                  !fake.Writes.Skip(teachFrom).Any(s=>s.Contains(" target ")),"teach view reads axes without movement");
             w.Close();
 
             var p=new RaceProfile();
@@ -307,8 +325,77 @@ namespace Gongxun.Host
                       requests.Single(s=>s.StartsWith("locmove "))=="locmove "+parts[2]+" "+parts[3]+" 20 kf 0",
                       "short correction must reobserve "+shift);
             }
+            CheckTurntable(p);
             Console.WriteLine("PASS Kalman WPF: manual, travel lease, 4 short visual corrections and rechecks");
             Console.WriteLine("PASS road WPF: five pages, COM cancellation, calibration, two batches, 24 transfers, 4 alignments");
+        }
+        private static void CheckTurntable(RaceProfile p)
+        {
+            var v=new Dictionary<string,double>{{"raw_lift",-50},{"raw_rpm",20},{"raw_rmin",28},{"raw_rmax",45},
+                {"raw_step",300},{"raw_x",320},{"raw_y",240},{"raw_fx",-2},{"raw_fy",0},
+                {"raw_rx",0},{"raw_ry",0.1},{"pick_tol",5}};
+            p["pose[0].rotate"].Value=2400;p["pose[0].lift"].Value=-600;p["pose[0].reach"].Value=1400;
+            p["tray_us[0]"].Value=1800;p["tray_us[1]"].Value=1180;p["tray_us[2]"].Value=480;
+            int[] pos={2400,-50,1400};
+            var commands=new List<string>();
+            var replies=new Queue<string>();
+            var cancel=new CancellationTokenSource();
+            var run=new RoadRun(p,v,(cmd,prefix)=>{
+                commands.Add(cmd);
+                string[] a=cmd.Split(' ');
+                if(a[0]=="arm") {
+                    int i=int.Parse(a[1])-5;
+                    if(a[2]=="target")pos[i]=int.Parse(a[3]);
+                    prefix+=" rpm=0 rel="+pos[i];
+                }
+                if(a[0]=="locmove")prefix+=" loc=kf line=1 delta="+a[2];
+                return Task.FromResult(new Frame(prefix));
+            },path=>{
+                Check(path.StartsWith("/track?color=") && pos[1]==-50,"use hand tracking at taught height");
+                string result=replies.Dequeue();
+                commands.Add("camera "+path.Split('=')[1][0]+" "+result);
+                if(result=="CANCEL")cancel.Cancel();
+                return Task.FromResult(result);
+            },s=>{},(x,y,a)=>{},cancel.Token,(ms,t)=>Task.FromResult(0));
+            foreach(var xy in new[]{"320 240","320 270","320 240","300 240","320 240"})
+                replies.Enqueue("STILL 5 "+xy+" 35 98");
+            Check(run.CalibrateRaw(5).GetAwaiter().GetResult().SequenceEqual(new double[]{320,240,-2,0,0,0.1}),
+                "static center and signed response");
+            commands.Clear();
+            replies.Enqueue("MISS");replies.Enqueue("AMBIGUOUS");
+            replies.Enqueue("MOVING 5 360 240 35 98");
+            replies.Enqueue("STILL 5 320 220 35 98");
+            replies.Enqueue("MOVING 5 320 240 35 98");
+            foreach(int color in new[]{5,4,1})replies.Enqueue("STILL "+color+" 320 240 35 98");
+            run.PickSequence(new[]{5,4,1}).GetAwaiter().GetResult();
+            Check(commands.Where(s=>s.StartsWith("cfg hold 3 ")).SequenceEqual(new[]{
+                "cfg hold 3 1800","cfg hold 3 1180","cfg hold 3 480"}),"tray slot sequence");
+            Check(commands.Where(s=>s.StartsWith("locmove ")).SequenceEqual(new[]{
+                "locmove f 13 20 kf 0","locmove b 13 20 kf 0"}),"tracking and travel compensation");
+            Check(commands.Any(s=>s.StartsWith("arm 7 target 1600 ")),"extend toward object");
+            int[] colors={5,4,1};int count=0;
+            for(int i=0;i<commands.Count;i++)if(commands[i].StartsWith("arm 6 target -600 ")) {
+                Check(commands[i-1]=="camera "+colors[count]+" STILL "+colors[count]+" 320 240 35 98",
+                    "only descend on centered and still frame");
+                count++;
+            }
+            Check(count==3 && replies.Count==0,"complete three picks");
+            commands.Clear();
+            run.TrackRace=true;
+            replies.Enqueue("STILL 4 320 240 35 98");
+            run.Execute(new[]{"START 1200 2100 0","PICK 2 4"}).GetAwaiter().GetResult();
+            Check(commands.Contains("cfg hold 3 1180") && replies.Count==0,"race uses code order");
+            commands.Clear();
+            try {run.PickSequence(new[]{5,5,1}).GetAwaiter().GetResult();throw new Exception("duplicate");}
+            catch(InvalidDataException) {Check(commands.Count==0,"reject duplicates before motion");}
+            v["raw_ry"]=0;
+            try {run.PickSequence(new[]{5}).GetAwaiter().GetResult();throw new Exception("bad fit");}
+            catch(InvalidDataException) {Check(commands.Count==0,"reject singular matrix before motion");}
+            v["raw_ry"]=0.1;
+            replies.Enqueue("CANCEL");
+            try {run.PickSequence(new[]{5}).GetAwaiter().GetResult();throw new Exception("cancellation ignored");}
+            catch(OperationCanceledException) {Check(!commands.Any(s=>s.StartsWith("arm 6 target -600 ")),"cancel before descent");}
+            Console.WriteLine("PASS turntable: static calibration, tracking, stable black/green/red, slots, return, race and cancel");
         }
     }
 }

@@ -14,7 +14,7 @@ from process_rings import ProcessVision
 from protocol import valid_code
 from road_plan import home, plan, roads
 from settings import DEFAULT, load
-from vision import Stability, Target
+from vision import Detection, Stability, Target
 
 
 class RoadService:
@@ -34,7 +34,58 @@ class RoadService:
             sleep(.012)
         raise ValueError("相机没有新帧")
 
+    def track(self, args):
+        """One fresh observation burst, with both robot axes at rest.
+
+        Never carry stillness evidence across a chassis/arm movement. Report
+        moving targets for following, but only grant STILL for one unique
+        material throughout the observation. Coordinates are full-frame pixels.
+        """
+        color, confidence = int(args["color"]), int(args["confidence"])
+        low, high = int(args["rmin"]), int(args["rmax"])
+        video = self.config["video"]
+        width, height = video.getint("width"), video.getint("height")
+        if color not in range(1, 7) or not 0 < confidence <= 100 or not 0 < low <= high <= min(width, height)//2:
+            raise ValueError("核对取料颜色、置信度和物料半径")
+        target = Target("aim", "raw", 1, color, 1)
+        after = monotonic()
+        first = None
+        previous = None
+        count = 0
+        while True:
+            p = self.frame(False, after)
+            if p.number == previous or p.captured <= after or p.image.shape[:2] != (height, width):
+                raise ValueError("夹爪相机帧时间或尺寸无效")
+            previous = p.number
+            after = p.captured
+            hits = [Detection(c, slot, round(x), round(y), round(radius), score)
+                    for c, slot, x, y, radius, score in
+                    self.cameras.vision.materials(p.image, target, low, high)
+                    if c == color and score >= confidence]
+            if p.age() > self.cameras.max_age:
+                raise ValueError("取料画面过期")
+            if len(hits) != 1:
+                return "MISS" if not hits else "AMBIGUOUS"
+            hit = hits[0]
+            values = (hit.dx, hit.dy, hit.radius)
+            if first is None:
+                first = p.captured
+                minima = maxima = values
+            minima = tuple(map(min, minima, values))
+            maxima = tuple(map(max, maxima, values))
+            count += 1
+            moving = any(b-a > video.getint("still_px") for a, b in zip(minima, maxima))
+            # Wait at least 150 ms even on high-FPS cameras. A moving target
+            # can be reported as soon as motion is visible.
+            if moving or (count >= video.getint("still_frames") and after-first >= .15):
+                state = "MOVING" if moving else "STILL"
+                return f"{state} {color} {hit.dx} {hit.dy} {hit.radius} {hit.confidence}"
+            if after-first > 1:
+                raise ValueError("取料相机帧率不足")
+
     def observe(self, path, args):
+        if path == "/track":
+            return self.track(args)
         after = monotonic()
         if path == "/qr":
             while monotonic() - after < 5:
@@ -87,7 +138,7 @@ class RoadService:
             if not ok:
                 raise ValueError("JPEG 编码失败")
             return data.tobytes()
-        if path not in ("/qr", "/align", "/measure", "/pick"):
+        if path not in ("/qr", "/align", "/measure", "/pick", "/track"):
             raise ValueError("未知请求")
         if not self.lock.acquire(blocking=False):
             raise ValueError("观测中")

@@ -91,7 +91,8 @@ namespace Gongxun.Host
         {
             if(fetching || DateTime.UtcNow<nextImage)return;
             fetching=true;
-            string url=endpoint+(camera.SelectedIndex==0?"/hand.jpg":"/front.jpg");
+            bool raw=selected==2;
+            string url=endpoint+(raw || camera.SelectedIndex==0?"/hand.jpg":"/front.jpg");
             try {
                 var bitmap=await Task.Run(()=>{
                     var img=new BitmapImage();
@@ -100,8 +101,9 @@ namespace Gongxun.Host
                     }
                     return img;
                 });
-                if(online){preview.Source=bitmap;videoLabel.Text="接收 "+DateTime.Now.ToString("HH:mm:ss.fff");}
-            } catch(Exception e){preview.Source=null;videoLabel.Text="无新帧";videoLabel.ToolTip=e.Message;}
+                if(online && raw)rawPreview.Source=bitmap;
+                else if(online){preview.Source=bitmap;videoLabel.Text="接收 "+DateTime.Now.ToString("HH:mm:ss.fff");}
+            } catch(Exception e){if(raw)rawPreview.Source=null;else preview.Source=null;videoLabel.Text="无新帧";videoLabel.ToolTip=e.Message;}
             finally {fetching=false;nextImage=DateTime.UtcNow.AddMilliseconds(145);}
         }
         private void InvalidatePlan()
@@ -189,6 +191,8 @@ namespace Gongxun.Host
             if(plan==null)throw new IOException("请先扫码或在扫码位生成路线");
             if(!online)throw new IOException("请先连接树莓派");
             run.CheckAlignment();
+            run.TrackRace=trackRace.IsChecked==true;
+            if(run.TrackRace)run.CheckTrack();
             string[] steps=plan;plan=null;
             planLabel.Text="运行中 · "+code.Text;
             await run.Execute(steps);

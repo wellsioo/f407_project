@@ -48,6 +48,33 @@ class RoadHTTP(unittest.TestCase):
         with self.assertRaises(HTTPError):
             self.get("plan", code="abc", **self.args)
 
+    def test_tracking_materials(self):
+        import cv2
+        from time import monotonic
+        from vision import Vision
+        self.road.cameras.vision = Vision(self.road.config)
+        colors = {5:(0, 0, 0), 4:(0, 220, 0), 1:(0, 0, 220)}
+        def sample(i, x=105, extra=False, age=0, number=None):
+            image = np.full((480, 640, 3), 200, dtype=np.uint8)
+            for color, cx in zip(colors, (x, 315, 518)):
+                cv2.circle(image, (cx, 217), 35, colors[color], -1)
+            if extra:
+                cv2.circle(image, (195, 340), 35, colors[5], -1)
+            return SimpleNamespace(number=i if number is None else number, captured=monotonic()+1+i*.09,
+                                   age=lambda:age, image=image)
+        def track(frames, color=5):
+            with patch.object(self.road,"frame",side_effect=frames):
+                return self.get("track",color=color,rmin=28,rmax=45,confidence=80)
+        for color,x in zip(colors, (105,315,518)):
+            self.assertTrue(track([sample(i) for i in range(3)],color).startswith(f"STILL {color} {x} 217 35 "))
+        self.assertTrue(track([sample(0),sample(1,120)]).startswith("MOVING 5 120 217"))
+        self.assertEqual(track([sample(0,extra=True)]),"AMBIGUOUS")
+        self.assertEqual(track([sample(0)],3),"MISS")
+        with self.assertRaises(HTTPError):
+            track([sample(0,age=500)])
+        with self.assertRaises(HTTPError):
+            track([sample(0),sample(1,number=0)])
+
     def test_fresh_qr_and_stable_color(self):
         def sample(i):
             return SimpleNamespace(number=i, captured=i, age=lambda: 0,

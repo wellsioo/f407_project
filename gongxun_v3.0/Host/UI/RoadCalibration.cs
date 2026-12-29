@@ -80,6 +80,8 @@ namespace Gongxun.Host
                 foreach(var pair in inputs)pair.Value.Text=RaceProfile.Display(p[pair.Key],p[pair.Key].Value);
                 zone.SelectedIndex=p["zone"].Value-1;
                 ShowDatumAngles();
+                ClearRawFit();
+                trackRace.IsChecked=false;
                 foreach(string line in File.ReadLines(dlg.FileName).Where(s=>s.StartsWith("# road."))) {
                     string[] kv=line.Substring(7).Split('=');
                     if(kv.Length==2 && extra.ContainsKey(kv[0]))extra[kv[0]].Text=kv[1];
@@ -183,6 +185,7 @@ namespace Gongxun.Host
                 Note("已填入基准 · "+string.Join("  ",m.Skip(1))+" · 保存本机后保留");
             },false)),UI.Label("仅在人工确认车身与观察位正确时采基准")));
             panel.Children.Add(UI.Box(tests));
+            panel.Children.Add(TurntablePanel());
             panel.Children.Add(UI.Text("视觉与绝对角    /    车身向前、向左、逆时针为正，图像向右、向下、顺时针为正",15,UI.Mint));
             var vision=new WrapPanel();
             for(int i=0;i<options.GetLength(0);i++) {
@@ -217,6 +220,7 @@ namespace Gongxun.Host
                 panel.Children.Add(new Expander {Header=group=="三轴软限位"?"电机全局限位、上电与扭矩":group,
                     Content=fields,FontSize=15,Margin=new Thickness(0,9,0,5),IsExpanded=group=="三轴软限位"});
             }
+            BindRawPose();
             d.Children.Add(Scroll(panel));return d;
         }
     }

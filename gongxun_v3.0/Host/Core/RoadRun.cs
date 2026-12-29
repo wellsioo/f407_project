@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 namespace Gongxun.Host
 {
     // Only one active owner can request motion. Each step consumes its own terminal reply.
-    internal sealed class RoadRun
+    internal sealed partial class RoadRun
     {
         private readonly RaceProfile p;
         private readonly Func<int,CancellationToken,Task> pause;
@@ -57,14 +57,24 @@ namespace Gongxun.Host
                 if(header.Get("saved")!=p.Hash.ToString()) throw new InvalidDataException("Flash 回读不一致");
             }
         }
-        public async Task Axis(int id,int target)
+        private void CheckAxis(int id,int target)
         {
             string a="axis["+(id-5)+"].";
             if(target<P(a+"min") || target>P(a+"max"))
                 throw new InvalidDataException(id+" 轴目标 "+target+" 超出全局行程 "+P(a+"min")+" … "+P(a+"max"));
+        }
+        public async Task Axis(int id,int target)
+        {
+            await MoveAxis(id,target);
+        }
+        private async Task<int> MoveAxis(int id,int target)
+        {
+            CheckAxis(id,target);
+            string a="axis["+(id-5)+"].";
             Frame f=await command("arm "+id+" target "+target+" "+P(a+"rpm"),"ARM id="+id+" state=done");
             int actual=int.Parse(f.Get("rel"));
             if(actual!=target) note(id+" 轴目标 "+target+"，实测 "+actual+" 脉冲");
+            return actual;
         }
         private async Task Servo(int i,int us)
         {
@@ -177,7 +187,7 @@ namespace Gongxun.Host
                 // Use multi-turn feedback for the revolution and the single-turn encoder for phase.
                 double motor=rel+Wrap(P("encoder_sign")*(absolute-P("boot_md")/1000.0)-rel);
                 double angle=v["arm_zero_deg"]+motor/ratio;
-                string query=string.Join("&",v.Select(pair=>pair.Key+"="+Uri.EscapeDataString(pair.Value.ToString("R",Inv))));
+                string query=string.Join("&",v.Where(pair=>!pair.Key.StartsWith("raw_")).Select(pair=>pair.Key+"="+Uri.EscapeDataString(pair.Value.ToString("R",Inv))));
                 string reply=await pi("/align?angle="+angle.ToString("R",Inv)+"&"+query);
                 note("三环 · 实测臂角 "+angle.ToString("F2")+"° · "+reply);
                 if(reply=="ALIGNED") return;
@@ -253,7 +263,13 @@ namespace Gongxun.Host
                         continue;
                     }
                     int slot=int.Parse(f.Word(1)), n=int.Parse(f.Word(2));
-                    if(f.Type=="PICK" && n>=1 && n<=6) await Transfer(slot,0,false,n);
+                    if(f.Type=="PICK" && n>=1 && n<=6) {
+                        if(TrackRace) {
+                            double residual=await PickTracked(n,slot);
+                            ex+=residual;
+                            position(ex,ey,heading);
+                        } else await Transfer(slot,0,false,n);
+                    }
                     else if(n>=1 && n<=3 && f.Type=="PLACE") {
                         int layer=int.Parse(f.Word(3));
                         if(layer<0 || layer>2) throw new InvalidDataException("放置层无效");

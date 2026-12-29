@@ -100,7 +100,7 @@ namespace Gongxun.Host
                     }
                 }
                 if(selected==1 && link!=null && owner==null) tuning.Tick();
-                if(selected==3 && online) Preview();
+                if((selected==3 || (selected==2 && rawPreview.IsVisible)) && online) Preview();
             };
             timer.Start();
         }
@@ -193,7 +193,11 @@ namespace Gongxun.Host
                 logs.ScrollToHorizontalOffset(horizontal);
             }
         }
-        private void Note(string text) {message.Text=text;message.ToolTip=text;Log(text);}
+        private void Note(string text)
+        {
+            message.Text=text;message.ToolTip=text;Log(text);
+            if(selected==2 && owner!=null)rawStatus.Text=text;
+        }
         private void RefreshPorts()
         {
             string name=ports.Text; ports.ItemsSource=SerialLink.GetPortNames();
@@ -225,7 +229,7 @@ namespace Gongxun.Host
             opening=false;
             if(link!=null || owner!=null) Stop();
             if(link!=null) link.Dispose();
-            link=null;applied=null;online=false;network.Text="树莓派离线";
+            link=null;applied=null;online=false;rawPreview.Source=null;network.Text="树莓派离线";
             ports.IsEnabled=true;
             status.Text="串口未连接";InvalidatePlan();
         }
