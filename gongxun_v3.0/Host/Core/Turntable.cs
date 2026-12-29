@@ -8,7 +8,6 @@ namespace Gongxun.Host
 {
     internal sealed partial class RoadRun
     {
-        internal bool TrackRace;
         // Validate the entire trip before folding or moving. A scan or race
         // response must never trigger a pickup from the travel-only button.
         internal static void CheckRawRoute(string[] lines,int zone,int x,int y)
@@ -30,11 +29,8 @@ namespace Gongxun.Host
         internal static readonly string[] Colors={"红","黄","蓝","绿","黑","浅蓝"};
         internal sealed class Material
         {
-            public int X,Y,Radius,Score;
-            public bool Still,Guide;
+            public int Color,X,Y,Radius,Score;
         }
-
-        private int Raw(string key) { return Round(v["raw_"+key]); }
 
         internal async Task<int> ReadPosition(int axis)
         {
@@ -46,187 +42,111 @@ namespace Gongxun.Host
             return rel;
         }
 
-        internal async Task<int> RawView()
+        internal async Task RawView()
         {
-            int height=Raw("lift");
-            CheckAxis(6,height);
+            CheckAxis(6,0);
             CheckAxis(5,P("pose[0].rotate"));
             CheckAxis(7,P("pose[0].reach"));
-            await Above(0);
+            // When already at the fixed station, do not retract and re-extend
+            // just to start waiting. Keep the folded transit from the tray.
+            if(await ReadPosition(5)!=P("pose[0].rotate") || await ReadPosition(7)!=P("pose[0].reach"))
+                await Above(0);
+            int actual=await MoveAxis(6,0);
+            if(Math.Abs(actual)>2)throw new IOException("6 轴未回上电零位，实测 "+actual);
             await Servo(0,P("open_us"));
-            int actual=await MoveAxis(6,height);
-            if(Math.Abs(actual-height)>2)throw new IOException("6 轴未到观察高度，请核对回读");
-            return await ReadPosition(7);
         }
 
-        internal async Task<Material> ObserveMaterial(int color,bool survey=false)
+        private int Fixed(string key) { return Round(v["raw_fixed_"+key]); }
+
+        private string FixedQuery(bool measure)
         {
-            if(color<1 || color>6)throw new InvalidDataException("请选择目标颜色");
-            int low=survey?12:Raw("rmin"),high=survey?200:Raw("rmax");
-            string text=await pi("/track?color="+color+"&confidence="+P("confidence")+
-                "&rmin="+low+"&rmax="+high+"&guide=1");
+            int x=measure?320:Fixed("x"),y=measure?240:Fixed("y");
+            int low=measure?20:Fixed("min"),high=measure?140:Fixed("max");
+            int tol=measure?100:Round(v["pick_tol"]),ms=Fixed("ms");
+            if(x<0 || x>=640 || y<0 || y>=480 || low<1 || high<low || high>240 ||
+                tol<1 || tol>640 || ms<0 || ms>1000)
+                throw new InvalidDataException("请核对固定抓取中心、窗口、半径和停稳时间");
+            return "/fixed?x="+x+"&y="+y+"&tol="+tol+"&rmin="+low+"&rmax="+high+
+                   "&confidence="+P("confidence")+"&still_ms="+ms;
+        }
+
+        internal void CheckFixed()
+        {
+            FixedQuery(false);
+            CheckAxis(5,P("pose[0].rotate")); CheckAxis(7,P("pose[0].reach"));
+            CheckAxis(6,0); CheckAxis(6,P("pose[0].lift"));
+        }
+
+        private string lastObservation;
+        internal async Task<Material> ObserveFixed(bool measure=false)
+        {
+            string reply=await pi(FixedQuery(measure));
             token.ThrowIfCancellationRequested();
-            string name=Colors[color-1]+"色";
-            if(text=="MISS" || text=="AMBIGUOUS") {
-                note(name+(text=="MISS"?" · 未发现，等待新帧":" · 多个候选，等待唯一目标"));
+            if(reply=="MISS" || reply=="MOVING" || reply=="AMBIGUOUS") {
+                if(lastObservation!=reply)
+                    note(reply=="MOVING"?"物料仍在移动":reply=="MISS"?"取料窗口内未识别到完整物料":"取料窗口内有多个候选");
+                lastObservation=reply;
                 return null;
             }
-            string[] a=text.Split(' ');
-            if(a.Length!=6 || (a[0]!="STILL" && a[0]!="MOVING" && a[0]!="GUIDE") || a[1]!=color.ToString(Inv))
-                throw new InvalidDataException("未收到指定颜色的跟踪结果，请核对树莓派服务");
-            var hit=new Material {Still=a[0]=="STILL",Guide=a[0]=="GUIDE",X=int.Parse(a[2]),Y=int.Parse(a[3]),
-                                  Radius=int.Parse(a[4]),Score=int.Parse(a[5])};
-            bool sizeOk=hit.Guide ? hit.Radius>=Math.Max(6,low/2.0) && hit.Radius<=1.6*high
-                                  : hit.Radius>=low && hit.Radius<=high;
-            if(hit.Score<P("confidence") || hit.Score>100 || !sizeOk
-               || hit.X<0 || hit.Y<0 || hit.X>=640 || hit.Y>=480)
-                throw new InvalidDataException("物料回报超出标定范围");
-            if(hit.Guide) {
-                note(name+" · 可见色块 ("+hit.X+", "+hit.Y+") · 仅引导靠近，待完整成像");
-                return hit;
-            }
-            note(name+" · 中心 ("+hit.X+", "+hit.Y+") · 半径 "+hit.Radius+" px · "+hit.Score+
-                 "% · "+(hit.Still?"停稳":"移动中")+
-                 (survey && (hit.Radius<Raw("rmin") || hit.Radius>Raw("rmax"))?" · 半径超出取料设置，请调整范围":""));
-            return hit;
+            lastObservation=null;
+            string[] a=reply.Split(' ');
+            if(a.Length!=6 || a[0]!="STOPPED")throw new InvalidDataException("未收到固定取料回报，请核对树莓派服务");
+            var m=new Material {Color=int.Parse(a[1]),X=int.Parse(a[2]),Y=int.Parse(a[3]),
+                                Radius=int.Parse(a[4]),Score=int.Parse(a[5])};
+            if(m.Color<1 || m.Color>6 || m.Score<P("confidence") || m.Score>100 ||
+               m.X<0 || m.X>=640 || m.Y<0 || m.Y>=480 ||
+               m.Radius<(measure?20:Fixed("min")) || m.Radius>(measure?140:Fixed("max")) ||
+               Math.Max(Math.Abs(m.X-(measure?320:Fixed("x"))),Math.Abs(m.Y-(measure?240:Fixed("y"))))
+                   >(measure?100:Round(v["pick_tol"])))
+                throw new InvalidDataException("固定取料回报超出观察窗口");
+            return m;
         }
 
-        private async Task<Material> Stationary(int color)
+        // The stopped frame is the last unobstructed view. Keep it through
+        // descent, then select the tray only once the load is raised.
+        internal async Task<Material> WaitForMaterial(int[] pending)
         {
-            var hit=await ObserveMaterial(color);
-            if(hit==null || !hit.Still)throw new IOException("标定时请停住转盘，确保一个目标色物料完整可见且半径在范围内");
-            return hit;
-        }
-
-        private static double Determinant(double fx,double fy,double rx,double ry)
-        {
-            double det=fx*ry-fy*rx;
-            double scale=Math.Sqrt((fx*fx+fy*fy)*(rx*rx+ry*ry));
-            if(!(Math.Abs(det)>0.1*scale) || double.IsInfinity(det))
-                throw new InvalidDataException("请用静止物料标定底盘前进与 7 轴伸出的像素响应，两方向须可区分");
-            return det;
-        }
-
-        // The operator first centers a stationary material under the open claw.
-        // Use measured displacements, never the command alone, to fit the two columns.
-        internal async Task<double[]> CalibrateRaw(int color)
-        {
-            CheckRawSpeed();
-            if(Math.Abs(await ReadPosition(6)-Raw("lift"))>2 || Math.Abs(await ReadPosition(5)-P("pose[0].rotate"))>2)
-                throw new IOException("请先到记录的 5、6 轴观察位，或重新记录当前观察位");
-            int reach=await ReadPosition(7);
-            if(Math.Abs(reach-P("pose[0].reach"))>2)throw new IOException("请先回到记录的 7 轴观察位");
-            int step=Raw("step");
-            if(step==0)throw new InvalidDataException("7 轴标定步长不能为零");
-            CheckAxis(7,checked(reach+step));
-            var start=await Stationary(color);
-            int end=await MoveAxis(7,reach+step);
-            Material extended=await ObserveMaterial(color);
-            int back=await MoveAxis(7,reach);
-            if(extended==null || !extended.Still || Math.Abs(back-reach)>2 || end==reach)
-                throw new IOException("伸缩标定未完成，请检查视野和 7 轴回读");
-            var center=await Stationary(color);
-            double distance=await Travel("f",10,Raw("rpm"));
-            if(distance<=0)throw new IOException("未测到前进位移");
-            Material forward=await ObserveMaterial(color);
-            double residual=distance+await Relative(-distance,"f","b",Raw("rpm"));
-            note("标定往返底盘估计残差 "+residual+" mm");
-            if(forward==null || !forward.Still)
-                throw new IOException("前进后物料不在稳定视野内，未更新标定");
-            var returned=await Stationary(color);
-            if(new[]{center,returned}.Any(m=>Math.Max(Math.Abs(m.X-start.X),Math.Abs(m.Y-start.Y))>v["pick_tol"]))
-                throw new IOException("往返后物料未回到起始窗口，请检查转盘和车身位置");
-            double fx=(forward.X-center.X)/distance,fy=(forward.Y-center.Y)/distance;
-            double rx=(extended.X-start.X)/(double)(end-reach),ry=(extended.Y-start.Y)/(double)(end-reach);
-            Determinant(fx,fy,rx,ry);
-            return new[]{(double)start.X,start.Y,fx,fy,rx,ry};
-        }
-
-        private void CheckRawSpeed()
-        {
-            if(Raw("rpm")<5 || Raw("rpm")>P("travel_rpm") || v["pick_tol"]<=0 ||
-               Raw("rmin")<=0 || Raw("rmax")<Raw("rmin"))
-                throw new InvalidDataException("请核对跟踪转速、取料窗口和半径范围");
-        }
-
-        internal void CheckTrack()
-        {
-            CheckRawSpeed();
-            CheckAxis(5,P("pose[0].rotate")); CheckAxis(7,P("pose[0].reach"));
-            CheckAxis(6,Raw("lift")); CheckAxis(6,P("pose[0].lift"));
-            if(Raw("x")<0 || Raw("y")<0 || Raw("x")>=640 || Raw("y")>=480)
-                throw new InvalidDataException("请先标定 640×480 画面内的取料中心");
-            Determinant(v["raw_fx"],v["raw_fy"],v["raw_rx"],v["raw_ry"]);
-        }
-
-        // One serial owner: reobserve after every completed correction, never
-        // reuse a pre-motion image for the second axis or for descent.
-        internal async Task<double> Follow(int color)
-        {
-            CheckTrack();
-            int reach=await RawView();
-            double fx=v["raw_fx"],fy=v["raw_fy"],rx=v["raw_rx"],ry=v["raw_ry"];
-            double det=Determinant(fx,fy,rx,ry),offset=0;
             var timer=Stopwatch.StartNew();
+            int ignored=0;
             while(timer.ElapsedMilliseconds<P("seek_ms")) {
                 token.ThrowIfCancellationRequested();
-                var hit=await ObserveMaterial(color);
+                var hit=await ObserveFixed();
                 if(timer.ElapsedMilliseconds>=P("seek_ms"))break;
-                if(hit==null) { await pause(60,token); continue; }
-                double x=Raw("x")-hit.X,y=Raw("y")-hit.Y;
-                if(Math.Max(Math.Abs(x),Math.Abs(y))<=v["pick_tol"]) {
-                    if(hit.Still) {
-                        note(Colors[color-1]+"色停稳对准 · 底盘累计 "+offset+" mm · 7 轴 "+reach);
-                        return offset;
-                    }
-                    continue;
+                if(hit!=null) {
+                    if(pending==null || pending.Contains(hit.Color))return hit;
+                    if(ignored!=hit.Color)note(Colors[hit.Color-1]+"色不在待放槽位内，等待下一件");
+                    ignored=hit.Color;
                 }
-                double mm=(x*ry-y*rx)/det,pulses=(fx*y-fy*x)/det;
-                // A visible fragment indicates direction, not the grasp centre.
-                // Reacquire after a fractional correction on the dominant axis.
-                double gain=hit.Guide?0.25:hit.Still?1:0.65;
-                int f=Round(mm*gain),r=Round(pulses*gain);
-                if(f==0 && r==0)throw new InvalidDataException("跟踪修正量过小，请核对像素响应");
-                if(r!=0 && (f==0 || Math.Abs(pulses)*Math.Sqrt(rx*rx+ry*ry)>Math.Abs(mm)*Math.Sqrt(fx*fx+fy*fy))) {
-                    int goal=checked(reach+r);
-                    if(goal<P("axis[2].min") || goal>P("axis[2].max")) {
-                        note("物料超出 7 轴行程，等待进入可抓区域");
-                        await pause(80,token);
-                        continue;
-                    }
-                    note("跟踪 · 7 轴 "+reach+" → "+goal+" 脉冲");
-                    reach=await MoveAxis(7,goal);
-                } else {
-                    note("跟踪 · 底盘"+(f>0?"前进 ":"后退 ")+Math.Abs(f)+" mm");
-                    offset+=await Relative(f,"f","b",Raw("rpm"));
-                }
+                await pause(35,token);
             }
-            throw new IOException("等待目标停稳超时，未下爪。底盘累计 "+offset+" mm，先复核停车位置");
+            if(pending==null)throw new IOException("检测超时，取料窗口内未见唯一停稳物料");
+            throw new IOException("固定取料等待超时，未下爪。待放颜色 "+string.Join("、",
+                pending.Where(c=>c!=0).Select(c=>Colors[c-1])));
         }
 
-        internal async Task<double> PickTracked(int color,int slot)
+        // Array index = physical tray slot. Zero means unused or completed.
+        internal async Task PickByColor(int[] slots,bool single=false)
         {
-            CheckTrack();
-            if(slot<1 || slot>3 || color<1 || color>6)throw new InvalidDataException("颜色或槽号无效");
-            note("准备抓取 "+Colors[color-1]+"色 → 槽 "+slot);
-            await Axis(6,P("safe_lift"));
-            await Servo(1,P("tray_us["+(slot-1)+"]"));
-            double offset=await Follow(color);
-            token.ThrowIfCancellationRequested();
-            await Grip(0,true);
-            await Above(slot);
-            await Grip(slot,false);
-            await Fold();
-            double residual=offset+await Relative(-offset,"f","b",Raw("rpm"));
-            note("槽 "+slot+" 入槽指令结束 · 底盘回位估计残差 "+residual+" mm，请核实物料");
-            return residual;
-        }
-
-        internal async Task PickSequence(int[] order)
-        {
-            if(order.Length<1 || order.Length>3 || order.Any(n=>n<1 || n>6) ||
-               order.Distinct().Count()!=order.Length)throw new InvalidDataException("请按顺序选择不同颜色");
-            for(int i=0;i<order.Length;i++)await PickTracked(order[i],i+1);
+            if(slots.Length!=3 || slots.Any(c=>c<0 || c>6))throw new InvalidDataException("槽号或颜色无效");
+            int[] pending=(int[])slots.Clone();
+            int count=pending.Count(c=>c!=0);
+            if(count==0 || pending.Where(c=>c!=0).Distinct().Count()!=count)
+                throw new InvalidDataException("每个待放颜色只能对应一个车槽");
+            CheckFixed();
+            for(int i=0;i<(single?1:count);i++) {
+                await RawView();
+                note("固定观察 · 等待物料在夹爪下停稳");
+                var hit=await WaitForMaterial(pending);
+                token.ThrowIfCancellationRequested();
+                await Grip(0,true);
+                int index=Array.IndexOf(pending,hit.Color),slot=index+1;
+                note("已抬起 · "+Colors[hit.Color-1]+"色 → 槽 "+slot);
+                await Servo(1,P("tray_us["+index+"]"));
+                await Above(slot);
+                await Grip(slot,false);
+                pending[index]=0;
+                note(Colors[hit.Color-1]+"色放入槽 "+slot+" 的指令已完成，请核实物料");
+            }
         }
     }
 }

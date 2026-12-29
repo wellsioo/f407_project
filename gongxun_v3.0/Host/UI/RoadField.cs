@@ -35,7 +35,7 @@ namespace Gongxun.Host
         {
             var req=(HttpWebRequest)WebRequest.Create(url);
             req.Proxy=null; req.AllowAutoRedirect=false;
-            req.Timeout=url.Contains("/pick?")?15000:url.EndsWith("/qr")?7500:3000;
+            req.Timeout=url.EndsWith("/qr")?7500:3000;
             req.ReadWriteTimeout=3000;
             try {
                 using(var response=req.GetResponse())
@@ -201,8 +201,7 @@ namespace Gongxun.Host
             if(plan==null)throw new IOException("请先扫码或在扫码位生成路线");
             if(!online)throw new IOException("请先连接树莓派");
             run.CheckAlignment();
-            run.TrackRace=trackRace.IsChecked==true;
-            if(run.TrackRace)run.CheckTrack();
+            run.CheckFixed();
             string[] steps=plan;plan=null;
             planLabel.Text="运行中 · "+code.Text;
             await run.Execute(steps);

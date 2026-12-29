@@ -23,7 +23,7 @@ namespace Gongxun.Host
             {"line_per_turn_deg","线角 / 左转角","0"},{"dx_per_forward","前进 ΔX · px/mm","0"},
             {"dy_per_forward","前进 ΔY · px/mm","0"},{"dx_per_left","左移 ΔX · px/mm","0"},
             {"dy_per_left","左移 ΔY · px/mm","0"},{"yaw_tol_deg","航向容差 °","1"},
-            {"pixel_tol","中心容差 px","2"},{"arm_tol_deg","臂角容差 °","0.5"},{"pick_tol","取料窗口 px","10"}
+            {"pixel_tol","中心容差 px","2"},{"arm_tol_deg","臂角容差 °","0.5"},{"pick_tol","固定取料位置容差 ±px","60"}
         };
         private void ReadSettings()
         {
@@ -80,9 +80,11 @@ namespace Gongxun.Host
                 foreach(var pair in inputs)pair.Value.Text=RaceProfile.Display(p[pair.Key],p[pair.Key].Value);
                 zone.SelectedIndex=p["zone"].Value-1;
                 ShowDatumAngles();
-                ClearRawFit();
-                trackRace.IsChecked=false;
-                foreach(string line in File.ReadLines(dlg.FileName).Where(s=>s.StartsWith("# road."))) {
+                for(int i=0;i<rawFields.GetLength(0);i++)extra[rawFields[i,0]].Text=rawFields[i,2];
+                var settings=File.ReadLines(dlg.FileName).Where(s=>s.StartsWith("# road.")).ToArray();
+                bool legacy=!settings.Any(s=>s.StartsWith("# road.raw_fixed_"));
+                foreach(string line in settings) {
+                    if(legacy && line=="# road.pick_tol=10")continue; // obsolete tracking default
                     string[] kv=line.Substring(7).Split('=');
                     if(kv.Length==2 && extra.ContainsKey(kv[0]))extra[kv[0]].Text=kv[1];
                 }
@@ -174,9 +176,9 @@ namespace Gongxun.Host
                 UI.Button("测三环中心和线角",()=>Run("看环",async r=>Note(await Request("/measure")),false)),
                 UI.Button("180° 视觉校正",()=>Run("视觉校正",r=>r.Align()))));
             tests.Children.Add(Row(slot,ring,layer,
-                UI.Button("固定抓入槽",()=>Run("抓取",r=>r.Transfer(slot.SelectedIndex+1,0,false,0))),
-                UI.Button("槽 → 环",()=>Run("放置",r=>r.Transfer(slot.SelectedIndex+1,4+ring.SelectedIndex+3*layer.SelectedIndex,true,0))),
-                UI.Button("加工回取",()=>Run("回取",r=>r.Transfer(slot.SelectedIndex+1,4+ring.SelectedIndex,false,0))),
+                UI.Button("手动抓放（不判色）",()=>Run("抓取",r=>r.Transfer(slot.SelectedIndex+1,0,false))),
+                UI.Button("槽 → 环",()=>Run("放置",r=>r.Transfer(slot.SelectedIndex+1,4+ring.SelectedIndex+3*layer.SelectedIndex,true))),
+                UI.Button("加工回取",()=>Run("回取",r=>r.Transfer(slot.SelectedIndex+1,4+ring.SelectedIndex,false))),
                 UI.Button("收臂",()=>Run("收臂",r=>r.Fold()))));
             tests.Children.Add(Row(UI.Button("用当前画面标定 2 号目标和线角",()=>Run("读基准",async r=>{
                 string[] m=(await Request("/measure")).Split(' ');

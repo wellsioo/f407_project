@@ -113,12 +113,45 @@ class Vision:
         return found[0] if len(found) == 1 else None
 
     def _material_mask(self, roi, target):
-        hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
-        mask = np.zeros(roi.shape[:2], np.uint8)
-        limits = self.ranges[target.color - 1]
+        return self._color_mask(cv2.cvtColor(roi, cv2.COLOR_BGR2HSV), target.color)
+
+    def _color_mask(self, hsv, color):
+        mask = np.zeros(hsv.shape[:2], np.uint8)
+        limits = self.ranges[color - 1]
         for start in range(0, len(limits), 6):
             mask |= cv2.inRange(hsv, limits[start:start + 3], limits[start + 3:start + 6])
         return cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+
+    def fixed_materials(self, image, x, y, tol, low, high, confidence):
+        """One fixed grab window. Return absolute pixels, never a displacement."""
+        extent = high + tol + 3
+        left, top = max(0, x-extent), max(0, y-extent)
+        hsv = cv2.cvtColor(image[top:y+extent+1, left:x+extent+1], cv2.COLOR_BGR2HSV)
+        for color in range(1, len(self.ranges)+1):
+            mask = self._color_mask(hsv, color)
+            contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            for contour in contours:
+                bx, by, w, h = cv2.boundingRect(contour)
+                if bx == 0 or by == 0 or bx+w == mask.shape[1] or by+h == mask.shape[0]:
+                    continue
+                _, radius = cv2.minEnclosingCircle(contour)
+                if not low <= round(radius) <= high:
+                    continue
+                moments = cv2.moments(contour)
+                area = moments["m00"]
+                if area < pi*radius*radius*self.video.getint("min_fill")/100:
+                    continue
+                cx, cy = round(moments["m10"]/area), round(moments["m01"]/area)
+                if max(abs(left+cx-x), abs(top+cy-y)) > tol:
+                    continue
+                # Check the interior, not the bounding box. A printed ring or
+                # a dark rim around a white opening must not count as a load.
+                core = np.zeros((h, w), np.uint8)
+                cv2.circle(core, (cx-bx, cy-by), round(radius*.65), 255, -1)
+                inside = cv2.bitwise_and(core, mask[by:by+h, bx:bx+w])
+                score = round(100*cv2.countNonZero(inside)/cv2.countNonZero(core))
+                if score >= confidence:
+                    yield Detection(color, 0, left+cx, top+cy, round(radius), score)
 
     def materials(self, roi, target, r_min, r_max):
         mask = self._material_mask(roi, target)

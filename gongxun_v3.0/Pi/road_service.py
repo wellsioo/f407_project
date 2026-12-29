@@ -99,7 +99,49 @@ class RoadService:
             if after-first > 1:
                 raise ValueError("取料相机帧率不足")
 
+    def fixed(self, args):
+        """Latch one colour at standstill before the descending claw obscures it."""
+        x, y, tol, low, high, confidence, still_ms = (
+            int(args[key]) for key in ("x", "y", "tol", "rmin", "rmax", "confidence", "still_ms"))
+        video = self.config["video"]
+        width, height = video.getint("width"), video.getint("height")
+        if not (0 <= x < width and 0 <= y < height and 0 < tol <= max(width,height)
+                and 0 < low <= high <= min(width,height)//2 and 0 < confidence <= 100
+                and 0 <= still_ms <= 1000):
+            raise ValueError("核对固定抓取窗口、半径、置信度和停稳时间")
+        after = monotonic()
+        first = previous = None
+        count = 0
+        while True:
+            p = self.frame(False, after)
+            if p.number == previous or p.captured <= after or p.image.shape[:2] != (height, width):
+                raise ValueError("夹爪相机帧时间或尺寸无效")
+            if previous is not None and (p.captured-after)*1000 > self.cameras.max_age:
+                return "MOVING"
+            previous, after = p.number, p.captured
+            hits = list(self.cameras.vision.fixed_materials(p.image, x, y, tol, low, high, confidence))
+            if p.age() > self.cameras.max_age:
+                raise ValueError("取料画面过期")
+            if len(hits) != 1:
+                return "AMBIGUOUS" if hits else "MISS"
+            hit = hits[0]
+            values = (hit.dx, hit.dy, hit.radius)
+            if first is None:
+                first, color = after, hit.color
+                minima = maxima = values
+            minima = tuple(map(min, minima, values))
+            maxima = tuple(map(max, maxima, values))
+            if color != hit.color or any(b-a > video.getint("still_px") for a,b in zip(minima,maxima)):
+                return "MOVING"
+            count += 1
+            if count >= video.getint("still_frames") and (after-first)*1000 >= still_ms:
+                return f"STOPPED {color} {hit.dx} {hit.dy} {hit.radius} {hit.confidence}"
+            if after-first > 1.5:
+                raise ValueError("夹爪相机帧率不足")
+
     def observe(self, path, args):
+        if path == "/fixed":
+            return self.fixed(args)
         if path == "/track":
             return self.track(args)
         after = monotonic()
@@ -160,7 +202,7 @@ class RoadService:
             if not ok:
                 raise ValueError("JPEG 编码失败")
             return data.tobytes()
-        if path not in ("/qr", "/align", "/measure", "/pick", "/track"):
+        if path not in ("/qr", "/align", "/measure", "/pick", "/track", "/fixed"):
             raise ValueError("未知请求")
         if not self.lock.acquire(blocking=False):
             raise ValueError("观测中")

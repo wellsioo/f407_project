@@ -131,11 +131,12 @@ namespace Gongxun.Host
             desk.Select(2);w.UpdateLayout();
             var pickColors=Children<ComboBox>(w).Where(c=>c.Items.Count==6 && Convert.ToString(c.Items[0])=="红").ToArray();
             Check(pickColors.Select(c=>c.SelectedIndex).SequenceEqual(new[]{4,3,0}),"black green red default tray order");
-            Check(Children<CheckBox>(w).Single(c=>Convert.ToString(c.Content)=="比赛也跟踪").IsChecked!=true,
-                  "tracking opt-in for race");
-            Check(Children<Button>(w).Any(b=>Convert.ToString(b.Content)=="按顺序抓取入槽"),"turntable quick action");
-            Check(Children<Button>(w).Any(b=>Convert.ToString(b.Content)=="起点 → 转盘区"),"turntable travel button");
-            Check(Children<Button>(w).Any(b=>Convert.ToString(b.Content)=="测完整物料半径"),"measure visible material");
+            Check(!Children<CheckBox>(w).Any(c=>Convert.ToString(c.Content)=="比赛也跟踪"),"no tracking switch");
+            var actions=Children<Button>(w).Select(b=>Convert.ToString(b.Content)).ToArray();
+            foreach(string label in new[]{"任抓一件 · 按色入槽","连抓三件 · 按色入槽","只测停稳与颜色","用当前物料标定窗口","起点 → 转盘区"})
+                Check(actions.Contains(label),"fixed turntable action "+label);
+            foreach(string label in new[]{"只跟踪不下爪","抓第一件 → 槽 1","按顺序抓取入槽","识别第一色","静盘标定中心与响应"})
+                Check(!actions.Contains(label),"old tracking action "+label);
             profile["road_mode"].Value=1;
             fake.Input.Enqueue("PARAM state=info hash="+profile.Hash+" teach=1\r\n");
             Pump(()=>Children<TextBlock>(w).Any(t=>t.Text.Contains("主控已应答")));
@@ -248,12 +249,12 @@ namespace Gongxun.Host
             int teachFrom=fake.Writes.Count;
             Children<Button>(w).Single(b=>Convert.ToString(b.Content)=="记录当前观察位")
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            foreach(int id in new[]{5,6,7}) {
+            foreach(int id in new[]{5,7}) {
                 Pump(()=>fake.Writes.Skip(teachFrom).Contains("arm "+id+" read\r\n"));
                 int rel=id==5?2430:id==6?-100:1600;
                 fake.Input.Enqueue("ARM id="+id+" state=read rpm=0 rel="+rel+"\r\n");
             }
-            Pump(()=>Children<TextBlock>(w).Any(t=>t.Text.Contains("已记录观察位 2430 / -100 / 1600")));
+            Pump(()=>Children<TextBlock>(w).Any(t=>t.Text.Contains("已记录观察位 2430 / 0 / 1600")));
             var quick=Children<TextBox>(w).Where(t=>t.GetBindingExpression(TextBox.TextProperty)!=null).ToArray();
             Check(quick.Any(t=>t.Text=="2430") && quick.Any(t=>t.Text=="1600") &&
                   !fake.Writes.Skip(teachFrom).Any(s=>s.Contains(" target ")),"teach view reads axes without movement");
@@ -271,7 +272,8 @@ namespace Gongxun.Host
             p["boot_md"].Value=0;
             var requests=new List<string>();
             var options=new Dictionary<string,double>{{"motor_per_arm",1},{"arm_zero_deg",0},
-                {"view_reach",1364},{"align_rpm",20},{"pick_tol",10},{"line_per_arm_deg",1},{"line_per_turn_deg",-1},
+                {"raw_fixed_x",320},{"raw_fixed_y",275},{"raw_fixed_min",45},{"raw_fixed_max",85},{"raw_fixed_ms",100},
+                {"view_reach",1364},{"align_rpm",20},{"pick_tol",60},{"line_per_arm_deg",1},{"line_per_turn_deg",-1},
                 {"dx_per_forward",1},{"dy_per_forward",0},{"dx_per_left",0},{"dy_per_left",1},
                 {"target_x",320},{"target_y",240},{"pixel_tol",2},{"yaw_tol_deg",1},{"arm_tol_deg",0.5}};
             foreach(string dir in new[]{"f","b","l","r"})
@@ -284,15 +286,17 @@ namespace Gongxun.Host
                 requests.Add(cmd);
                 string[] a=cmd.Split(' ');
                 string reply=prefix;
-                if(cmd=="arm 5 read")reply+=" rel=1600 abs_md=180000";
+                if(cmd=="arm 5 read")reply+=" rpm=0 rel=1600 abs_md=180000";
                 if(cmd.Contains(" target "))reply+=" rel="+a[3];
                 if(cmd.StartsWith("locmove "))reply+=" delta="+a[2]+" loc=kf line=1";
                 if(cmd.StartsWith("turn "))reply+=" delta="+(a[1]=="cw"?-1:1)*1000*int.Parse(a[2]);
                 if(cmd.StartsWith("cfg bench"))reply+=" hash="+p.Hash+" teach=1";
                 return Task.FromResult(new Frame(reply));
             },path=>{
-                if(path.StartsWith("/pick?")) {
-                    ++colors;return Task.FromResult("READY "+path.Split('=')[1][0]);
+                if(path.StartsWith("/fixed?")) {
+                    int color=new[]{6,1,5,5,6,1}[colors++];
+                    Check(path.Contains("&tol=60&"),"race uses same wide fixed window");
+                    return Task.FromResult("STOPPED "+color+" 283 281 76 99");
                 }
                 Check(path.StartsWith("/align?angle=180&"),"physical arm angle");
                 if(shifts.Count>0)return Task.FromResult(shifts.Dequeue());
@@ -311,6 +315,8 @@ namespace Gongxun.Host
             }
             run.Execute(lines.ToArray()).GetAwaiter().GetResult();
             Check(views==6 && colors==6 && requests.Count(s=>s=="cfg hold 2 1980")==24,"two rounds");
+            Check(requests.Where(s=>s.StartsWith("cfg hold 3 ")).Take(3).SequenceEqual(
+                  new[]{2,0,1}.Select(i=>"cfg hold 3 "+p["tray_us["+i+"]"].Value)),"first round uses actual arrival colours");
             Check(requests.Contains("turn cw 3 20") && requests.Contains("locmove f 12 20 kf 0"),"vision sequence");
             Check(requests.Count(s=>s.StartsWith("locmove "))>8 &&
                   requests.Where(s=>s.StartsWith("locmove ")).All(s=>s.EndsWith(" kf 0")) &&
@@ -333,12 +339,11 @@ namespace Gongxun.Host
         }
         private static void CheckTurntable(RaceProfile p)
         {
-            var v=new Dictionary<string,double>{{"raw_lift",-50},{"raw_rpm",20},{"raw_rmin",28},{"raw_rmax",45},
-                {"raw_step",300},{"raw_x",320},{"raw_y",240},{"raw_fx",-2},{"raw_fy",0},
-                {"raw_rx",0},{"raw_ry",0.1},{"pick_tol",5}};
-            p["pose[0].rotate"].Value=2400;p["pose[0].lift"].Value=-600;p["pose[0].reach"].Value=1400;
+            var v=new Dictionary<string,double>{{"raw_fixed_x",320},{"raw_fixed_y",275},{"raw_fixed_min",45},
+                {"raw_fixed_max",85},{"raw_fixed_ms",100},{"pick_tol",60}};
+            p["pose[0].rotate"].Value=4993;p["pose[0].lift"].Value=-3443;p["pose[0].reach"].Value=4064;
             p["tray_us[0]"].Value=1800;p["tray_us[1]"].Value=1180;p["tray_us[2]"].Value=480;
-            int[] pos={2400,-50,1400};
+            int[] pos={4993,0,4064};
             var commands=new List<string>();
             var replies=new Queue<string>();
             var cancel=new CancellationTokenSource();
@@ -353,9 +358,10 @@ namespace Gongxun.Host
                 if(a[0]=="locmove")prefix+=" loc=kf line=1 delta="+a[2];
                 return Task.FromResult(new Frame(prefix));
             },path=>{
-                Check(path.StartsWith("/track?color=") && path.Contains("&guide=1") && pos[1]==-50,"use hand tracking at taught height");
+                Check(path.StartsWith("/fixed?") && path.Contains("&tol=60&") && !path.Contains("color=") && pos.SequenceEqual(new[]{4993,0,4064}),
+                      "wait at fixed pose with no colour priority");
                 string result=replies.Dequeue();
-                commands.Add("camera "+path.Split('=')[1][0]+" "+result);
+                commands.Add("camera "+result);
                 if(result=="CANCEL")cancel.Cancel();
                 return Task.FromResult(result);
             },s=>{},(x,y,a)=>{},cancel.Token,(ms,t)=>Task.FromResult(0));
@@ -395,63 +401,49 @@ namespace Gongxun.Host
                 try { RoadRun.CheckRawRoute(bad,1,1200,2100); throw new Exception("invalid raw trip"); }
                 catch(InvalidDataException) {Check(commands.Count==0,"validate before sending motors");}
             }
-            pos[0]=2400;pos[1]=-50;pos[2]=1400;
-            Console.WriteLine("PASS turntable travel: fold, three KF segments, terminal parking and invalid route guard");
-            replies.Enqueue("GUIDE 5 320 240 42 95");
-            try {run.CalibrateRaw(5).GetAwaiter().GetResult();throw new Exception("calibrated a fragment");}
-            catch(IOException) {Check(!commands.Any(s=>s.Contains(" target ") || s.StartsWith("locmove ")),"no calibration on partial");}
-            foreach(var xy in new[]{"320 240","320 270","320 240","300 240","320 240"})
-                replies.Enqueue("STILL 5 "+xy+" 35 98");
-            Check(run.CalibrateRaw(5).GetAwaiter().GetResult().SequenceEqual(new double[]{320,240,-2,0,0,0.1}),
-                "static center and signed response");
+            Console.WriteLine("PASS turntable travel: fold, KF segments, debug approach and invalid route guard");
+            pos[0]=4993;pos[1]=0;pos[2]=4064;
+            replies.Enqueue("MISS");replies.Enqueue("MOVING");replies.Enqueue("STOPPED 5 282 281 76 100");
+            Check(run.WaitForMaterial(null).GetAwaiter().GetResult().Color==5 &&
+                  commands.All(s=>s.StartsWith("camera ")),"watch through motion until stable with no actuator output");
             commands.Clear();
-            replies.Enqueue("MISS");replies.Enqueue("AMBIGUOUS");
-            replies.Enqueue("MOVING 5 360 240 35 98");
-            replies.Enqueue("STILL 5 320 220 35 98");
-            replies.Enqueue("MOVING 5 320 240 35 98");
-            foreach(int color in new[]{5,4,1})replies.Enqueue("STILL "+color+" 320 240 35 98");
-            run.PickSequence(new[]{5,4,1}).GetAwaiter().GetResult();
+            int[] slots={5,4,1};
+            replies.Enqueue("MISS");replies.Enqueue("MOVING");replies.Enqueue("AMBIGUOUS");
+            foreach(int color in new[]{2,1,1,5,4})replies.Enqueue("STOPPED "+color+" 319 279 65 98");
+            run.PickByColor(slots).GetAwaiter().GetResult();
+            Check(!commands.TakeWhile(s=>!s.StartsWith("camera ")).Any(s=>s.StartsWith("arm 5 target ") ||
+                s.StartsWith("arm 7 target ")),"already observing does not cycle the arm");
             Check(commands.Where(s=>s.StartsWith("cfg hold 3 ")).SequenceEqual(new[]{
-                "cfg hold 3 1800","cfg hold 3 1180","cfg hold 3 480"}),"tray slot sequence");
-            Check(commands.Where(s=>s.StartsWith("locmove ")).SequenceEqual(new[]{
-                "locmove f 13 20 kf 0","locmove b 13 20 kf 0"}),"tracking and travel compensation");
-            Check(commands.Any(s=>s.StartsWith("arm 7 target 1600 ")),"extend toward object");
-            int[] colors={5,4,1};int count=0;
-            for(int i=0;i<commands.Count;i++)if(commands[i].StartsWith("arm 6 target -600 ")) {
-                Check(commands[i-1]=="camera "+colors[count]+" STILL "+colors[count]+" 320 240 35 98",
-                    "only descend on centered and still frame");
+                "cfg hold 3 480","cfg hold 3 1800","cfg hold 3 1180"}),"red black green -> slots 3 1 2");
+            Check(!commands.Any(s=>s.StartsWith("locmove ") || s.StartsWith("turn ")),"no chassis motion");
+            int[] arrivals={1,5,4};int count=0;
+            for(int i=0;i<commands.Count;i++)if(commands[i].StartsWith("arm 6 target -3443 ")) {
+                Check(commands[i-1]=="camera STOPPED "+arrivals[count]+" 319 279 65 98" &&
+                      commands[i+1]=="cfg hold 2 1980" && commands[i+2].StartsWith("arm 6 target 0 ") &&
+                      commands[i+3].StartsWith("cfg hold 3 "),"descend immediately, close, raise, then rotate tray");
                 count++;
             }
-            Check(count==3 && replies.Count==0,"complete three picks");
+            Check(count==3 && replies.Count==0 && slots.SequenceEqual(new[]{5,4,1}),"three unique placements");
             commands.Clear();
-            replies.Enqueue("GUIDE 5 480 240 57 98");
-            replies.Enqueue("GUIDE 5 320 200 42 98");
-            replies.Enqueue("GUIDE 5 320 240 42 98");
-            replies.Enqueue("STILL 5 320 240 35 98");
-            run.PickSequence(new[]{5}).GetAwaiter().GetResult();
-            Check(commands.Where(s=>s.StartsWith("locmove ")).SequenceEqual(new[]{
-                "locmove f 20 20 kf 0","locmove b 20 20 kf 0"}) &&
-                commands.Any(s=>s.StartsWith("arm 7 target 1500 ")),"guide steps and return");
-            int down=commands.FindIndex(s=>s.StartsWith("arm 6 target -600 "));
-            Check(replies.Count==0 && down>0 && commands[down-1]=="camera 5 STILL 5 320 240 35 98",
-                  "partial even at centre never authorizes descent");
-            Console.WriteLine("PASS turntable guidance: partial colour, KF travel, reach, complete target before descent");
+            replies.Enqueue("STOPPED 4 320 275 65 98");
+            run.PickByColor(slots,true).GetAwaiter().GetResult();
+            Check(commands.Single(s=>s.StartsWith("cfg hold 3 "))=="cfg hold 3 1180","single green can go to slot 2");
             commands.Clear();
-            run.TrackRace=true;
-            replies.Enqueue("STILL 4 320 240 35 98");
+            replies.Enqueue("STOPPED 4 320 275 65 98");
             run.Execute(new[]{"START 1200 2100 0","PICK 2 4"}).GetAwaiter().GetResult();
-            Check(commands.Contains("cfg hold 3 1180") && replies.Count==0,"race uses code order");
+            Check(commands.Contains("cfg hold 3 1180") && replies.Count==0,"race respects actual slot ID");
             commands.Clear();
-            try {run.PickSequence(new[]{5,5,1}).GetAwaiter().GetResult();throw new Exception("duplicate");}
+            try {run.PickByColor(new[]{5,5,1}).GetAwaiter().GetResult();throw new Exception("duplicate");}
             catch(InvalidDataException) {Check(commands.Count==0,"reject duplicates before motion");}
-            v["raw_ry"]=0;
-            try {run.PickSequence(new[]{5}).GetAwaiter().GetResult();throw new Exception("bad fit");}
-            catch(InvalidDataException) {Check(commands.Count==0,"reject singular matrix before motion");}
-            v["raw_ry"]=0.1;
+            foreach(string bad in new[]{"GUIDE 5 320 275 65 98","STOPPED 5 450 275 65 98","STOPPED 0 320 275 65 98"}) {
+                replies.Enqueue(bad);
+                try {run.PickByColor(slots).GetAwaiter().GetResult();throw new Exception("invalid stopped frame");}
+                catch(InvalidDataException) {Check(!commands.Any(s=>s.StartsWith("arm 6 target -3443 ")),"invalid frame cannot descend");}
+            }
             replies.Enqueue("CANCEL");
-            try {run.PickSequence(new[]{5}).GetAwaiter().GetResult();throw new Exception("cancellation ignored");}
-            catch(OperationCanceledException) {Check(!commands.Any(s=>s.StartsWith("arm 6 target -600 ")),"cancel before descent");}
-            Console.WriteLine("PASS turntable: static calibration, tracking, stable black/green/red, slots, return, race and cancel");
+            try {run.PickByColor(slots).GetAwaiter().GetResult();throw new Exception("cancellation ignored");}
+            catch(OperationCanceledException) {Check(!commands.Any(s=>s.StartsWith("arm 6 target -3443 ")),"cancel before descent");}
+            Console.WriteLine("PASS turntable: fixed observation, arrival order, servo after lift, duplicate and cancellation");
         }
     }
 }

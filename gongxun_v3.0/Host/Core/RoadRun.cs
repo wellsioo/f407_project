@@ -105,7 +105,7 @@ namespace Gongxun.Host
             await Axis(6,P("safe_lift"));
         }
         // Pose 0 raw, 1..3 tray, 4..6 process, 7..9 result, 10..12 upper layer.
-        public async Task Transfer(int slot,int station,bool fromTray,int color)
+        public async Task Transfer(int slot,int station,bool fromTray)
         {
             if(slot<1 || slot>3 || station<0 || station>12 || (station>0 && station<4))
                 throw new InvalidDataException("槽号或工位无效");
@@ -114,10 +114,6 @@ namespace Gongxun.Host
             await Servo(0,P("open_us"));
             int source=fromTray?slot:station, dest=fromTray?station:slot;
             await Above(source);
-            if(source==0 && color>0) {
-                string ready=await pi("/pick?color="+color+"&confidence="+P("confidence")+"&tol="+v["pick_tol"].ToString(Inv));
-                if(ready!="READY "+color) throw new InvalidDataException("未收到目标色稳定观测");
-            }
             await Grip(source,true);
             await Above(dest);
             await Grip(dest,false);
@@ -216,7 +212,8 @@ namespace Gongxun.Host
             double ex=x, ey=y, heading=yaw;
             position(ex,ey,heading);
             bool extended=true;
-            foreach(string line in lines.Skip(1)) {
+            for(int i=1;i<lines.Length;i++) {
+                string line=lines[i];
                 token.ThrowIfCancellationRequested();
                 note(line);
                 var f=new Frame(line);
@@ -262,19 +259,27 @@ namespace Gongxun.Host
                         ex=x; ey=y; heading=yaw; position(ex,ey,heading);
                         continue;
                     }
-                    int slot=int.Parse(f.Word(1)), n=int.Parse(f.Word(2));
-                    if(f.Type=="PICK" && n>=1 && n<=6) {
-                        if(TrackRace) {
-                            double residual=await PickTracked(n,slot);
-                            ex+=residual;
-                            position(ex,ey,heading);
-                        } else await Transfer(slot,0,false,n);
+                    if(f.Type=="PICK") {
+                        // Consecutive PICK records describe the tray, not the arrival order.
+                        var slots=new int[3];
+                        while(true) {
+                            int dest,color;
+                            if(f.Words.Length!=3 || !int.TryParse(f.Word(1),out dest) || dest<1 || dest>3 ||
+                               !int.TryParse(f.Word(2),out color) || color<1 || color>6 || slots[dest-1]!=0)
+                                throw new InvalidDataException("取料槽号或颜色无效");
+                            slots[dest-1]=color;
+                            if(i+1==lines.Length || new Frame(lines[i+1]).Type!="PICK")break;
+                            f=new Frame(lines[++i]);note(lines[i]);
+                        }
+                        await PickByColor(slots);
+                        continue;
                     }
-                    else if(n>=1 && n<=3 && f.Type=="PLACE") {
+                    int slot=int.Parse(f.Word(1)), n=int.Parse(f.Word(2));
+                    if(n>=1 && n<=3 && f.Type=="PLACE") {
                         int layer=int.Parse(f.Word(3));
                         if(layer<0 || layer>2) throw new InvalidDataException("放置层无效");
-                        await Transfer(slot,3+3*layer+n,true,0);
-                    } else if(n>=1 && n<=3 && f.Type=="TAKE") await Transfer(slot,3+n,false,0);
+                        await Transfer(slot,3+3*layer+n,true);
+                    } else if(n>=1 && n<=3 && f.Type=="TAKE") await Transfer(slot,3+n,false);
                     else throw new InvalidDataException(line);
                 }
             }

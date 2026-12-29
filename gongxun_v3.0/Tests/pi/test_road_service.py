@@ -113,6 +113,49 @@ class RoadHTTP(unittest.TestCase):
         cv2.rectangle(hardware, (24,160), (46,190), (215,215,215), -1)
         self.assertEqual(track(5,hardware), "MISS")
 
+    def test_fixed_window_accepts_any_stopped_colour_only(self):
+        import cv2
+        from time import monotonic
+        from vision import Vision
+        self.road.cameras.vision = Vision(self.road.config)
+        args = dict(x=320,y=275,tol=10,rmin=45,rmax=85,confidence=80,still_ms=100)
+        palette = {1:(0,0,210),2:(0,230,230),3:(240,0,0),4:(0,180,0),5:(15,15,15),6:(215,205,0)}
+
+        def sample(i, color=5, x=319, age=0, gap=.055, r=65, number=None, thickness=-1):
+            im = np.full((480,640,3),210,np.uint8)
+            if color:
+                cv2.circle(im, (x,279), r, palette[color], thickness)
+            # A different colour elsewhere on the table must not take priority.
+            cv2.circle(im, (90,90),60,palette[1],-1)
+            return SimpleNamespace(image=im,number=i if number is None else number,
+                                   captured=monotonic()+1+gap*i,age=lambda:age)
+
+        def fixed(*frames, **changes):
+            with patch.object(self.road, "frame", side_effect=frames):
+                return self.get("fixed",**dict(args,**changes))
+        for c in palette:
+            self.assertEqual(fixed(*[sample(i,c) for i in range(3)]), f"STOPPED {c} 319 279 65 100")
+        self.assertEqual(fixed(sample(0),sample(1,x=325)), "MOVING")
+        for color,x in ((4,288),(1,288),(5,282),(4,260),(1,380)):
+            self.assertEqual(fixed(sample(0,color,x)), "MISS")
+            self.assertTrue(fixed(*[sample(i,color,x,r=76) for i in range(3)],tol=60).startswith(f"STOPPED {color} "))
+        self.assertEqual(fixed(sample(0,x=259),tol=60), "MISS")
+        self.assertEqual(fixed(sample(0,x=282),sample(1,x=288),tol=60), "MOVING")
+        self.assertEqual(fixed(sample(0),sample(1,color=4)), "MOVING")
+        self.assertEqual(fixed(sample(0),sample(1,gap=.25)), "MOVING")
+        self.assertEqual(fixed(sample(0),sample(1,color=0)), "MISS")
+        for bad in (sample(0,x=350),sample(0,r=32),sample(0,thickness=8),sample(0,x=5)):
+            self.assertEqual(fixed(bad), "MISS")
+        pair=sample(0,x=245)
+        cv2.circle(pair.image,(395,279),65,palette[4],-1)
+        self.assertEqual(fixed(pair,tol=100), "AMBIGUOUS")
+        for frames in ([sample(0,age=200)], [sample(0),sample(1,number=0)]):
+            with self.assertRaises(HTTPError):
+                fixed(*frames)
+        for changes in (dict(x=-1),dict(rmax=35),dict(still_ms=-1)):
+            with self.assertRaises(HTTPError):
+                fixed(**changes)
+
     def test_home_to_turntable_no_camera_or_pick(self):
         self.assertEqual(self.get("to-raw",**self.args).splitlines(),[
             "START 2250 2250 0","MOVE 2125 2250 0","MOVE 2125 2100 0","MOVE 1200 2100 0"])
