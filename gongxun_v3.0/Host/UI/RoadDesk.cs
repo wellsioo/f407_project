@@ -82,12 +82,14 @@ namespace Gongxun.Host
             logs.FontSize=13;
             Directory.CreateDirectory(local);
             journal=new RoadSessionLog(local);
-            string pack=Path.Combine(root,"Calibration","process2-20261227","实车标定-20261227-1545.gx2");
+            string pack=Path.Combine(root,"Calibration","road-20261229","Emm-lift160-2055036229.gx2");
             string file=File.Exists(localProfile)?localProfile:pack;
             try { p.Load(file); Note("载入 "+file); }
-            catch(Exception e) { p.Load(pack); Note("本地档案无效，已载入实车原档 · "+e.Message); }
+            catch(Exception e) { file=pack; p.Load(pack); Note("本地档案无效，已载入实车原档 · "+e.Message); }
             p["road_mode"].Value=1;
             tuning=new LiveTuning(p,Manual,Note,()=>Select(0));
+            // Load the packaged vision calibration on first launch. Local edits in desk.ini take priority.
+            foreach(var pair in VisionSettings(file))saved[pair.Key]=pair.Value;
             ReadSettings();
             if(!testing)RefreshPorts();
             pages=new FrameworkElement[]{Connections(),tuning.View,Calibration(),Dashboard(),LogPage()};

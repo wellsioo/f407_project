@@ -115,6 +115,26 @@ namespace Gongxun.Host
             Directory.CreateDirectory(testProfileFolder);
             string calibration=Directory.GetFiles(Path.Combine(root,"Calibration","process2-20261227"),"*.gx2").Single();
             var profile=new RaceProfile();
+            string pack=Path.Combine(root,"Calibration","road-20261229","Emm-lift160-2055036229.gx2");
+            profile.Load(pack);
+            Check(profile.Hash==2055036229U && profile.Fields.Count==170 &&
+                  profile["axis[1].max"].Value==160 && profile["pose[0].lift"].Value==-4550 &&
+                  profile["servo[1].low"].Value==200,"packaged road calibration");
+            var vision=RoadDesk.VisionSettings(pack);
+            Check(vision.Count==22 && vision["target_x"]=="346.2" && vision["pick_tol"]=="60" &&
+                  vision["raw_fixed_ms"]=="60","packaged vision calibration");
+            string fresh=Path.Combine(testProfileFolder,"fresh-"+Guid.NewGuid().ToString("N"));
+            string bundle=Path.Combine(fresh,"Calibration","road-20261229");
+            Directory.CreateDirectory(bundle);
+            File.Copy(pack,Path.Combine(bundle,Path.GetFileName(pack)));
+            var first=new RoadDesk(fresh,()=>{throw new Exception("unexpected connection on startup");});
+            first.Window.Close();
+            using(var file=File.OpenRead(first.LogArchive))
+            using(var zip=new ZipArchive(file,ZipArchiveMode.Read)) {
+                string snapshot=EntryText(zip,zip.Entries.Single(e=>e.Name.EndsWith(".gx2")).Name);
+                Check(snapshot.Contains("# hash="+profile.Hash) &&
+                      vision.All(kv=>snapshot.Contains("# road."+kv.Key+"="+kv.Value)),"first startup loads complete pack");
+            }
             profile.Load(calibration);
             Check(profile["servo[1].low"].Value==500,"legacy tray floor preserved on import");
             Check(!profile.Edit(profile["servo[1].low"],"199") &&

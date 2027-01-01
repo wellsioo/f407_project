@@ -1,0 +1,215 @@
+﻿# gongxun_v2
+# hash=2938562764
+
+# 场地与车道
+zone=1
+body_mm=280
+margin_mm=15
+yaw_limit=3
+dock[0].x=2125
+dock[0].y=1200
+dock[1].x=1200
+dock[1].y=2100
+dock[2].x=1200
+dock[2].y=350
+dock[3].x=350
+dock[3].y=1200
+qr_search_mm=100
+
+# 底盘与保向
+travel_rpm=100
+diameter_um=76000
+track_um=213134
+base_um=216000
+ratio_milli=1000
+strafe_pct=110
+kp100=140
+kd100=16
+arrival_mm=12
+ramp=240
+brake=160
+motor_sign[0]=1
+motor_sign[1]=-1
+motor_sign[2]=1
+motor_sign[3]=-1
+ki100=0
+turn_kp100=160
+turn_ki100=0
+turn_kd100=18
+drive_x[0]=0
+x_ramp[0]=1500
+drive_x[1]=0
+x_ramp[1]=1500
+drive_x[2]=0
+x_ramp[2]=1500
+drive_x[3]=0
+x_ramp[3]=1500
+
+# 三轴软限位
+axis[0].min=-464
+axis[0].max=7400
+axis[0].rpm=80
+axis[0].ppr=3200
+axis[1].min=-12000
+axis[1].max=1000
+axis[1].rpm=120
+axis[1].ppr=3200
+axis[2].min=-100
+axis[2].max=5400
+axis[2].rpm=110
+axis[2].ppr=3200
+lift_sign=1
+reach_sign=1
+safe_lift=0
+folded_rotate=0
+folded_reach=0
+start_tolerance=8
+guard_ms=300
+park_each=0
+tray_depth=0
+drive_x[4]=0
+x_ramp[4]=600
+finish_rpm[0]=0
+drive_x[5]=0
+x_ramp[5]=1000
+finish_rpm[1]=0
+drive_x[6]=0
+x_ramp[6]=1000
+finish_rpm[2]=0
+road_mode=1
+boot_md=147041
+boot_rpm=5
+encoder_sign=1
+torque_mnm=0
+kt[0]=0
+kt[1]=0
+kt[2]=0
+kt[3]=0
+kt[4]=0
+kt[5]=0
+kt[6]=0
+datum_md[0]=147041
+datum_md[1]=196078
+datum_md[2]=69066
+boot_signs=0
+
+# 转盘与车槽
+# measured=转盘与车槽
+pose[0].rotate=2400
+pose[0].lift=-600
+pose[0].reach=1400
+pose[1].rotate=50
+pose[1].lift=-1800
+pose[1].reach=3600
+pose[2].rotate=50
+pose[2].lift=-1800
+pose[2].reach=3600
+pose[3].rotate=50
+pose[3].lift=-1800
+pose[3].reach=3600
+
+# 粗加工工位
+pose[4].rotate=3786
+pose[4].lift=-11000
+pose[4].reach=4459
+pose[5].rotate=4903
+pose[5].lift=-11000
+pose[5].reach=1364
+pose[6].rotate=6090
+pose[6].lift=-11000
+pose[6].reach=3108
+
+# 暂存下层
+pose[7].rotate=3520
+pose[7].lift=-1800
+pose[7].reach=1650
+pose[8].rotate=4000
+pose[8].lift=-1800
+pose[8].reach=1650
+pose[9].rotate=4480
+pose[9].lift=-1800
+pose[9].reach=1650
+
+# 同色码垛
+pose[10].rotate=3520
+pose[10].lift=-1050
+pose[10].reach=1750
+pose[11].rotate=4000
+pose[11].lift=-1050
+pose[11].reach=1350
+pose[12].rotate=4480
+pose[12].lift=-1050
+pose[12].reach=1750
+
+# 夹爪舵机
+servo[0].port=2
+servo[0].low=900
+servo[0].high=3000
+servo[0].wait_ms=220
+open_us=2250
+closed_us=1980
+
+# 料盘舵机
+servo[1].port=3
+servo[1].low=200
+servo[1].high=2600
+servo[1].wait_ms=250
+tray_us[0]=1800
+tray_us[1]=1180
+tray_us[2]=480
+
+# 雷达舵机
+servo[2].port=1
+servo[2].low=900
+servo[2].high=2100
+servo[2].wait_ms=350
+scan_out_us=1850
+scan_in_us=1100
+
+# 视觉纠偏
+stable_frames=3
+age_ms=180
+confidence=80
+pixel_tol=1
+adjust_limit=300
+adjust_tries=4
+rotate_x100=619
+rotate_y100=100
+reach_x100=-607
+reach_y100=-4685
+
+# 车载显示
+screen_port=4
+screen_baud=9600
+
+# 通信与超时
+imu_baud=115200
+pi_baud=115200
+scan_ms=9000
+seek_ms=18000
+vision_ms=3000
+round_ms=180000
+
+# 容错与联调
+tolerant_mode=0
+fault_screen=1
+endgame_ms=15000
+chassis_only=0
+key_input=0
+# road.arm_zero_deg=0
+# road.motor_per_arm=3
+# road.view_reach=1364
+# road.align_rpm=20
+# road.target_x=346.2
+# road.target_y=276.765
+# road.target_line_deg=1.0625
+# road.line_per_arm_deg=-0.986499
+# road.line_per_turn_deg=0.9088
+# road.dx_per_forward=-1.4495
+# road.dy_per_forward=-0.0125
+# road.dx_per_left=-0.028
+# road.dy_per_left=1.371
+# road.yaw_tol_deg=1
+# road.pixel_tol=2
+# road.arm_tol_deg=0.5
+# road.pick_tol=10

@@ -97,6 +97,18 @@ namespace Gongxun.Host
                 Snapshot(export?"导出":"保存本机");SaveSettings();Note("已保存 "+file);
             } catch(Exception e){Note(e.Message);}
         }
+        internal static Dictionary<string,string> VisionSettings(string file)
+        {
+            var settings=File.ReadLines(file).Where(s=>s.StartsWith("# road.")).ToArray();
+            bool legacy=!settings.Any(s=>s.StartsWith("# road.raw_fixed_"));
+            var values=new Dictionary<string,string>();
+            foreach(string line in settings) {
+                if(legacy && line=="# road.pick_tol=10")continue; // obsolete tracking default
+                string[] kv=line.Substring(7).Split('=');
+                if(kv.Length==2 && kv[0]!="port" && kv[0]!="host")values[kv[0]]=kv[1];
+            }
+            return values;
+        }
         private void Import()
         {
             var dlg=new Microsoft.Win32.OpenFileDialog {Filter="工创档案|*.gx2"};
@@ -107,13 +119,8 @@ namespace Gongxun.Host
                 zone.SelectedIndex=p["zone"].Value-1;
                 ShowDatumAngles();
                 for(int i=0;i<rawFields.GetLength(0);i++)extra[rawFields[i,0]].Text=rawFields[i,2];
-                var settings=File.ReadLines(dlg.FileName).Where(s=>s.StartsWith("# road.")).ToArray();
-                bool legacy=!settings.Any(s=>s.StartsWith("# road.raw_fixed_"));
-                foreach(string line in settings) {
-                    if(legacy && line=="# road.pick_tol=10")continue; // obsolete tracking default
-                    string[] kv=line.Substring(7).Split('=');
-                    if(kv.Length==2 && extra.ContainsKey(kv[0]))extra[kv[0]].Text=kv[1];
-                }
+                foreach(var pair in VisionSettings(dlg.FileName))
+                    if(extra.ContainsKey(pair.Key))extra[pair.Key].Text=pair.Value;
                 Snapshot("导入");tuning.RefreshLimits();InvalidatePlan();Note("已导入 "+dlg.FileName);
             } catch(Exception e){Note(e.Message);}
         }
