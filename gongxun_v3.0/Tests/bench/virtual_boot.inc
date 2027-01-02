@@ -429,6 +429,32 @@ static void check_permanent_datum(void)
     for(unsigned t=0;t<500 && !strstr((char *)bytes,"state=read");++t) vehicle_tick();
     assert(strstr((char *)bytes,"rel=NA "));
     puts("PASS manual confirm: +81 pulses accepted, -3500 retained, no homing or Flash write");
+    /* The mechanical zero stays at counts[1], even after parking at +528. */
+    c.axis[ARM_LIFT].max=1000;
+    c.safe_lift=528;
+    c.boot_rpm=5;
+    c.boot_signs=0;
+    assert(!Profile_Save(&c,0,BOOT_TEACH_MARKS));
+    for(unsigned i=0;i<3;++i) encoder[5+i]=arm_target[5+i]=counts[i];
+    encoder[6]=arm_target[6]=counts[1]+4096;
+    boot_as(true);
+    for(unsigned t=0;t<3000 && FixedStart_Busy();++t) vehicle_tick();
+    assert(strstr((char *)bytes,"reason=datum_range") && motor_moves==before);
+    for(unsigned pass=0;pass<3;++pass) {
+        if (!pass) encoder[6]=arm_target[6]=counts[1];
+        if (pass==2) {
+            c.boot_signs=2;
+            assert(!Profile_Save(&c,0,BOOT_TEACH_MARKS));
+            encoder[6]=arm_target[6]=counts[1]-10813;
+        }
+        boot_as(true);
+        for(unsigned t=0;t<10000 && FixedStart_Busy();++t) vehicle_tick();
+        assert(strstr((char *)bytes,"state=ready") && strstr((char *)bytes,"refs=7"));
+        command("arm 6 read\n","");
+        for(unsigned t=0;t<500 && !strstr((char *)bytes,"state=read");++t) vehicle_tick();
+        assert(strstr((char *)bytes,"rel=528 "));
+    }
+    puts("PASS lift home: zero to +528, restart at +528, reversed phase and excluded gap");
     MockFlash_Reset();
     boot_as(true);
     for(unsigned i=5;i<=7;++i) encoder[i]=arm_target[i]=0;

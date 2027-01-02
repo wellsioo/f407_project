@@ -34,10 +34,14 @@ void FixedStart_ReportWheels(void)
         else Console_Print("DATUM wheel=%u initial=NA\r\n",i+1U);
     }
 }
+static int32_t lift_origin(const RaceConfig *cfg)
+{
+    return RaceConfig_HasDatum(cfg) ? 0 : cfg->safe_lift;
+}
 static bool same_basis(const RaceConfig *cfg)
 {
     if (!origin_valid || basis.offset[0]!=cfg->folded_rotate ||
-        basis.offset[1]!=cfg->safe_lift || basis.offset[2]!=cfg->folded_reach) return false;
+        basis.offset[1]!=lift_origin(cfg) || basis.offset[2]!=cfg->folded_reach) return false;
     for (unsigned i=0; i<ARM_AXES; ++i)
         if (basis.ppr[i]!=cfg->axis[i].ppr ||
             basis.datum_md[i]!=cfg->datum_md[i]) return false;
@@ -103,7 +107,7 @@ static const char *sample_axis(const MotorOutcome *out, unsigned axis)
     const ArmSample *s = &out->arm.sample;
     ArmTeaching point;
     int32_t offset = axis == ARM_ROTATE ? c->folded_rotate :
-                     axis == ARM_LIFT ? c->safe_lift : c->folded_reach;
+                     axis == ARM_LIFT ? lift_origin(c) : c->folded_reach;
     ArmError error;
     if (!out->ok || out->reason != MOTOR_ARM || out->arm.action != ARM_READ ||
         out->arm.id != axis_id[WHEEL_COUNT+axis]) return "axis_offline";
@@ -116,16 +120,23 @@ static const char *sample_axis(const MotorOutcome *out, unsigned axis)
     if (task.datum) {
         if (!out->arm.has_absolute) return "no_absolute";
         int32_t d=Arm_PhaseDelta(out->arm.absolute,c->datum_md[axis])*limit->ppr;
+        if (c->boot_signs>=0 && (c->boot_signs&(1U<<axis))) d=-d;
         if (task.mode==START_CONFIRM) {
             /* 首次人工确认按距离永久零位最近的一圈恢复偏移，不把当前位置当成永久零点。 */
             if (c->boot_signs<0 && (d>=180000 || d<=-180000)) return "direction_unknown";
         } else {
-            if (d>80*360000L || d< -80*360000L) return "datum_range";
-            if (task.known_origin && (out->arm.valid&1U) &&
-                (out->arm.relative>80 || out->arm.relative< -80)) return "datum_range";
+            /* A datum capture still requires the actual zero mark. Cold
+               verification also accepts the parked lift, not the gap. */
+            int32_t park=axis==ARM_LIFT && task.mode==START_VERIFY ? c->safe_lift : 0;
+            int64_t diff=(int64_t)d-(int64_t)park*360000;
+            if ((d>80*360000L || d< -80*360000L) &&
+                (diff>80*360000L || diff< -80*360000L)) return "datum_range";
+            if (task.known_origin && (out->arm.valid&1U)) {
+                int32_t rel=out->arm.relative;
+                if ((rel>80 || rel< -80) && (rel>park+80 || rel<park-80)) return "datum_range";
+            }
         }
-        if (task.home || task.mode==START_CONFIRM) {
-            if (c->boot_signs&(1U<<axis)) d=-d;
+        if (task.home || task.mode==START_CONFIRM || (axis==ARM_LIFT && c->safe_lift && task.mode==START_VERIFY)) {
             offset=(d+(d>=0 ? 180000 : -180000))/360000;
         } else if (task.sample>=ARM_AXES && (d>720000 || d< -720000)) task.needs_home=true;
     }
@@ -224,7 +235,7 @@ ready:
         memcpy(origin,task.points,sizeof(origin));
         for (unsigned i=0; i<ARM_AXES; ++i) origin[i].settle=true;
         basis.offset[0]=task.cfg->folded_rotate;
-        basis.offset[1]=task.cfg->safe_lift;
+        basis.offset[1]=lift_origin(task.cfg);
         basis.offset[2]=task.cfg->folded_reach;
         for (unsigned i=0;i<ARM_AXES;++i) {
             basis.ppr[i]=task.cfg->axis[i].ppr;

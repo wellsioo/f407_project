@@ -127,15 +127,17 @@ void ArmFold_Poll(uint32_t now)
     if (fold.home && fold.moving) {
         const ArmReport *arm=&out.arm;
         if (!arm->has_absolute) { end("fault", "offline"); return; }
-        int32_t residual=Arm_PhaseDelta(arm->absolute,cfg->datum_md[axis])*(int32_t)req.expected_ppr;
+        int32_t park=axis==ARM_LIFT ? cfg->safe_lift : 0;
+        int64_t residual=(int64_t)Arm_PhaseDelta(arm->absolute,cfg->datum_md[axis])*req.expected_ppr;
+        if (cfg->boot_signs&(1U<<axis)) residual=-residual;
+        residual-=(int64_t)park*360000;
         if (residual>80*360000L || residual< -80*360000L) {
             end("fault", "home_range");
             return;
         }
-        if (cfg->boot_signs&(1U<<axis)) residual=-residual;
         int32_t pulses=(residual+(residual>=0 ? 180000 : -180000))/360000;
         if (residual>720000 || residual< -720000) {
-            int32_t trim=arm->relative-pulses;
+            int32_t trim=arm->relative-park-pulses;
             if (fold.corrections<2 && pulses>=-12 && pulses<=12 && trim>=-16 && trim<=16) {
                 fold.trim=trim;
                 ++fold.corrections;

@@ -248,8 +248,13 @@ const char *RaceConfig_CheckBench(const RaceConfig *c)
     if (!c->lift_sign || !c->reach_sign) return "axis_sign";
     if (c->datum_md[0]>=0 || c->datum_md[1]>=0 || c->datum_md[2]>=0) {
         if (!c->road_mode || !RaceConfig_HasDatum(c) ||
-            c->folded_rotate || c->safe_lift || c->folded_reach)
+            c->folded_rotate || c->folded_reach)
             return "datum_config";
+        /* A single-turn sample must resolve the entire home window on the
+           same turn as the permanent zero. */
+        if (c->safe_lift && (c->boot_signs<0 || c->safe_lift*c->lift_sign<0 ||
+            c->safe_lift >= c->axis[ARM_LIFT].ppr/2-80 ||
+            c->safe_lift <= 80-c->axis[ARM_LIFT].ppr/2)) return "datum_config";
         if (c->boot_rpm) {
             if (c->boot_signs<0 || c->boot_rpm<(int32_t)ARM_MIN_RPM) return "boot_angle";
             for (i=0;i<ARM_AXES;++i) if (c->boot_rpm>c->axis[i].rpm) return "boot_angle";
