@@ -149,12 +149,16 @@ namespace Gongxun.Host
                 return;
             }
             int margin=output.Rpm==null?0:Math.Min(EndpointMarginPulses,(max-min-1)/2);
+            int top=max-margin;
+            if(output.Port==6 && output.Rpm!=null && profile["safe_lift"].Value>0 &&
+               profile["lift_sign"].Value==1 && profile["safe_lift"].Value>min+margin)
+                top=Math.Min(top,profile["safe_lift"].Value);
             output.Slider.Minimum = min+margin;
-            output.Slider.Maximum = max-margin;
+            output.Slider.Maximum = top;
             output.Range.Text = Number((int)output.Slider.Value) + unit + "  [" +
-                Number(min+margin) + ", " + Number(max-margin) + "]";
+                Number(min+margin) + ", " + Number(top) + "]";
             if(output.Rpm!=null)output.Slider.ToolTip="固件软限位 ["+Number(min)+", "+Number(max)+
-                "] 脉冲，两端各留 "+Number(margin)+" 脉冲";
+                "] 脉冲，两端各留 "+Number(margin)+" 脉冲"+(top<max-margin?"，升顶目标 "+Number(top):"");
         }
 
         public void RefreshLimits()

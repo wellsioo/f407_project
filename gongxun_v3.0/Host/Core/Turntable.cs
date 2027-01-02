@@ -66,17 +66,16 @@ namespace Gongxun.Host
 
         private async Task PrepareRawView(bool afterRelease)
         {
-            CheckAxis(6,0);
+            CheckAxis(6,P("safe_lift"));
             CheckAxis(5,P("pose[0].rotate"));
             CheckAxis(7,P("pose[0].reach"));
             int rotate=P("pose[0].rotate"),reach=P("pose[0].reach");
             bool turn=afterRelease || !await AtObservation(5,rotate);
             bool extend=afterRelease || !await AtObservation(7,reach);
-            int actual=await Raise();
+            await Raise();
+            if(FixedTray)await SelectTray(1);
             if(turn)await Axis(5,rotate);
             if(extend)await Axis(7,reach);
-            if(P("safe_lift")!=0)actual=await MoveAxis(6,0);
-            if(!AtTarget(6,actual,0))throw new IOException("6 轴未回上电零位，实测 "+actual);
             // Within this same batch, release already opened the gripper and
             // waited for it before lifting. Always open for a new invocation.
             if(!afterRelease)await Servo(0,P("open_us"));
@@ -84,13 +83,20 @@ namespace Gongxun.Host
 
         private int Fixed(string key) { return Round(v["raw_fixed_"+key]); }
 
+        internal const int FixedFrameWidth=640,FixedFrameHeight=480;
+
+        internal static bool ValidFixedWindow(double x,double y,double tol)
+        {
+            return x>=0 && x<FixedFrameWidth && y>=0 && y<FixedFrameHeight &&
+                   tol>=1 && tol<=FixedFrameWidth;
+        }
+
         private string FixedQuery(bool measure)
         {
             int x=measure?320:Fixed("x"),y=measure?240:Fixed("y");
             int low=measure?20:Fixed("min"),high=measure?140:Fixed("max");
             int tol=measure?100:Round(v["pick_tol"]),ms=Fixed("ms");
-            if(x<0 || x>=640 || y<0 || y>=480 || low<1 || high<low || high>240 ||
-                tol<1 || tol>640 || ms<0 || ms>1000)
+            if(!ValidFixedWindow(x,y,tol) || low<1 || high<low || high>FixedFrameHeight/2 || ms<0 || ms>1000)
                 throw new InvalidDataException("请核对固定抓取中心、窗口、半径和停稳时间");
             return "/fixed?x="+x+"&y="+y+"&tol="+tol+"&rmin="+low+"&rmax="+high+
                    "&confidence="+P("confidence")+"&still_ms="+ms;
@@ -100,7 +106,7 @@ namespace Gongxun.Host
         {
             FixedQuery(false);
             CheckAxis(5,P("pose[0].rotate")); CheckAxis(7,P("pose[0].reach"));
-            CheckAxis(6,0); CheckAxis(6,P("pose[0].lift"));
+            CheckAxis(6,P("safe_lift")); CheckAxis(6,P("pose[0].lift"));
         }
 
         private string lastObservation;
@@ -120,7 +126,7 @@ namespace Gongxun.Host
             var m=new Material {Color=int.Parse(a[1]),X=int.Parse(a[2]),Y=int.Parse(a[3]),
                                 Radius=int.Parse(a[4]),Score=int.Parse(a[5])};
             if(m.Color<1 || m.Color>6 || m.Score<P("confidence") || m.Score>100 ||
-               m.X<0 || m.X>=640 || m.Y<0 || m.Y>=480 ||
+                m.X<0 || m.X>=FixedFrameWidth || m.Y<0 || m.Y>=FixedFrameHeight ||
                m.Radius<(measure?20:Fixed("min")) || m.Radius>(measure?140:Fixed("max")) ||
                Math.Max(Math.Abs(m.X-(measure?320:Fixed("x"))),Math.Abs(m.Y-(measure?240:Fixed("y"))))
                    >(measure?100:Round(v["pick_tol"])))
@@ -128,8 +134,7 @@ namespace Gongxun.Host
             return m;
         }
 
-        // The stopped frame is the last unobstructed view. Keep it through
-        // descent, then select the tray only once the load is raised.
+        // The stopped frame is the last unobstructed view before descent.
         internal async Task<Material> WaitForMaterial(int[] pending)
         {
             var timer=Stopwatch.StartNew();
@@ -190,6 +195,8 @@ namespace Gongxun.Host
             if(count==0 || pending.Where(c=>c!=0).Distinct().Count()!=count)
                 throw new InvalidDataException("请指定不重复的待抓颜色");
             CheckFixed();
+            trayParked=false;
+            lifted=null;
             if(race)await CheckEmptyTray();
             else await ReadTray();
             if(tray.TrimStart('0').Contains("0"))
@@ -208,13 +215,13 @@ namespace Gongxun.Host
                 var hit=await WaitForMaterial(pending);
                 token.ThrowIfCancellationRequested();
                 var cycle=Stopwatch.StartNew();
-                await Grip(0,true);
+                await GripAt(P("pose[0].lift"),true);
                 int index=Array.IndexOf(pending,hit.Color);
                 long liftMs=cycle.ElapsedMilliseconds;
                 note("已抬起 · "+Colors[hit.Color-1]+"色 → 槽 "+slot);
                 await Above(slot,slot-1);
-                note("判停后下降、夹紧、抬升 "+liftMs+" ms · 转槽与直达槽上方 "+(cycle.ElapsedMilliseconds-liftMs)+" ms");
-                await Grip(slot,false);
+                note("判停后下降、夹紧、抬升 "+liftMs+" ms · 到槽上方 "+(cycle.ElapsedMilliseconds-liftMs)+" ms");
+                await GripAt(P("pose["+slot+"].lift"),false);
                 await ChangeTray("load",slot,hit.Color);
                 pending[index]=0;
                 note(Colors[hit.Color-1]+"色放入槽 "+slot+" 的指令已完成，请核实物料");

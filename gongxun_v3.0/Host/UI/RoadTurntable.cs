@@ -7,13 +7,19 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
 
 namespace Gongxun.Host
 {
     internal sealed partial class RoadDesk
     {
         private readonly ComboBox[] rawOrder={UI.Select(91,RoadRun.Colors),UI.Select(91,RoadRun.Colors),UI.Select(91,RoadRun.Colors)};
-        private readonly Image rawPreview=new Image {Stretch=Stretch.Uniform,MaxWidth=320,MaxHeight=230};
+        private readonly Image rawPreview=new Image {Stretch=Stretch.Uniform};
+        private readonly Canvas rawGuide=new Canvas {ClipToBounds=true,IsHitTestVisible=false,Visibility=Visibility.Collapsed};
+        private readonly Rectangle rawWindow=new Rectangle {Name="RawPickWindow",Stroke=UI.Gold,StrokeThickness=4,
+            Fill=new SolidColorBrush(Color.FromArgb(24,255,194,87))};
+        private readonly Ellipse rawCenter=new Ellipse {Width=12,Height=12,Fill=UI.Gold,Stroke=Brushes.Black,StrokeThickness=2};
         private readonly TextBlock rawStart=UI.Label("");
         private readonly TextBlock rawGap=UI.Text("",13,UI.Gold);
         internal static string ApproachInfo(RaceProfile profile)
@@ -23,7 +29,7 @@ namespace Gongxun.Host
             return "靠台调试 · Y 越大越近 · 车身与图纸台边"+
                    (gap<0?"投影重叠 "+(-gap):"名义间隙 "+gap)+" mm（未计偏航与停车误差） · 末段按输入行驶，请核对下方净空";
         }
-        private readonly TextBlock rawStatus=UI.Text("固定观察 · 6 轴使用上电零位 0，5、7 轴在等待时保持不动",13,UI.Muted);
+        private readonly TextBlock rawStatus=UI.Text("固定观察 · 6 轴保持全局回升高度，5、7 轴在等待时保持不动",13,UI.Muted);
         private async Task ToRaw(RoadRun run)
         {
             NeedCamera();
@@ -37,6 +43,25 @@ namespace Gongxun.Host
         private readonly StackPanel armTuning=new StackPanel();
         private readonly WrapPanel emmRow=new WrapPanel();
         private readonly WrapPanel rawPoseRow=new WrapPanel();
+        private readonly TextBlock carryRange=UI.Label("");
+        private readonly TextBlock trayMode=UI.Label("");
+        private void ShowTrayMode()
+        {
+            var box=extra["tray_pick_lift"];
+            box.IsReadOnly=box.Text=="";
+            trayMode.Text=box.IsReadOnly?"旧档 · 逐槽转动料盘":"固定 2 号槽向外 · 5、7 轴选槽";
+        }
+        private void UpdateCarryRange()
+        {
+            var box=inputs["safe_lift"];
+            double target;
+            bool valid=double.TryParse(box.Text,NumberStyles.Float,CultureInfo.InvariantCulture,out target) &&
+                target==Math.Truncate(target) && target>=p["axis[1].min"].Value && target<=p["axis[1].max"].Value;
+            box.Foreground=valid?UI.Light:UI.Red;
+            carryRange.Foreground=valid?UI.Muted:UI.Red;
+            carryRange.Text="行程 "+p["axis[1].min"].Value+" … "+p["axis[1].max"].Value+
+                "  ·  到位容差 ±"+p["axis_tol[1]"].Value+" 脉冲";
+        }
         private void BindRawPose()
         {
             var labels=new[]{"停车 X","Y mm","观察 5 轴","伸缩 7 轴","抓取 6 轴","取料窗口 ±px",
@@ -46,19 +71,35 @@ namespace Gongxun.Host
                 "axis[1].rpm","axis[2].rpm"}) {
                 var source=key=="pick_tol"?extra[key]:inputs[key];
                 var input=UI.Entry("",66);
+                input.Tag=key;
                 input.SetBinding(TextBox.TextProperty,new Binding("Text") {Source=source,Mode=BindingMode.TwoWay,
                     UpdateSourceTrigger=UpdateSourceTrigger.PropertyChanged});
                 rawPoseRow.Children.Add(UI.Label(labels[index++]));
                 rawPoseRow.Children.Add(input);
             }
+            foreach(string key in new[]{"raw_fixed_x","raw_fixed_y","pick_tol"})
+                extra[key].TextChanged+=delegate {UpdateRawWindow();};
+            AddMotorSetting(rawPoseRow,"6 轴全局回升 / 收车", "safe_lift");
+            rawPoseRow.Children.Add(carryRange);
+            inputs["safe_lift"].TextChanged+=delegate {UpdateCarryRange();};
+            inputs["axis[1].min"].TextChanged+=delegate {UpdateCarryRange();};
+            inputs["axis[1].max"].TextChanged+=delegate {UpdateCarryRange();};
+            inputs["axis_tol[1]"].TextChanged+=delegate {UpdateCarryRange();};
+            UpdateCarryRange();
+            UpdateRawWindow();
         }
         // Independent keys prevent old tracking offsets and radius defaults
         // in desk.ini or a GX2 import from changing the fixed observation.
         private static readonly string[,] rawFields={
             {"raw_fixed_x","抓取中心 X · px","320"},{"raw_fixed_y","抓取中心 Y · px","275"},
             {"raw_fixed_min","最小半径 px","45"},{"raw_fixed_max","最大半径 px","85"},
-            {"raw_fixed_ms","连续停稳 ms","60"}
+            {"raw_fixed_ms","连续停稳 ms","60"},
+            {"tray_pick_lift","6 轴出槽抓取",""}
         };
+        private string RawFieldDefault(int row)
+        {
+            return rawFields[row,2];
+        }
         private void NeedCamera()
         {
             if(!online)throw new IOException("请先连接树莓派");
@@ -67,12 +108,39 @@ namespace Gongxun.Host
         {
             extra[key].Text=value.ToString("G12",CultureInfo.InvariantCulture);
         }
+
+        internal void ShowRawFrame(BitmapSource frame)
+        {
+            rawPreview.Source=frame;
+            rawGuide.Visibility=frame!=null && frame.PixelWidth==RoadRun.FixedFrameWidth &&
+                frame.PixelHeight==RoadRun.FixedFrameHeight?Visibility.Visible:Visibility.Collapsed;
+        }
+
+        private double RawPixel(string key)
+        {
+            double value;
+            return double.TryParse(extra[key].Text,NumberStyles.Float,CultureInfo.InvariantCulture,out value)?
+                Math.Round(value,MidpointRounding.AwayFromZero):double.NaN;
+        }
+
+        private void UpdateRawWindow()
+        {
+            double x=RawPixel("raw_fixed_x"),y=RawPixel("raw_fixed_y"),tol=RawPixel("pick_tol");
+            bool valid=RoadRun.ValidFixedWindow(x,y,tol);
+            rawWindow.Visibility=rawCenter.Visibility=valid?Visibility.Visible:Visibility.Collapsed;
+            if(!valid)return;
+            var box=Rect.Intersect(new Rect(x-tol,y-tol,2*tol,2*tol),
+                new Rect(0,0,RoadRun.FixedFrameWidth,RoadRun.FixedFrameHeight));
+            Canvas.SetLeft(rawWindow,box.X);Canvas.SetTop(rawWindow,box.Y);
+            rawWindow.Width=box.Width;rawWindow.Height=box.Height;
+            Canvas.SetLeft(rawCenter,x-rawCenter.Width/2);Canvas.SetTop(rawCenter,y-rawCenter.Height/2);
+        }
         private async Task TeachView(RoadRun r)
         {
             int rotate=await r.ReadPosition(5),reach=await r.ReadPosition(7);
             inputs["pose[0].rotate"].Text=rotate.ToString();
             inputs["pose[0].reach"].Text=reach.ToString();
-            Note("已记录观察位 "+rotate+" / 0 / "+reach+"，6 轴观察用上电零位，抓取高度保持不变");
+            Note("已记录观察位 "+rotate+" / "+p["safe_lift"].Value+" / "+reach+"，抓取高度保持不变");
         }
         private async Task TeachPick(RoadRun r)
         {
@@ -123,7 +191,7 @@ namespace Gongxun.Host
                 NeedCamera();await r.PickByColor(PickColors());
             }),true));
             var panel=new StackPanel();
-            panel.Children.Add(Row(UI.Text("转盘抓取",16,UI.Mint),UI.Label("   先到先抓 · 依次放槽 3、2、1 · 观察 6 轴为上电零位 0")));
+            panel.Children.Add(Row(UI.Text("转盘抓取",16,UI.Mint),UI.Label("   先到先抓 · 依次放槽 3、2、1 · 观察时保持回升高度")));
             panel.Children.Add(Row(UI.Button("起点 → 转盘区",()=>Run("转盘直达",ToRaw),true),
                 rawStart,UI.Label("从起点出发 · 自动收臂 · 到站停车，不扫码、不抓取")));
             panel.Children.Add(row);
@@ -147,22 +215,34 @@ namespace Gongxun.Host
             var body=new DockPanel {Margin=new Thickness(0,8,0,0)};
             var cameraView=new Grid();
             cameraView.Children.Add(UI.Text("夹爪相机 · 等待画面",13,UI.Muted));
-            cameraView.Children.Add(rawPreview);
+            var frameView=new Grid {Width=RoadRun.FixedFrameWidth,Height=RoadRun.FixedFrameHeight};
+            frameView.Children.Add(rawPreview);
+            rawGuide.Children.Add(rawWindow);rawGuide.Children.Add(rawCenter);
+            frameView.Children.Add(rawGuide);
+            cameraView.Children.Add(new Viewbox {Child=frameView});
             var picture=new Border {Width=296,Height=222,Background=UI.Panel,Child=cameraView,Margin=new Thickness(0,0,14,0)};
             DockPanel.SetDock(picture,Dock.Left);
             body.Children.Add(picture);
             var fields=new WrapPanel();
             for(int i=0;i<rawFields.GetLength(0);i++) {
                 string key=rawFields[i,0];
-                var box=UI.Entry(saved.ContainsKey(key)?saved[key]:rawFields[i,2],80);
+                var box=UI.Entry(saved.ContainsKey(key)?saved[key]:RawFieldDefault(i),80);
+                box.Tag=key;
                 extra.Add(key,box);
                 box.TextChanged+=delegate {InvalidatePlan();};
+                if(key=="tray_pick_lift") {
+                    ShowTrayMode();
+                    box.ToolTip="实槽取料共用的 6 轴相对脉冲。旧式料盘档案沿用各槽升降值。";
+                    rawPoseRow.Children.Add(UI.Row(UI.Label(rawFields[i,1]),box,trayMode));
+                    continue;
+                }
                 var label=UI.Label(rawFields[i,1]);label.Width=128;
                 var field=UI.Row(label,box);field.Margin=new Thickness(0,0,2,6);
                 fields.Children.Add(field);
             }
             var right=new StackPanel();
             right.Children.Add(fields);
+            right.Children.Add(UI.Text("黄框内为物料中心的允许范围，圆点为标定中心。",13,UI.Gold));
             var hint=UI.Label("调试选三种颜色，比赛读取二维码。夹紧抬升后直达车槽，放完由树莓派记色。单件可接着抓，抓满前先核对实物。调试完成停在槽上方，行车前请收臂。");
             hint.TextWrapping=TextWrapping.Wrap;right.Children.Add(hint);
             body.Children.Add(right);panel.Children.Add(body);

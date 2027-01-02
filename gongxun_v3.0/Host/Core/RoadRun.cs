@@ -60,11 +60,18 @@ namespace Gongxun.Host
                 if(header.Get("saved")!=p.Hash.ToString()) throw new InvalidDataException("Flash 回读不一致");
             }
         }
-        private void CheckAxis(int id,int target)
+        internal static string AxisProblem(RaceProfile profile,int id,int target)
         {
             string a="axis["+(id-5)+"].";
-            if(target<P(a+"min") || target>P(a+"max"))
-                throw new InvalidDataException(id+" 轴目标 "+target+" 超出全局行程 "+P(a+"min")+" … "+P(a+"max"));
+            int min=profile[a+"min"].Value,max=profile[a+"max"].Value;
+            if(target<min || target>max)
+                return id+" 轴目标 "+target+" 超出全局行程 "+min+" … "+max;
+            return null;
+        }
+        private void CheckAxis(int id,int target)
+        {
+            string problem=AxisProblem(p,id,target);
+            if(problem!=null)throw new InvalidDataException(problem);
         }
         public async Task Axis(int id,int target)
         {
@@ -81,16 +88,14 @@ namespace Gongxun.Host
             if(actual!=target) note(id+" 轴目标 "+target+"，实测 "+actual+" 脉冲");
             return actual;
         }
-        private async Task Servo(int i,int us,Func<Task> duringSettle=null)
+        private async Task Servo(int i,int us)
         {
             string key="servo["+i+"].";
             int port=P(key+"port");
             if(port==0) throw new InvalidDataException("请标定舵机端口");
             await command("cfg hold "+port+" "+us,"PARAM state=hold port="+port+" us="+us);
             token.ThrowIfCancellationRequested();
-            var settled=pause(P(key+"wait_ms"),token);
-            if(duringSettle==null)await settled;
-            else await Task.WhenAll(settled,duringSettle());
+            await pause(P(key+"wait_ms"),token);
             token.ThrowIfCancellationRequested();
         }
         // Reuse only this run's most recent lift terminal, not a stored command.
@@ -98,7 +103,7 @@ namespace Gongxun.Host
         private async Task<int> Raise()
         {
             int target=P("safe_lift");
-            int actual=lifted??await MoveAxis(6,target);
+            int actual=lifted.HasValue && AtTarget(6,lifted.Value,target)?lifted.Value:await MoveAxis(6,target);
             if(!AtTarget(6,actual,target))throw new IOException("抬升未到位，实测 "+actual);
             return actual;
         }
@@ -108,36 +113,117 @@ namespace Gongxun.Host
             await Axis(7,P("folded_reach"));
             await Axis(5,P("folded_rotate"));
         }
-        private async Task<int> Above(int pose,int trayIndex=-1)
+        // Older profiles teach one shared arm pose and rotate the tray for each slot.
+        private bool FixedTray { get { return v.ContainsKey("tray_pick_lift"); } }
+        private bool trayParked;
+        private async Task SelectTray(int index)
+        {
+            if(FixedTray) {
+                if(trayParked)return;
+                index=1;
+            }
+            note("料盘 "+(index+1)+" 号槽向外 · 等待 "+P("servo[1].wait_ms")+" ms");
+            await Servo(1,P("tray_us["+index+"]"));
+            trayParked=FixedTray;
+        }
+        private int TrayPickLift(int slot)
+        {
+            if(!FixedTray)return P("pose["+slot+"].lift");
+            double height=v["tray_pick_lift"];
+            if(height!=Math.Truncate(height) || height<int.MinValue || height>int.MaxValue)
+                throw new InvalidDataException("请用整数填写出槽抓取高度");
+            int target=(int)height;
+            CheckAxis(6,target);
+            if((P("safe_lift")-target)*P("lift_sign")<=0)
+                throw new InvalidDataException("出槽抓取高度应低于回升目标");
+            return target;
+        }
+        private async Task Above(int pose,int trayIndex=-1)
         {
             string key="pose["+pose+"].";
             int rotate=P(key+"rotate"),reach=P(key+"reach");
             CheckAxis(5,rotate);CheckAxis(7,reach);
-            int height=await Raise();
-            if(trayIndex>=0)
-                await Servo(1,P("tray_us["+trayIndex+"]"),()=>Axis(5,rotate));
-            else await Axis(5,rotate);
+            await Raise();
+            if(trayIndex>=0)await SelectTray(trayIndex);
+            await Axis(5,rotate);
             await Axis(7,reach);
-            return height;
         }
-        private async Task Grip(int pose,bool close)
+        private async Task GripAt(int lift,bool close)
         {
-            await Axis(6,P("pose["+pose+"].lift"));
+            await Axis(6,lift);
             await Servo(0,P(close?"closed_us":"open_us"));
             lifted=await Raise();
+        }
+
+        private static string ProcessPointProblem(RaceProfile profile,int pose)
+        {
+            string name=pose<=3?"车槽 "+pose:"加工 "+(pose-3)+" 号环";
+            string prefix="pose["+pose+"].";
+            int lift=profile[prefix+"lift"].Value;
+            string problem=AxisProblem(profile,5,profile[prefix+"rotate"].Value)
+                ??AxisProblem(profile,6,lift)
+                ??AxisProblem(profile,7,profile[prefix+"reach"].Value);
+            if(problem!=null)return name+" · "+problem;
+            if((profile["safe_lift"].Value-lift)*profile["lift_sign"].Value<=0)
+                return name+" · 请将取放点设在安全高度下方";
+            return null;
+        }
+
+        internal static string ProcessPlacementProblem(RaceProfile profile)
+        {
+            if(profile.Invalid.Count>0)return profile.InvalidMessage();
+            if(profile["servo[0].port"].Value==0 || profile["servo[1].port"].Value==0)
+                return "请先标定夹爪和料盘舵机端口";
+            int open=profile["open_us"].Value,closed=profile["closed_us"].Value;
+            if(open==closed || Math.Min(open,closed)<profile["servo[0].low"].Value ||
+                Math.Max(open,closed)>profile["servo[0].high"].Value)return "请核对夹爪开合脉宽";
+            var pulses=Enumerable.Range(0,3).Select(i=>profile["tray_us["+i+"]"].Value).ToArray();
+            if(pulses.Distinct().Count()!=3 || pulses.Min()<profile["servo[1].low"].Value ||
+                pulses.Max()>profile["servo[1].high"].Value)return "请核对三个车槽的料盘脉宽和限位";
+            string problem=AxisProblem(profile,6,profile["safe_lift"].Value);
+            if(problem!=null)return "安全高度 · "+problem;
+            for(int pose=1;pose<=6;pose++) {
+                problem=ProcessPointProblem(profile,pose);
+                if(problem!=null)return problem;
+            }
+            return null;
+        }
+
+        internal async Task PlaceProcessBatch(bool recordTray)
+        {
+            string problem=ProcessPlacementProblem(p);
+            if(problem!=null)throw new InvalidDataException(problem);
+            // Manual placement always follows physical slots. Only mirror known entries on the Pi.
+            trayParked=false;
+            lifted=null;
+            if(recordTray)await ReadTray();
+            for(int slot=1;slot<=3;slot++) {
+                token.ThrowIfCancellationRequested();
+                note("槽 "+slot+" → 加工 "+slot+" 号环");
+                await Transfer(slot,3+slot,true);
+                token.ThrowIfCancellationRequested();
+                if(recordTray && tray[slot-1]!='0')
+                    await ChangeTray("place",slot,tray[slot-1]-'0');
+            }
+            note("已按槽 1、2、3 执行放置，请核对三个环的实物落点");
         }
         // Pose 0 raw, 1..3 tray, 4..6 process, 7..9 result, 10..12 upper layer.
         public async Task Transfer(int slot,int station,bool fromTray)
         {
             if(slot<1 || slot>3 || station<0 || station>12 || (station>0 && station<4))
                 throw new InvalidDataException("槽号或工位无效");
+            if(station>=4 && station<=6) {
+                string problem=ProcessPointProblem(p,slot)??ProcessPointProblem(p,station);
+                if(problem!=null)throw new InvalidDataException(problem);
+            }
             int source=fromTray?slot:station, dest=fromTray?station:slot;
+            int pickup=fromTray?TrayPickLift(slot):P("pose["+source+"].lift");
             bool alreadyOpen=lifted.HasValue;
             await Above(source,slot-1);
             if(!alreadyOpen)await Servo(0,P("open_us"));
-            await Grip(source,true);
+            await GripAt(pickup,true);
             await Above(dest);
-            await Grip(dest,false);
+            await GripAt(P("pose["+dest+"].lift"),false);
         }
         // All RoadDesk translations use wheel/IMU fusion, heading lock and line tracking.
         // The mount parameter is only used for pure inertial positioning.
@@ -225,8 +311,19 @@ namespace Gongxun.Host
         {
             if(live!=null)live(report);
         }
+        // Keep QR item and ring paired. Sort only the processing block, never TAKE or result layers.
+        private static void OrderProcessBlock(string[] lines,int start,int[] physicalSlots)
+        {
+            var block=lines.Skip(start).Take(3).Select(s=>new Frame(s)).ToArray();
+            if(!block.All(b=>b.Type=="PLACE" && b.Words.Length==4 && b.Word(3)=="0") ||
+               !block.Select(b=>b.Word(1)).OrderBy(s=>s).SequenceEqual(new[]{"1","2","3"}))return;
+            var ordered=block.OrderBy(b=>physicalSlots[int.Parse(b.Word(1))-1])
+                .Select(b=>string.Join(" ",b.Words)).ToArray();
+            ordered.CopyTo(lines,start);
+        }
         public async Task Execute(string[] lines)
         {
+            lines=(string[])lines.Clone();
             var start=new Frame(lines[0]);
             if(start.Type!="START") throw new InvalidDataException("路线缺起始位");
             int x=int.Parse(start.Word(1)), y=int.Parse(start.Word(2)), yaw=int.Parse(start.Word(3));
@@ -235,6 +332,8 @@ namespace Gongxun.Host
             bool extended=true;
             int[] logicalColors=new int[3],physicalSlots=new int[3];
             for(int i=1;i<lines.Length;i++) {
+                if(FixedTray && lines[i].StartsWith("PLACE ") && !lines[i-1].StartsWith("PLACE "))
+                    OrderProcessBlock(lines,i,physicalSlots);
                 string line=lines[i];
                 token.ThrowIfCancellationRequested();
                 note(line);

@@ -82,7 +82,8 @@ namespace Gongxun.Host
             logs.FontSize=13;
             Directory.CreateDirectory(local);
             journal=new RoadSessionLog(local);
-            string pack=Path.Combine(root,"Calibration","road-20261229","Emm-lift160-2055036229.gx2");
+            string pack=Path.Combine(root,"Calibration","road-fixed","FixedTray-528.gx2");
+            if(!File.Exists(pack))pack=Path.Combine(root,"Calibration","road-20261229","Emm-lift160-2055036229.gx2");
             string file=File.Exists(localProfile)?localProfile:pack;
             try { p.Load(file); Note("载入 "+file); }
             catch(Exception e) { file=pack; p.Load(pack); Note("本地档案无效，已载入实车原档 · "+e.Message); }
@@ -254,7 +255,7 @@ namespace Gongxun.Host
             opening=false;
             if(link!=null || owner!=null) Stop();
             if(link!=null) {link.Dispose();journal.Line("LINK  已断开");}
-            link=null;applied=null;online=false;rawPreview.Source=null;network.Text="树莓派离线";
+            link=null;applied=null;online=false;ShowRawFrame(null);network.Text="树莓派离线";
             ports.IsEnabled=true;
             status.Text="串口未连接";InvalidatePlan();
         }

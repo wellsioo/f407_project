@@ -219,4 +219,4 @@ key_input=0
 # road.yaw_tol_deg=1
 # road.pixel_tol=2
 # road.arm_tol_deg=0.5
-# road.pick_tol=60
+# road.pick_tol=40

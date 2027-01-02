@@ -15,6 +15,27 @@ namespace Gongxun.Host
         private readonly Dictionary<string,TextBox> extra=new Dictionary<string,TextBox>();
         private readonly Dictionary<string,string> saved=new Dictionary<string,string>();
         private readonly TextBlock datumAngles=UI.Label("");
+        private readonly TextBlock placementStatus=UI.Text("",13);
+        private Button placeBatch;
+
+        private void UpdatePlacementStatus()
+        {
+            string problem=RoadRun.ProcessPlacementProblem(p);
+            placeBatch.IsEnabled=problem==null;
+            placementStatus.Foreground=problem==null?UI.Muted:UI.Red;
+            placementStatus.Text=problem??"请先对准粗加工工位。空槽也会执行取放动作。";
+        }
+
+        private FrameworkElement ProcessPanel(WrapPanel fields)
+        {
+            placeBatch=UI.Button("一键放置  1 → 2 → 3",()=>Run("粗加工一键放置",r=>r.PlaceProcessBatch(online)),true);
+            placementStatus.TextWrapping=TextWrapping.Wrap;
+            var panel=new StackPanel();
+            panel.Children.Add(Row(placeBatch,UI.Label("槽 1 → 环 1　槽 2 → 环 2　槽 3 → 环 3")));
+            panel.Children.Add(placementStatus);
+            panel.Children.Add(fields);
+            return panel;
+        }
         private static readonly string[,] options={
             {"arm_zero_deg","收车时臂角 °","0"},{"motor_per_arm","电机转 / 臂转（含方向）","0"},
             {"view_reach","看环伸出脉冲","1364"},{"align_rpm","校正速度 RPM","20"},
@@ -23,7 +44,7 @@ namespace Gongxun.Host
             {"line_per_turn_deg","线角 / 左转角","0"},{"dx_per_forward","前进 ΔX · px/mm","0"},
             {"dy_per_forward","前进 ΔY · px/mm","0"},{"dx_per_left","左移 ΔX · px/mm","0"},
             {"dy_per_left","左移 ΔY · px/mm","0"},{"yaw_tol_deg","航向容差 °","1"},
-            {"pixel_tol","中心容差 px","2"},{"arm_tol_deg","臂角容差 °","0.5"},{"pick_tol","固定取料位置容差 ±px","60"}
+            {"pixel_tol","中心容差 px","2"},{"arm_tol_deg","臂角容差 °","0.5"},{"pick_tol","固定取料位置容差 ±px","40"}
         };
         private void ReadSettings()
         {
@@ -32,7 +53,7 @@ namespace Gongxun.Host
             if(!File.Exists(file))return;
             foreach(string line in File.ReadAllLines(file)) {
                 int index=line.IndexOf('=');
-                if(index>0)saved[line.Substring(0,index)]=line.Substring(index+1);
+                if(index>0 && !line.StartsWith("tray_pick_lift="))saved[line.Substring(0,index)]=line.Substring(index+1);
             }
             if(saved.ContainsKey("port"))ports.Text=saved["port"];
             if(saved.ContainsKey("host"))address.Text=saved["host"];
@@ -41,13 +62,14 @@ namespace Gongxun.Host
         {
             if(testing)return;
             var lines=new List<string>{"port="+ports.Text,"host="+address.Text};
-            lines.AddRange(extra.Select(pair=>pair.Key+"="+pair.Value.Text));
+            lines.AddRange(extra.Where(pair=>pair.Key!="tray_pick_lift").Select(pair=>pair.Key+"="+pair.Value.Text));
             File.WriteAllLines(Path.Combine(local,"desk.ini"),lines);
         }
         private Dictionary<string,double> Values()
         {
             var data=new Dictionary<string,double>();
             foreach(var pair in extra) {
+                if(pair.Key=="tray_pick_lift" && pair.Value.IsReadOnly)continue;
                 double n;
                 if(!double.TryParse(pair.Value.Text,NumberStyles.Float,CultureInfo.InvariantCulture,out n) ||
                     double.IsInfinity(n) || double.IsNaN(n))throw new InvalidDataException("标定输入无效 · "+pair.Key);
@@ -118,9 +140,10 @@ namespace Gongxun.Host
                 foreach(var pair in inputs)pair.Value.Text=RaceProfile.Display(p[pair.Key],p[pair.Key].Value);
                 zone.SelectedIndex=p["zone"].Value-1;
                 ShowDatumAngles();
-                for(int i=0;i<rawFields.GetLength(0);i++)extra[rawFields[i,0]].Text=rawFields[i,2];
+                for(int i=0;i<rawFields.GetLength(0);i++)extra[rawFields[i,0]].Text=RawFieldDefault(i);
                 foreach(var pair in VisionSettings(dlg.FileName))
                     if(extra.ContainsKey(pair.Key))extra[pair.Key].Text=pair.Value;
+                ShowTrayMode();
                 Snapshot("导入");tuning.RefreshLimits();InvalidatePlan();Note("已导入 "+dlg.FileName);
             } catch(Exception e){Note(e.Message);}
         }
@@ -146,9 +169,8 @@ namespace Gongxun.Host
                (flags & 0x3F8F)!=0x0303 || sample.Get("ppr")!=p["axis["+axis+"].ppr"].Value.ToString(CultureInfo.InvariantCulture) ||
                !int.TryParse(sample.Get("abs_md"),out angle) || angle<0 || angle>=360000)
                 throw new InvalidDataException(id+" 未停稳、配置不符或未读到有效单圈角");
-            string folded=new[]{"folded_rotate","safe_lift","folded_reach"}[axis];
-            if(int.TryParse(sample.Get("rel"),out relative) && Math.Abs((long)relative-p[folded].Value)>2)
-                throw new InvalidDataException(id+" 当前相对位置不在收车基准，请先对齐收车标记");
+            if(int.TryParse(sample.Get("rel"),out relative) && Math.Abs((long)relative)>2)
+                throw new InvalidDataException(id+" 请先对齐编码器零点标记，回升目标不能作为新零点");
             return angle;
         }
         private async Task ResetArmDatum(RoadRun run)
@@ -171,7 +193,7 @@ namespace Gongxun.Host
             }
             for(int i=0;i<3;i++)p["datum_md["+i+"]"].Value=angles[i];
             p["boot_md"].Value=angles[0];
-            foreach(string key in new[]{"folded_rotate","safe_lift","folded_reach"})
+            foreach(string key in new[]{"folded_rotate","folded_reach"})
                 inputs[key].Text=RaceProfile.Display(p[key],0);
             applied=null;
             ShowDatumAngles();
@@ -252,11 +274,16 @@ namespace Gongxun.Host
                         if(!ok)Note(f.Label+" · "+input.ToolTip);
                         applied=null;status.Text="参数待下发";InvalidatePlan();
                     };
-                    fields.Children.Add(Field(f.Label.Replace("自动速度","速度上限"),RaceProfile.Unit(f),input));
+                    string label=f.Label.Replace("自动速度","速度上限");
+                    if(f.Group=="转盘与车槽" && label.StartsWith("车槽"))label=label.Replace("6 升降","6 入槽放置");
+                    fields.Children.Add(Field(label,RaceProfile.Unit(f),input));
                 }
                 panel.Children.Add(new Expander {Header=group=="三轴软限位"?"电机全局限位、上电与扭矩":group,
-                    Content=fields,FontSize=15,Margin=new Thickness(0,9,0,5),IsExpanded=group=="三轴软限位"});
+                    Content=group=="粗加工工位"?ProcessPanel(fields):fields,
+                    FontSize=15,Margin=new Thickness(0,9,0,5),IsExpanded=group=="三轴软限位"});
             }
+            foreach(var input in inputs.Values)input.TextChanged+=delegate {UpdatePlacementStatus();};
+            UpdatePlacementStatus();
             BindRawPose();
             BindEmmAcceleration();
             d.Children.Add(Scroll(panel));return d;

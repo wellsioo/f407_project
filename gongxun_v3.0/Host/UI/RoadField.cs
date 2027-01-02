@@ -116,9 +116,9 @@ namespace Gongxun.Host
                     }
                     return img;
                 });
-                if(online && raw)rawPreview.Source=bitmap;
+                if(online && raw)ShowRawFrame(bitmap);
                 else if(online){preview.Source=bitmap;videoLabel.Text="接收 "+DateTime.Now.ToString("HH:mm:ss.fff");}
-            } catch(Exception e){if(raw)rawPreview.Source=null;else preview.Source=null;videoLabel.Text="无新帧";videoLabel.ToolTip=e.Message;}
+            } catch(Exception e){if(raw)ShowRawFrame(null);else preview.Source=null;videoLabel.Text="无新帧";videoLabel.ToolTip=e.Message;}
             finally {fetching=false;nextImage=DateTime.UtcNow.AddMilliseconds(145);}
         }
         private void InvalidatePlan()
